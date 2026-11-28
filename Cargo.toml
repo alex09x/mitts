@@ -1,12 +1,14 @@
 [package]
 name = "mitts"
-version = "0.5.9"
+version = "0.5.10"
 edition = "2021"
 authors = ["Alexander Panasenko <alex@prod.codes>"]
 license = "MIT OR Apache-2.0"
 description = "Rust-first build and package tooling with a shared artifact cache"
 repository = "https://github.com/alex09x/mitts"
 homepage = "https://mittsbuild.com"
+keywords = ["build", "cache", "cargo", "build-cache", "worktree"]
+categories = ["development-tools::build-utils", "command-line-utilities"]
 exclude = ["/site/", "/benchmark-results/", "/readme/", "/scripts/", "/.github/", "/docs/data/"]
 
 [dependencies]
