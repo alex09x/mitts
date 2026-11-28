@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "mitts"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "anstream",
  "anyhow",
