@@ -19,6 +19,9 @@ const LOCK: &str = r#"version = 4
 [[package]]
 name = "app"
 version = "0.1.0"
+dependencies = [
+ "itoa",
+]
 
 [[package]]
 name = "itoa"
@@ -196,7 +199,10 @@ fn a_path_entry_does_not_lock_a_registry_requirement() {
             "{PKG}\n[dependencies]\ninner-sys = \"0.1.2\"\n\n[patch.crates-io]\ninner-sys = {{ path = \"inner-sys\" }}\n"
         ),
     );
-    assert!(compatible_with(PATH_LOCK, &path), "a patched crate is locked by its patch");
+    assert!(
+        compatible_with(PATH_LOCK, &path),
+        "a patched crate is locked by its patch"
+    );
 
     // Inherited from the workspace table, which may name a path: any entry will do.
     let path = manifest(
@@ -207,4 +213,50 @@ fn a_path_entry_does_not_lock_a_registry_requirement() {
         ),
     );
     assert!(compatible_with(PATH_LOCK, &path));
+}
+
+/// A dependency added to the manifest whose package the lock already holds through another
+/// package: the lock has `itoa`, but `app`'s entry does not list it (clickhouse-native-rs
+/// added `arrow`, already locked for clickhouse-arrow, and `arrow` was never linked).
+#[test]
+fn a_new_dependency_the_lock_holds_elsewhere_needs_a_resolve() {
+    let lock = r#"version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "itoa"
+version = "1.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "serde_json"
+version = "1.0.140"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+dependencies = [
+ "itoa",
+]
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!("{PKG}\n[dependencies]\nserde_json = \"1\"\n"),
+    );
+    assert!(compatible_with(lock, &path));
+
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!("{PKG}\n[dependencies]\nserde_json = \"1\"\nitoa = \"1\"\n"),
+    );
+    assert!(
+        !compatible_with(lock, &path),
+        "app's entry does not list itoa"
+    );
 }

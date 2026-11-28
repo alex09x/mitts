@@ -100,12 +100,18 @@ version = "0.5.0"
 
     // 5. resolve_or_sync succeeds when valid compatible lockfile already exists. Registry
     // packages carry their source, as in every real lock: an entry without one is a path
-    // package and does not meet a registry requirement (issue 212).
+    // package and does not meet a registry requirement (issue 212). The package's own entry
+    // lists its dependencies, as in every real lock (issue 228).
     let valid_lock = r#"version = 3
 
 [[package]]
 name = "my-pkg"
 version = "0.1.0"
+dependencies = [
+ "dep-a",
+ "dep-b",
+ "unix-dep",
+]
 
 [[package]]
 name = "dep-a"
