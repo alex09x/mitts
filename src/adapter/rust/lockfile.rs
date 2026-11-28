@@ -10,6 +10,7 @@
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -179,7 +180,21 @@ impl CargoLock {
             return Ok(false);
         }
         if let Ok(toml) = super::manifest::CargoToml::from_file(manifest_path) {
-            if !self.manifest_dependencies_locked(&toml) {
+            // A `[patch]`ed crate is locked with the patch's source (a path or git one), not
+            // the registry's: its registry requirements are met by any locked package.
+            let patched: HashSet<String> = toml
+                .patch
+                .values()
+                .flat_map(|deps| {
+                    deps.iter().map(|(key, dep)| match dep {
+                        super::manifest::TomlDependency::Detailed(d) => {
+                            d.package_name.clone().unwrap_or_else(|| key.clone())
+                        }
+                        _ => key.clone(),
+                    })
+                })
+                .collect();
+            if !self.manifest_dependencies_locked(&toml, &patched) {
                 return Ok(false);
             }
             let root_dir = manifest_path.parent().unwrap_or(Path::new("."));
@@ -194,7 +209,7 @@ impl CargoLock {
                 }
                 let member = super::manifest::CargoToml::from_file(&member_manifest)
                     .with_context(|| format!("workspace member {}", member_manifest.display()))?;
-                if !self.manifest_dependencies_locked(&member) {
+                if !self.manifest_dependencies_locked(&member, &patched) {
                     return Ok(false);
                 }
             }
@@ -214,7 +229,11 @@ impl CargoLock {
 
     /// Whether every non-optional, non-path dependency of `toml`, of any kind and for any
     /// target, has a locked package that satisfies it.
-    fn manifest_dependencies_locked(&self, toml: &super::manifest::CargoToml) -> bool {
+    fn manifest_dependencies_locked(
+        &self,
+        toml: &super::manifest::CargoToml,
+        patched: &HashSet<String>,
+    ) -> bool {
         let targets = toml.target.values();
         let all = toml
             .dependencies
@@ -227,15 +246,54 @@ impl CargoLock {
                     .chain(&spec.build_dependencies)
                     .chain(&spec.dev_dependencies)
             }));
+        // The package's own lock entry lists every dependency it declares (optional ones
+        // too: a member is locked with every feature on). A dependency added to the manifest
+        // whose package the lock already holds through another package (arrow, already a
+        // dependency of clickhouse-arrow) is missing from that list until the lock is
+        // resolved again; without it the crate was never linked.
+        let entry = toml.package.as_ref().and_then(|p| {
+            self.packages
+                .iter()
+                .find(|e| e.name == p.name && e.source.is_none())
+        });
         for (dep_name, dep_val) in all {
-            if !self.dependency_locked(dep_name, dep_val) {
+            if !self.dependency_locked(dep_name, dep_val, patched) {
                 return false;
+            }
+            let listed_as = match dep_val {
+                super::manifest::TomlDependency::Simple(_) => Some(dep_name.as_str()),
+                // Optional dependencies are not checked here, as above.
+                super::manifest::TomlDependency::Detailed(d) if d.optional == Some(true) => None,
+                // An inherited dependency may be renamed in the workspace table, and a path
+                // package is named by its own manifest: both out of sight here.
+                super::manifest::TomlDependency::Detailed(d)
+                    if d.workspace == Some(true) || d.path.is_some() =>
+                {
+                    d.package_name.as_deref()
+                }
+                super::manifest::TomlDependency::Detailed(d) => {
+                    Some(d.package_name.as_deref().unwrap_or(dep_name))
+                }
+            };
+            if let (Some(entry), Some(pkg)) = (entry, listed_as) {
+                if !entry
+                    .dependencies
+                    .iter()
+                    .any(|d| d.split(' ').next() == Some(pkg))
+                {
+                    return false;
+                }
             }
         }
         true
     }
 
-    fn dependency_locked(&self, dep_name: &str, dep_val: &super::manifest::TomlDependency) -> bool {
+    fn dependency_locked(
+        &self,
+        dep_name: &str,
+        dep_val: &super::manifest::TomlDependency,
+        patched: &HashSet<String>,
+    ) -> bool {
         let (pkg_name, requirement) = match dep_val {
             super::manifest::TomlDependency::Simple(req) => (dep_name, Some(req.as_str())),
             super::manifest::TomlDependency::Detailed(d) => {
@@ -255,20 +313,39 @@ impl CargoLock {
                             && p.source.as_deref().is_some_and(|s| s.starts_with(&want))
                     });
                 }
+                // `workspace = true` without its own version: the source is in the workspace
+                // table, which may name a path; any locked package of that name will do.
+                if d.workspace == Some(true) && d.version.is_none() {
+                    let pkg_name = d.package_name.as_deref().unwrap_or(dep_name);
+                    return self.get_package(pkg_name).is_some();
+                }
                 (
                     d.package_name.as_deref().unwrap_or(dep_name),
                     d.version.as_deref(),
                 )
             }
         };
+        // A registry requirement is met by a registry package. A path package of the same
+        // name and version is what the lock held before the manifest moved the dependency to
+        // the registry (issue 212): Cargo resolves again, and so must Mitts.
+        let from_registry = |p: &CargoLockPackage| {
+            patched.contains(pkg_name)
+                || p.source
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("registry+") || s.starts_with("sparse+"))
+        };
         let Some(requirement) = requirement else {
-            return self.get_package(pkg_name).is_some();
+            return self
+                .packages
+                .iter()
+                .any(|p| p.name == pkg_name && from_registry(p));
         };
         let Ok(req) = semver::VersionReq::parse(requirement) else {
             return false;
         };
         self.packages.iter().any(|p| {
             p.name == pkg_name
+                && from_registry(p)
                 && semver::Version::parse(&p.version).is_ok_and(|version| req.matches(&version))
         })
     }

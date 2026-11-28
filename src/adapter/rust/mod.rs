@@ -80,6 +80,7 @@ pub mod patch_resolve;
 pub mod pipelining;
 pub mod planner;
 pub mod planner_deps;
+mod planner_lock_gap;
 mod planner_paths;
 mod planner_roots;
 pub mod planner_units;

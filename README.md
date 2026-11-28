@@ -138,6 +138,10 @@ Install the latest signed native release:
 curl -fsSL https://mittsbuild.com/install.sh | sh
 ```
 
+Prebuilt for Linux on x86-64, ARM64 and RISC-V 64 (from 0.5.10) and macOS on Apple
+Silicon; elsewhere the installer builds the same version from crates.io if Cargo is
+installed.
+
 On Windows (x86-64, PowerShell; from 0.5.0):
 
 ```powershell
@@ -257,9 +261,9 @@ of the job. Linux x86-64 and ARM64, macOS on Apple Silicon, Windows x86-64.
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.8
+  - uses: alex09x/mitts@v0.5.9
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.8
+  - uses: alex09x/mitts/save@v0.5.9
     if: always()
 ```
 
@@ -533,21 +537,27 @@ Architecture decisions: [docs/decisions](docs/decisions).
 
 To cite Mitts, use the archived release. The concept DOI
 [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) always resolves to the
-latest version; the version DOI of 0.5.8 is
-[10.5281/zenodo.24577059](https://doi.org/10.5281/zenodo.24577059). GitHub's
+latest version; the version DOI of 0.5.9 is
+[10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535). GitHub's
 "Cite this repository" reads [CITATION.cff](CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_24577059,
+@software{panasenko_2026_24583535,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.8},
-  doi       = {10.5281/zenodo.24577059},
-  url       = {https://doi.org/10.5281/zenodo.24577059}
+  version   = {0.5.9},
+  doi       = {10.5281/zenodo.24583535},
+  url       = {https://doi.org/10.5281/zenodo.24583535}
 }
 ```
+
+## Contributing
+
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to
+report a bug, build and test the checkout with Mitts, and where to start
+([good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)).
 
 ## License
 

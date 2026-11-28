@@ -98,24 +98,35 @@ version = "0.5.0"
     assert!(res.is_err());
     assert!(!lock_path.exists());
 
-    // 5. resolve_or_sync succeeds when valid compatible lockfile already exists
+    // 5. resolve_or_sync succeeds when valid compatible lockfile already exists. Registry
+    // packages carry their source, as in every real lock: an entry without one is a path
+    // package and does not meet a registry requirement (issue 212). The package's own entry
+    // lists its dependencies, as in every real lock (issue 228).
     let valid_lock = r#"version = 3
 
 [[package]]
 name = "my-pkg"
 version = "0.1.0"
+dependencies = [
+ "dep-a",
+ "dep-b",
+ "unix-dep",
+]
 
 [[package]]
 name = "dep-a"
 version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "dep-b"
 version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "unix-dep"
 version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 "#;
     fs::write(&lock_path, valid_lock).unwrap();
     let synced = CargoLock::resolve_or_sync_with_mode(&manifest, true, false, None).unwrap();

@@ -20,7 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 pub mod manifest_extract;
 pub use manifest_extract::{extract_dependencies_with_reqs, extract_root_package};
-mod member_deps;
+pub(crate) mod member_deps;
 mod path_packages;
 use member_deps::DepSpec;
 use std::sync::{Arc, Mutex};
@@ -565,7 +565,27 @@ impl NativeResolver {
                 (idx, list)
             })
             .collect();
-        for (idx, list) in qualified {
+        // Git packages: their bare name lists, qualified the same way now.
+        let git_lists: Vec<(usize, Vec<String>)> = lock
+            .packages
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, p)| {
+                let key = (p.name.clone(), p.version.clone(), p.source.clone()?);
+                let specs = git_out.dep_specs.get(&key)?;
+                let mut list: Vec<String> = specs
+                    .iter()
+                    .map(|spec| {
+                        let count = name_counts.get(spec.name.as_str()).copied().unwrap_or(0);
+                        spec.lock_entry(&lock.packages, count)
+                    })
+                    .collect();
+                list.sort();
+                list.dedup();
+                Some((idx, list))
+            })
+            .collect();
+        for (idx, list) in qualified.into_iter().chain(git_lists) {
             lock.packages[idx].dependencies = list;
         }
         lock.packages.sort_by(|a, b| a.name.cmp(&b.name));

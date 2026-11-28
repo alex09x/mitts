@@ -19,6 +19,9 @@ const LOCK: &str = r#"version = 4
 [[package]]
 name = "app"
 version = "0.1.0"
+dependencies = [
+ "itoa",
+]
 
 [[package]]
 name = "itoa"
@@ -153,4 +156,107 @@ fn an_inherited_workspace_dependency_is_checked_by_its_version() {
         "[workspace]\nmembers = [\"app\"]\nresolver = \"2\"\n\n[workspace.dependencies]\nitoa = \"2\"\n",
     );
     assert!(!compatible(&root), "itoa 2 is required, 1.0.11 is locked");
+}
+
+/// Issue 212: the lock held `inner-sys` as a path package; the manifest now asks for it from
+/// the registry. The path entry of the same name and version must not count as locked.
+const PATH_LOCK: &str = r#"version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "inner-sys",
+]
+
+[[package]]
+name = "inner-sys"
+version = "0.1.2"
+"#;
+
+fn compatible_with(lock: &str, manifest_path: &Path) -> bool {
+    CargoLock::parse(lock)
+        .unwrap()
+        .validate_manifest_compatibility(manifest_path)
+        .unwrap()
+}
+
+#[test]
+fn a_path_entry_does_not_lock_a_registry_requirement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!("{PKG}\n[dependencies]\ninner-sys = \"0.1.2\"\n"),
+    );
+    assert!(!compatible_with(PATH_LOCK, &path), "needs a resolve");
+
+    // Patched to a path, the crate is locked without a registry source: still current.
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!(
+            "{PKG}\n[dependencies]\ninner-sys = \"0.1.2\"\n\n[patch.crates-io]\ninner-sys = {{ path = \"inner-sys\" }}\n"
+        ),
+    );
+    assert!(
+        compatible_with(PATH_LOCK, &path),
+        "a patched crate is locked by its patch"
+    );
+
+    // Inherited from the workspace table, which may name a path: any entry will do.
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!(
+            "{PKG}\n[dependencies]\ninner-sys = {{ workspace = true }}\n\n[workspace]\n\n[workspace.dependencies]\ninner-sys = {{ path = \"inner-sys\" }}\n"
+        ),
+    );
+    assert!(compatible_with(PATH_LOCK, &path));
+}
+
+/// A dependency added to the manifest whose package the lock already holds through another
+/// package: the lock has `itoa`, but `app`'s entry does not list it (clickhouse-native-rs
+/// added `arrow`, already locked for clickhouse-arrow, and `arrow` was never linked).
+#[test]
+fn a_new_dependency_the_lock_holds_elsewhere_needs_a_resolve() {
+    let lock = r#"version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "itoa"
+version = "1.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "serde_json"
+version = "1.0.140"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+dependencies = [
+ "itoa",
+]
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!("{PKG}\n[dependencies]\nserde_json = \"1\"\n"),
+    );
+    assert!(compatible_with(lock, &path));
+
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!("{PKG}\n[dependencies]\nserde_json = \"1\"\nitoa = \"1\"\n"),
+    );
+    assert!(
+        !compatible_with(lock, &path),
+        "app's entry does not list itoa"
+    );
 }
