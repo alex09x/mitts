@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+// The README is the crate page on docs.rs, as on crates.io and GitHub.
+#![doc = include_str!("../README.md")]
+
 pub mod adapter;
 pub mod cli;
 pub mod core;
