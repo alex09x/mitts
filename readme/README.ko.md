@@ -5,7 +5,7 @@
 > 기준이 되는 최신 문서는 [영문 README](https://github.com/alex09x/mitts/blob/main/README.md)입니다.
 
 <p align="center">
-  <img src="../site/logo.svg" width="96" height="96" alt="Mitts Build logo">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/logo.svg" width="96" height="96" alt="Mitts Build logo">
 </p>
 
 <h1 align="center">Mitts Build</h1>
@@ -29,9 +29,9 @@
   <a href="#quick-start">빠른 시작</a> ·
   <a href="#how-it-works">작동 방식</a> ·
   <a href="#architecture">아키텍처</a> ·
-  <a href="../docs/architecture.md">프로토콜</a> ·
+  <a href="https://github.com/alex09x/mitts/blob/main/docs/architecture.md">프로토콜</a> ·
   <a href="#limitations">제약 사항</a> ·
-  <a href="../ROADMAP.md">로드맵</a>
+  <a href="https://github.com/alex09x/mitts/blob/main/ROADMAP.md">로드맵</a>
 </p>
 
 <p align="center">
@@ -51,9 +51,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-hero-light.svg">
-    <img src="../docs/img/bench-hero-light.svg" width="920" alt="Mac에서 Rust 프로젝트 100개의 워크트리 12개를 동시에 빌드하면 Cargo는 76분, Mitts는 13분이 걸리며, 컴파일러 실행 횟수는 90,961회에서 6,905회로, 디스크 쓰기 용량은 641 GB에서 112 GB로 줄어듭니다">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg" width="920" alt="Mac에서 Rust 프로젝트 100개의 워크트리 12개를 동시에 빌드하면 Cargo는 76분, Mitts는 13분이 걸리며, 컴파일러 실행 횟수는 90,961회에서 6,905회로, 디스크 쓰기 용량은 641 GB에서 112 GB로 줄어듭니다">
   </picture>
 </p>
 
@@ -157,7 +157,7 @@ mitts install ripgrep        # build a binary with the shared cache into ~/.carg
 mitts search | info | login | logout | owner | yank | report | version
 ```
 
-전체 목록과 Mitts가 Cargo와 다른 몇 가지 점은 [docs/cargo-commands.md](../docs/cargo-commands.md)에 있습니다.
+전체 목록과 Mitts가 Cargo와 다른 몇 가지 점은 [docs/cargo-commands.md](https://github.com/alex09x/mitts/blob/main/docs/cargo-commands.md)에 있습니다.
 
 Git 프로젝트의 경우, `--allow-dirty`를 지정하지 않으면 패키징에 깨끗한 상태의 저장소가 필요합니다. 매니페스트 `include` 패턴으로 무시된 파일을 선택할 수 있으며, 중첩된 워크스페이스 패키지 및 심볼릭 링크 디렉터리는 아직 지원되지 않습니다. `mitts publish`는 crates.io 또는 `--registry`로 지정한 다른 레지스트리를 대상으로 하며 `CARGO_REGISTRY_TOKEN`, `mitts login` 또는 `--token`에서 토큰을 읽습니다.
 
@@ -190,12 +190,12 @@ steps:
     if: always()
 ```
 
-입력, 출력, 캐시 키와 제한 사항: [docs/github-action.md](../docs/github-action.md).
+입력, 출력, 캐시 키와 제한 사항: [docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md).
 
 <a id="how-it-works"></a>
 ## 작동 방식
 
-```
+```text
 Cargo.toml + Cargo.lock
         │
         ▼
@@ -221,14 +221,14 @@ Cargo.toml + Cargo.lock
 
 빌드가 성공하면 Mitts는 워크스페이스의 스냅샷을 기록합니다. 변경된 부분이 없다면 다음 빌드는 결과로 바로 건너뜁니다. 불일치가 발생하면 전체 키 기반 빌드로 폴백하므로, 빠른 경로가 프로토콜이 수행해야 할 작업을 건너뛰는 일은 절대 없습니다.
 
-전체 프로토콜(키 파생, 잠금, 빌드 스크립트, 빠른 경로, 저장소 레이아웃 및 가비지 컬렉션)은 [docs/architecture.md](../docs/architecture.md)에 나와 있습니다.
+전체 프로토콜(키 파생, 잠금, 빌드 스크립트, 빠른 경로, 저장소 레이아웃 및 가비지 컬렉션)은 [docs/architecture.md](https://github.com/alex09x/mitts/blob/main/docs/architecture.md)에 나와 있습니다.
 
 <a id="architecture"></a>
 ## 아키텍처
 
 Mitts는 언어 중립적인 코어 위에 언어 어댑터가 얹힌 구조입니다. 코어는 Cargo에 대해 전혀 알지 못하며, Rust 어댑터가 Cargo 워크스페이스를 키가 지정된 액션으로 변환합니다.
 
-```
+```text
                  ┌──────────────────────────────────────────────┐
   mitts CLI ───▶ │ Rust adapter                                 │
   (src/cli)      │ manifest · resolver · fetcher · features     │
@@ -250,7 +250,7 @@ Mitts는 언어 중립적인 코어 위에 언어 어댑터가 얹힌 구조입�
 | `src/adapter/rust/` | Cargo 시맨틱: 매니페스트, lockfile, sparse 인덱스, 기능 해석, 유닛 계획, 액션 키, DAG 러너, 빌드 스크립트, doctest |
 | `src/adapter/c/` | 동일한 저장소 기반의 실험적 C/C++ 어댑터 |
 | `src/core/` | 언어 중립적 저장소(`cas.rs`), 액션 캐시, 잠금, jobserver, 빠른 경로(`build_lock*.rs`), GC, reflink |
-| `docs/` | [프로토콜](../docs/architecture.md), [설계 결정 사항](../docs/decisions), [시나리오](../docs/scenarios) |
+| `docs/` | [프로토콜](https://github.com/alex09x/mitts/blob/main/docs/architecture.md), [설계 결정 사항](https://github.com/alex09x/mitts/blob/main/docs/decisions), [시나리오](https://github.com/alex09x/mitts/blob/main/docs/scenarios) |
 | `tests/` | 통합 테스트(Cargo 동등성 및 캐시 무효화 테스트 포함) |
 | `scripts/` | 벤치마크 및 감사 하네스 |
 | `fixtures/` | 테스트에 사용되는 최소한의 Rust 및 C 프로젝트 |
@@ -316,13 +316,13 @@ Mitts는 프리릴리스 단계입니다. 이에 의존하기 전에 다음 사�
 <a id="performance"></a>
 ## 성능
 
-Mitts `0.3.17`을 사용하여 macOS(Apple M2 Ultra, APFS) 및 Linux ARM64(XFS)의 **오픈소스 Rust 프로젝트 100개**, Linux x86_64(AMD Ryzen 9 9950X, XFS)의 **90개 프로젝트**를 대상으로 일반 `cargo` 및 `cargo` + `sccache`(`0.17.0`)와 비교 측정했습니다. 모든 수치는 진단 메시지, 종료 코드, 테스트 결과 동등성을 검증한 3회 반복 측정의 중앙값이며, 측정된 모든 프로젝트가 합계에 포함되고(노이즈로 표시된 `0`, `7`, `0`건 포함) 어떤 수치도 측정치를 부풀리지 않도록 기준선은 버림하고 Mitts는 올림 처리했습니다([ROADMAP M8](../ROADMAP.md)). 전체 연구 결과, 개별 프로젝트 데이터 및 방법론은 [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/)에 공개되어 있습니다.
+Mitts `0.3.17`을 사용하여 macOS(Apple M2 Ultra, APFS) 및 Linux ARM64(XFS)의 **오픈소스 Rust 프로젝트 100개**, Linux x86_64(AMD Ryzen 9 9950X, XFS)의 **90개 프로젝트**를 대상으로 일반 `cargo` 및 `cargo` + `sccache`(`0.17.0`)와 비교 측정했습니다. 모든 수치는 진단 메시지, 종료 코드, 테스트 결과 동등성을 검증한 3회 반복 측정의 중앙값이며, 측정된 모든 프로젝트가 합계에 포함되고(노이즈로 표시된 `0`, `7`, `0`건 포함) 어떤 수치도 측정치를 부풀리지 않도록 기준선은 버림하고 Mitts는 올림 처리했습니다([ROADMAP M8](https://github.com/alex09x/mitts/blob/main/ROADMAP.md)). 전체 연구 결과, 개별 프로젝트 데이터 및 방법론은 [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/)에 공개되어 있습니다.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-scenarios-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-scenarios-light.svg">
-    <img src="../docs/img/bench-scenarios-light.svg" width="920" alt="6가지 시나리오에서 중앙값 프로젝트의 빌드 시간: Cargo, Cargo + sccache, Mitts">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg" width="920" alt="6가지 시나리오에서 중앙값 프로젝트의 빌드 시간: Cargo, Cargo + sccache, Mitts">
   </picture>
 </p>
 
@@ -336,9 +336,9 @@ Mitts가 앞지르지 못하는 경우:
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-swarm-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-swarm-light.svg">
-    <img src="../docs/img/bench-swarm-light.svg" width="920" alt="100개 Rust 프로젝트의 12개 병렬 워크트리 빌드 스코어보드: 시간, CPU, 컴파일러 실행 횟수, 디스크 쓰기 용량">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg" width="920" alt="100개 Rust 프로젝트의 12개 병렬 워크트리 빌드 스코어보드: 시간, CPU, 컴파일러 실행 횟수, 디스크 쓰기 용량">
   </picture>
 </p>
 
@@ -373,7 +373,7 @@ macOS의 CPU 시간은 **20.3 h**(`cargo`) 및 **8.0 h**(`sccache`)에서 **2.7 
 | Windows (x86-64 MSVC) | 완료, 0.5.0부터 바이너리 제공 |
 | 크로스 컴파일 (`--target`) | 완료 |
 
-마일스톤 및 근거 자료: [ROADMAP.md](../ROADMAP.md).
+마일스톤 및 근거 자료: [ROADMAP.md](https://github.com/alex09x/mitts/blob/main/ROADMAP.md).
 
 ## 자주 묻는 질문 (FAQ)
 
@@ -399,8 +399,8 @@ Mitts는 Cargo와 동일한 기본 출력 경로를 사용합니다. 공유 아�
 - 공유 아티팩트는 불변이며 사용 전 검증됩니다. 가변 상태는 각 워크스페이스 내에 유지됩니다. 쓰기 가능한 파일에 대한 하드링크나 타임스탬프 조작은 금지됩니다.
 - 정리 작업은 활성 상태의 빌드 아티팩트를 절대 건드리지 않습니다.
 
-기여자 및 에이전트 규칙: [AGENTS.md](../AGENTS.md).
-아키텍처 결정 사항: [docs/decisions](../docs/decisions).
+기여자 및 에이전트 규칙: [AGENTS.md](https://github.com/alex09x/mitts/blob/main/AGENTS.md).
+아키텍처 결정 사항: [docs/decisions](https://github.com/alex09x/mitts/blob/main/docs/decisions).
 
 ## 작성자
 
@@ -409,7 +409,7 @@ Mitts는 Cargo와 동일한 기본 출력 경로를 사용합니다. 공유 아�
 
 ## 인용
 
-Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.5.9 버전의 DOI는 [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](../CITATION.cff)를 읽습니다.
+Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.5.9 버전의 DOI는 [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
 
 ```bibtex
 @software{panasenko_2026_24583535,
@@ -425,8 +425,8 @@ Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개�
 
 ## 기여하기
 
-버그 보고와 풀 리퀘스트를 환영합니다. [CONTRIBUTING.md](../CONTRIBUTING.md)(영어)에 버그를 보고하는 방법, Mitts로 저장소를 빌드하고 테스트하는 방법, 시작하기 좋은 이슈([good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue))가 정리되어 있습니다.
+버그 보고와 풀 리퀘스트를 환영합니다. [CONTRIBUTING.md](https://github.com/alex09x/mitts/blob/main/CONTRIBUTING.md)(영어)에 버그를 보고하는 방법, Mitts로 저장소를 빌드하고 테스트하는 방법, 시작하기 좋은 이슈([good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue))가 정리되어 있습니다.
 
 ## 라이선스
 
-선택에 따라 [MIT](../LICENSE-MIT) 또는 [Apache-2.0](../LICENSE-APACHE)의 이중 라이선스가 적용됩니다.
+선택에 따라 [MIT](https://github.com/alex09x/mitts/blob/main/LICENSE-MIT) 또는 [Apache-2.0](https://github.com/alex09x/mitts/blob/main/LICENSE-APACHE)의 이중 라이선스가 적용됩니다.

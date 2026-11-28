@@ -4,7 +4,7 @@
 > هذه ترجمة عربية للتوثيق الرسمي باللغة الإنجليزية عند الإيداع [1a92608](https://github.com/alex09x/mitts/blob/1a926080b49fae712d44fdae44fb6f96b80d3499/README.md). النسخة المعتمدة والأحدث هي [README باللغة الإنجليزية](https://github.com/alex09x/mitts/blob/main/README.md).
 
 <p align="center">
-  <img src="../site/logo.svg" width="96" height="96" alt="Mitts Build logo">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/logo.svg" width="96" height="96" alt="Mitts Build logo">
 </p>
 
 <h1 align="center">Mitts Build</h1>
@@ -31,9 +31,9 @@
   <a href="#quick-start">البدء السريع</a> ·
   <a href="#how-it-works">كيف يعمل</a> ·
   <a href="#architecture">البنية المعمارية</a> ·
-  <a href="../docs/architecture.md">البروتوكول</a> ·
+  <a href="https://github.com/alex09x/mitts/blob/main/docs/architecture.md">البروتوكول</a> ·
   <a href="#limitations">القيود</a> ·
-  <a href="../ROADMAP.md">خارطة الطريق</a>
+  <a href="https://github.com/alex09x/mitts/blob/main/ROADMAP.md">خارطة الطريق</a>
 </p>
 
 <p align="center">
@@ -53,9 +53,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-hero-light.svg">
-    <img src="../docs/img/bench-hero-light.svg" width="920" alt="بناء 12 شجرة عمل لـ 100 مشروع Rust على جهاز Mac يستغرق 13 دقيقة مع Mitts و76 دقيقة مع Cargo؛ وتنخفض تشغيلات المترجم من 90,961 إلى 6,905 والكتابة على القرص من 641 GB إلى 112 GB">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg" width="920" alt="بناء 12 شجرة عمل لـ 100 مشروع Rust على جهاز Mac يستغرق 13 دقيقة مع Mitts و76 دقيقة مع Cargo؛ وتنخفض تشغيلات المترجم من 90,961 إلى 6,905 والكتابة على القرص من 641 GB إلى 112 GB">
   </picture>
 </p>
 
@@ -179,7 +179,7 @@ mitts search | info | login | logout | owner | yank | report | version
 
 </div>
 
-القائمة الكاملة، مع المواضع القليلة التي يختلف فيها Mitts، موجودة في [docs/cargo-commands.md](../docs/cargo-commands.md).
+القائمة الكاملة، مع المواضع القليلة التي يختلف فيها Mitts، موجودة في [docs/cargo-commands.md](https://github.com/alex09x/mitts/blob/main/docs/cargo-commands.md).
 
 بالنسبة لمشاريع Git، تتطلب عملية تحزيم الحزم مستودعاً نظيفاً ما لم يُستخدم الخيار `--allow-dirty`. يمكن لأنماط `include` في ملف البيان تحديد الملفات المتجاهلة؛ ولا يتم دعم حزم مساحة العمل المتداخلة والدلائل ذات الروابط الرمزية حتى الآن. ينشر الأمر `mitts publish` على crates.io أو على سجل آخر عبر `--registry`، ويقرأ الرمز المميز من `CARGO_REGISTRY_TOKEN` أو `mitts login` أو `--token`.
 
@@ -212,14 +212,14 @@ steps:
     if: always()
 ```
 
-المدخلات والمخرجات ومفتاح الذاكرة المؤقتة والقيود: [docs/github-action.md](../docs/github-action.md).
+المدخلات والمخرجات ومفتاح الذاكرة المؤقتة والقيود: [docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md).
 
 <a id="how-it-works"></a>
 ## كيف يعمل
 
 <div dir="ltr">
 
-```
+```text
 Cargo.toml + Cargo.lock
         │
         ▼
@@ -247,7 +247,7 @@ Cargo.toml + Cargo.lock
 
 بعد نجاح عملية البناء، يسجل Mitts لقطة لمساحة العمل. فإذا لم يتغير شيء فيها، تتخطى عملية البناء التالية المراحل مباشرة إلى النتيجة. وأي عدم تطابق يؤدي إلى العودة للبناء الكامل المستند إلى المفاتيح، وبالتالي فإن المسار السريع لا يتجاوز أبداً أي عمل يقتضيه البروتوكول.
 
-البروتوكول الكامل — اشتقاق المفاتيح، والأقفال، وسكربتات البناء، والمسار السريع، وتخطيط المستودع، وجمع المهملات — موضح في [docs/architecture.md](../docs/architecture.md).
+البروتوكول الكامل — اشتقاق المفاتيح، والأقفال، وسكربتات البناء، والمسار السريع، وتخطيط المستودع، وجمع المهملات — موضح في [docs/architecture.md](https://github.com/alex09x/mitts/blob/main/docs/architecture.md).
 
 <a id="architecture"></a>
 ## البنية المعمارية
@@ -256,7 +256,7 @@ Cargo.toml + Cargo.lock
 
 <div dir="ltr">
 
-```
+```text
                  ┌──────────────────────────────────────────────┐
   mitts CLI ───▶ │ Rust adapter                                 │
   (src/cli)      │ manifest · resolver · fetcher · features     │
@@ -280,7 +280,7 @@ Cargo.toml + Cargo.lock
 | <bdi>`src/adapter/rust/`</bdi> | دلالات Cargo: ملفات البيان، وملف القفل، وفهرس sparse، وحل الميزات، وتخطيط الوحدات، ومفاتيح الإجراءات، ومنفذ DAG، وسكربتات البناء، و doctests |
 | <bdi>`src/adapter/c/`</bdi> | محول تجريبي لـ C/C++ يعتمد على نفس المستودع |
 | <bdi>`src/core/`</bdi> | مستودع محايد للغات (`cas.rs`)، وذاكرة الإجراءات المؤقتة، والأقفال، وخادم المهام، والمسار السريع (`build_lock*.rs`)، وجمع المهملات (GC)، و reflinks |
-| <bdi>`docs/`</bdi> | [البروتوكول](../docs/architecture.md)، و[قرارات التصميم](../docs/decisions)، و[السيناريوهات](../docs/scenarios) |
+| <bdi>`docs/`</bdi> | [البروتوكول](https://github.com/alex09x/mitts/blob/main/docs/architecture.md)، و[قرارات التصميم](https://github.com/alex09x/mitts/blob/main/docs/decisions)، و[السيناريوهات](https://github.com/alex09x/mitts/blob/main/docs/scenarios) |
 | <bdi>`tests/`</bdi> | اختبارات التكامل، بما في ذلك التكافؤ مع Cargo واختبارات إبطال الذاكرة المؤقتة |
 | <bdi>`scripts/`</bdi> | أدوات قياس الأداء والتدقيق |
 | <bdi>`fixtures/`</bdi> | مشاريع مصغرة لـ Rust و C مستخدمة في الاختبارات |
@@ -352,13 +352,13 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 <a id="performance"></a>
 ## الأداء
 
-قِيسَ الأداء باستخدام Mitts <bdi>`0.3.17`</bdi> عبر **100 مشروع Rust مفتوح المصدر** على macOS (Apple M2 Ultra، بنظام APFS) وLinux ARM64 (بنظام XFS)، و**90 مشروعاً** على Linux x86_64 (AMD Ryzen 9 9950X، بنظام XFS)، في مقابل `cargo` العادي و`cargo` مع `sccache` (<bdi>`0.17.0`</bdi>). تمثل كل قراءة الوسيط لـ 3 تكرارات مع التحقق من تطابق الرسائل التشخيصية ورموز الخروج ونتائج الاختبارات؛ وتبقى جميع المشاريع المقيسة ضمن الإجماليات (<bdi>`0`</bdi> و<bdi>`7`</bdi> و<bdi>`0`</bdi> تشغيلات موسومة بالضوضاء)، ولا يتجاوز أي رقم القيمة المقيسة: إذ تُقتطع قيم خط الأساس إلى الأدنى وتُقرَّب قيم Mitts إلى الأعلى ([ROADMAP M8](../ROADMAP.md)). الدراسة الكاملة وكل مشروع والمنهجية متاحة على [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/).
+قِيسَ الأداء باستخدام Mitts <bdi>`0.3.17`</bdi> عبر **100 مشروع Rust مفتوح المصدر** على macOS (Apple M2 Ultra، بنظام APFS) وLinux ARM64 (بنظام XFS)، و**90 مشروعاً** على Linux x86_64 (AMD Ryzen 9 9950X، بنظام XFS)، في مقابل `cargo` العادي و`cargo` مع `sccache` (<bdi>`0.17.0`</bdi>). تمثل كل قراءة الوسيط لـ 3 تكرارات مع التحقق من تطابق الرسائل التشخيصية ورموز الخروج ونتائج الاختبارات؛ وتبقى جميع المشاريع المقيسة ضمن الإجماليات (<bdi>`0`</bdi> و<bdi>`7`</bdi> و<bdi>`0`</bdi> تشغيلات موسومة بالضوضاء)، ولا يتجاوز أي رقم القيمة المقيسة: إذ تُقتطع قيم خط الأساس إلى الأدنى وتُقرَّب قيم Mitts إلى الأعلى ([ROADMAP M8](https://github.com/alex09x/mitts/blob/main/ROADMAP.md)). الدراسة الكاملة وكل مشروع والمنهجية متاحة على [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/).
 
 <div dir="ltr" align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-scenarios-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-scenarios-light.svg">
-    <img src="../docs/img/bench-scenarios-light.svg" width="920" alt="زمن بناء المشروع الوسيط عبر ستة سيناريوهات: Cargo وCargo + sccache وMitts">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg" width="920" alt="زمن بناء المشروع الوسيط عبر ستة سيناريوهات: Cargo وCargo + sccache وMitts">
   </picture>
 </div>
 
@@ -372,9 +372,9 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 
 <div dir="ltr" align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-swarm-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-swarm-light.svg">
-    <img src="../docs/img/bench-swarm-light.svg" width="920" alt="لوحة نتائج بناء 12 شجرة عمل متوازية عبر 100 مشروع Rust: الزمن والمعالج وتشغيلات المترجم والكتابة على القرص">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg" width="920" alt="لوحة نتائج بناء 12 شجرة عمل متوازية عبر 100 مشروع Rust: الزمن والمعالج وتشغيلات المترجم والكتابة على القرص">
   </picture>
 </div>
 
@@ -410,7 +410,7 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 | نظام Windows (x86-64 MSVC) | مكتمل، ملفات تنفيذية مع 0.5.0 |
 | الترجمة المتقاطعة (<bdi>`--target`</bdi>) | مكتمل |
 
-المعالم الرئيسية والأدلة: [ROADMAP.md](../ROADMAP.md).
+المعالم الرئيسية والأدلة: [ROADMAP.md](https://github.com/alex09x/mitts/blob/main/ROADMAP.md).
 
 <a id="faq"></a>
 ## الأسئلة الشائعة
@@ -438,8 +438,8 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 - المخرجات المشتركة غير قابلة للتغيير ويتم التحقق منها قبل الاستخدام. وتبقى الحالة المتغيرة داخل كل مساحة عمل. لا روابط ثابتة لملفات قابلة للكتابة، ولا تلاعب بالطوابع الزمنية.
 - لا تمس عمليات التنظيف مخرجات أي عملية بناء نشطة على الإطلاق.
 
-قواعد المساهمين والوكلاء: [AGENTS.md](../AGENTS.md).
-قرارات البنية المعمارية: [docs/decisions](../docs/decisions).
+قواعد المساهمين والوكلاء: [AGENTS.md](https://github.com/alex09x/mitts/blob/main/AGENTS.md).
+قرارات البنية المعمارية: [docs/decisions](https://github.com/alex09x/mitts/blob/main/docs/decisions).
 
 <a id="author"></a>
 ## المؤلف
@@ -454,7 +454,7 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 <a id="citation"></a>
 ## الاستشهاد
 
-للاستشهاد بـ Mitts، استخدم الإصدار المؤرشف. يشير معرّف DOI المفاهيمي <bdi>[10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)</bdi> دائماً إلى أحدث إصدار؛ ومعرّف DOI للإصدار 0.5.9 هو <bdi>[10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535)</bdi>. تقرأ ميزة «Cite this repository» في GitHub الملف <bdi>[CITATION.cff](../CITATION.cff)</bdi>.
+للاستشهاد بـ Mitts، استخدم الإصدار المؤرشف. يشير معرّف DOI المفاهيمي <bdi>[10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)</bdi> دائماً إلى أحدث إصدار؛ ومعرّف DOI للإصدار 0.5.9 هو <bdi>[10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535)</bdi>. تقرأ ميزة «Cite this repository» في GitHub الملف <bdi>[CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)</bdi>.
 
 <div dir="ltr">
 
@@ -475,10 +475,10 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 <a id="license"></a>
 ## المساهمة
 
-نرحب بتقارير الأخطاء وطلبات الدمج. يشرح [CONTRIBUTING.md](../CONTRIBUTING.md) (بالإنجليزية) كيفية الإبلاغ عن خطأ، وكيفية بناء المستودع واختباره باستخدام Mitts، ومن أين تبدأ ([good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)).
+نرحب بتقارير الأخطاء وطلبات الدمج. يشرح [CONTRIBUTING.md](https://github.com/alex09x/mitts/blob/main/CONTRIBUTING.md) (بالإنجليزية) كيفية الإبلاغ عن خطأ، وكيفية بناء المستودع واختباره باستخدام Mitts، ومن أين تبدأ ([good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)).
 
 ## الترخيص
 
-مرخص بترخيص مزدوج بموجب [MIT](../LICENSE-MIT) أو [Apache-2.0](../LICENSE-APACHE)، وفقاً لاختيارك.
+مرخص بترخيص مزدوج بموجب [MIT](https://github.com/alex09x/mitts/blob/main/LICENSE-MIT) أو [Apache-2.0](https://github.com/alex09x/mitts/blob/main/LICENSE-APACHE)، وفقاً لاختيارك.
 
 </div>

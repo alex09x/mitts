@@ -5,7 +5,7 @@
 > Канонической и наиболее актуальной версией является [README на английском языке](https://github.com/alex09x/mitts/blob/main/README.md).
 
 <p align="center">
-  <img src="../site/logo.svg" width="96" height="96" alt="Mitts Build logo">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/logo.svg" width="96" height="96" alt="Mitts Build logo">
 </p>
 
 <h1 align="center">Mitts Build</h1>
@@ -29,9 +29,9 @@
   <a href="#quick-start">Быстрый старт</a> ·
   <a href="#how-it-works">Как это работает</a> ·
   <a href="#architecture">Архитектура</a> ·
-  <a href="../docs/architecture.md">Протокол</a> ·
+  <a href="https://github.com/alex09x/mitts/blob/main/docs/architecture.md">Протокол</a> ·
   <a href="#limitations">Ограничения</a> ·
-  <a href="../ROADMAP.md">План развития</a>
+  <a href="https://github.com/alex09x/mitts/blob/main/ROADMAP.md">План развития</a>
 </p>
 
 <p align="center">
@@ -51,9 +51,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-hero-light.svg">
-    <img src="../docs/img/bench-hero-light.svg" width="920" alt="Сборка 12 worktree для 100 проектов на Rust на Mac занимает 13 минут с Mitts и 76 минут с Cargo; число запусков компилятора снижается с 90,961 до 6,905, а запись на диск — с 641 GB до 112 GB">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg" width="920" alt="Сборка 12 worktree для 100 проектов на Rust на Mac занимает 13 минут с Mitts и 76 минут с Cargo; число запусков компилятора снижается с 90,961 до 6,905, а запись на диск — с 641 GB до 112 GB">
   </picture>
 </p>
 
@@ -196,7 +196,7 @@ mitts install ripgrep        # build a binary with the shared cache into ~/.carg
 mitts search | info | login | logout | owner | yank | report | version
 ```
 
-Полный список и немногие отличия от Cargo — в [docs/cargo-commands.md](../docs/cargo-commands.md).
+Полный список и немногие отличия от Cargo — в [docs/cargo-commands.md](https://github.com/alex09x/mitts/blob/main/docs/cargo-commands.md).
 
 Для проектов в Git упаковка требует чистого репозитория, если не указан `--allow-dirty`. Шаблоны `include` в манифесте могут выбирать игнорируемые файлы; вложенные пакеты рабочей области и каталоги по символическим ссылкам пока не поддерживаются. `mitts publish` публикует на crates.io или в другой реестр через `--registry` и берёт токен из `CARGO_REGISTRY_TOKEN`, `mitts login` или `--token`.
 
@@ -260,12 +260,12 @@ steps:
     if: always()
 ```
 
-Входы, выходы, ключ кэша и ограничения: [docs/github-action.md](../docs/github-action.md).
+Входы, выходы, ключ кэша и ограничения: [docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md).
 
 <a id="how-it-works"></a>
 ## Как это работает
 
-```
+```text
 Cargo.toml + Cargo.lock
         │
         ▼
@@ -300,7 +300,7 @@ Cargo.toml + Cargo.lock
 
 Полный протокол — вывод ключей, блокировки, build-скрипты, быстрый путь,
 структура хранилища и сборка мусора — описан в
-[docs/architecture.md](../docs/architecture.md).
+[docs/architecture.md](https://github.com/alex09x/mitts/blob/main/docs/architecture.md).
 
 <a id="architecture"></a>
 ## Архитектура
@@ -309,7 +309,7 @@ Mitts представляет собой независимое от языка
 не знает о Cargo; адаптер Rust преобразует воркспейс Cargo в действия
 с ключами.
 
-```
+```text
                  ┌──────────────────────────────────────────────┐
   mitts CLI ───▶ │ Rust adapter                                 │
   (src/cli)      │ manifest · resolver · fetcher · features     │
@@ -331,7 +331,7 @@ Mitts представляет собой независимое от языка
 | `src/adapter/rust/` | Семантика Cargo: манифесты, локфайл, sparse-индекс, разрешение фичей, планирование единиц, ключи действий, исполнитель DAG, build-скрипты, доктесты |
 | `src/adapter/c/` | Экспериментальный адаптер C/C++ на том же хранилище |
 | `src/core/` | Независимое от языка хранилище (`cas.rs`), кэш действий, блокировки, jobserver, быстрый путь (`build_lock*.rs`), сборщик мусора (GC), reflinks |
-| `docs/` | [Протокол](../docs/architecture.md), [архитектурные решения](../docs/decisions), [сценарии](../docs/scenarios) |
+| `docs/` | [Протокол](https://github.com/alex09x/mitts/blob/main/docs/architecture.md), [архитектурные решения](https://github.com/alex09x/mitts/blob/main/docs/decisions), [сценарии](https://github.com/alex09x/mitts/blob/main/docs/scenarios) |
 | `tests/` | Интеграционные тесты, включая тесты на паритет с Cargo и инвалидацию кэша |
 | `scripts/` | Инструменты бенчмаркинга и аудита |
 | `fixtures/` | Минимальные проекты Rust и C, используемые тестами |
@@ -429,13 +429,13 @@ Mitts находится в статусе предварительного ре
 <a id="performance"></a>
 ## Производительность
 
-Измерено на Mitts `0.3.17` на корпусе из **100 проектов на Rust с открытым исходным кодом** на macOS (Apple M2 Ultra, APFS) и Linux ARM64 (XFS), а также **90** на Linux x86_64 (AMD Ryzen 9 9950X, XFS) в сравнении с чистым `cargo` и связкой `cargo` со `sccache` (`0.17.0`). Каждое значение — медиана по 3 прогонам с проверкой паритета по диагностике, кодам выхода и результатам тестов; все измеренные проекты остаются в общих итогах (`0`, `7` и `0` прогонов с пометкой шума), и ни одно число не завышает результат измерений: показатели базовых линий усекаются вниз, а значения Mitts округляются вверх ([ROADMAP M8](../ROADMAP.md)). Полное исследование, данные по каждому проекту и методология опубликованы на [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/).
+Измерено на Mitts `0.3.17` на корпусе из **100 проектов на Rust с открытым исходным кодом** на macOS (Apple M2 Ultra, APFS) и Linux ARM64 (XFS), а также **90** на Linux x86_64 (AMD Ryzen 9 9950X, XFS) в сравнении с чистым `cargo` и связкой `cargo` со `sccache` (`0.17.0`). Каждое значение — медиана по 3 прогонам с проверкой паритета по диагностике, кодам выхода и результатам тестов; все измеренные проекты остаются в общих итогах (`0`, `7` и `0` прогонов с пометкой шума), и ни одно число не завышает результат измерений: показатели базовых линий усекаются вниз, а значения Mitts округляются вверх ([ROADMAP M8](https://github.com/alex09x/mitts/blob/main/ROADMAP.md)). Полное исследование, данные по каждому проекту и методология опубликованы на [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/).
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-scenarios-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-scenarios-light.svg">
-    <img src="../docs/img/bench-scenarios-light.svg" width="920" alt="Время сборки медианного проекта в шести сценариях: Cargo, Cargo + sccache и Mitts">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg" width="920" alt="Время сборки медианного проекта в шести сценариях: Cargo, Cargo + sccache и Mitts">
   </picture>
 </p>
 
@@ -449,9 +449,9 @@ Mitts находится в статусе предварительного ре
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-swarm-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-swarm-light.svg">
-    <img src="../docs/img/bench-swarm-light.svg" width="920" alt="Сводные показатели параллельной сборки 12 worktree на 100 проектах Rust: время, CPU, запуски компилятора и запись на диск">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg" width="920" alt="Сводные показатели параллельной сборки 12 worktree на 100 проектах Rust: время, CPU, запуски компилятора и запись на диск">
   </picture>
 </p>
 
@@ -486,7 +486,7 @@ Mitts находится в статусе предварительного ре
 | Windows (x86-64 MSVC) | готово, бинарники с 0.5.0 |
 | Кросс-компиляция (`--target`) | готово |
 
-Этапы и свидетельства реализации: [ROADMAP.md](../ROADMAP.md).
+Этапы и свидетельства реализации: [ROADMAP.md](https://github.com/alex09x/mitts/blob/main/ROADMAP.md).
 
 ## Часто задаваемые вопросы (FAQ)
 
@@ -524,8 +524,8 @@ Mitts использует те же стандартные пути вывод�
   в каждом воркспейсе. Никаких жестких ссылок на доступные для записи файлы, никаких манипуляций со временем изменения файлов.
 - Очистка никогда не затрагивает артефакты активной сборки.
 
-Правила для участников и агентов: [AGENTS.md](../AGENTS.md).
-Архитектурные решения: [docs/decisions](../docs/decisions).
+Правила для участников и агентов: [AGENTS.md](https://github.com/alex09x/mitts/blob/main/AGENTS.md).
+Архитектурные решения: [docs/decisions](https://github.com/alex09x/mitts/blob/main/docs/decisions).
 
 ## Автор
 
@@ -534,7 +534,7 @@ Mitts использует те же стандартные пути вывод�
 
 ## Цитирование
 
-Чтобы сослаться на Mitts, используйте архивированный релиз. Концептуальный DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) всегда ведёт к последней версии; DOI версии 0.5.9 — [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535). Кнопка GitHub «Cite this repository» читает [CITATION.cff](../CITATION.cff).
+Чтобы сослаться на Mitts, используйте архивированный релиз. Концептуальный DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) всегда ведёт к последней версии; DOI версии 0.5.9 — [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535). Кнопка GitHub «Cite this repository» читает [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
 @software{panasenko_2026_24583535,
@@ -550,8 +550,8 @@ Mitts использует те же стандартные пути вывод�
 
 ## Участие в разработке
 
-Сообщения об ошибках и pull request'ы приветствуются. В [CONTRIBUTING.md](../CONTRIBUTING.md) (на английском) описано, как сообщить об ошибке, как собрать и протестировать проект с помощью Mitts и с чего начать ([good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)).
+Сообщения об ошибках и pull request'ы приветствуются. В [CONTRIBUTING.md](https://github.com/alex09x/mitts/blob/main/CONTRIBUTING.md) (на английском) описано, как сообщить об ошибке, как собрать и протестировать проект с помощью Mitts и с чего начать ([good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)).
 
 ## Лицензия
 
-Двойная лицензия под [MIT](../LICENSE-MIT) ИЛИ [Apache-2.0](../LICENSE-APACHE), по вашему выбору.
+Двойная лицензия под [MIT](https://github.com/alex09x/mitts/blob/main/LICENSE-MIT) ИЛИ [Apache-2.0](https://github.com/alex09x/mitts/blob/main/LICENSE-APACHE), по вашему выбору.

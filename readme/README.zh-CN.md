@@ -4,7 +4,7 @@
 > 本文是官方英文文档在提交 [1a92608](https://github.com/alex09x/mitts/blob/1a926080b49fae712d44fdae44fb6f96b80d3499/README.md) 处的简体中文翻译。权威且最新的版本请参阅[英文 README](https://github.com/alex09x/mitts/blob/main/README.md)。
 
 <p align="center">
-  <img src="../site/logo.svg" width="96" height="96" alt="Mitts Build logo">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/logo.svg" width="96" height="96" alt="Mitts Build logo">
 </p>
 
 <h1 align="center">Mitts Build</h1>
@@ -28,9 +28,9 @@
   <a href="#quick-start">快速开始</a> ·
   <a href="#how-it-works">工作原理</a> ·
   <a href="#architecture">架构</a> ·
-  <a href="../docs/architecture.md">协议</a> ·
+  <a href="https://github.com/alex09x/mitts/blob/main/docs/architecture.md">协议</a> ·
   <a href="#limitations">局限性</a> ·
-  <a href="../ROADMAP.md">路线图</a>
+  <a href="https://github.com/alex09x/mitts/blob/main/ROADMAP.md">路线图</a>
 </p>
 
 <p align="center">
@@ -50,9 +50,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-hero-light.svg">
-    <img src="../docs/img/bench-hero-light.svg" width="920" alt="在 Mac 上同时构建 100 个 Rust 项目的 12 个 worktree，Mitts 耗时 13 分钟而 Cargo 耗时 76 分钟；编译器调用次数从 90,961 次降至 6,905 次，磁盘写入量从 641 GB 降至 112 GB">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg" width="920" alt="在 Mac 上同时构建 100 个 Rust 项目的 12 个 worktree，Mitts 耗时 13 分钟而 Cargo 耗时 76 分钟；编译器调用次数从 90,961 次降至 6,905 次，磁盘写入量从 641 GB 降至 112 GB">
   </picture>
 </p>
 
@@ -156,7 +156,7 @@ mitts install ripgrep        # build a binary with the shared cache into ~/.carg
 mitts search | info | login | logout | owner | yank | report | version
 ```
 
-完整列表以及 Mitts 与 Cargo 的少数差异见 [docs/cargo-commands.md](../docs/cargo-commands.md)。
+完整列表以及 Mitts 与 Cargo 的少数差异见 [docs/cargo-commands.md](https://github.com/alex09x/mitts/blob/main/docs/cargo-commands.md)。
 
 对于 Git 项目，除非给出 `--allow-dirty`，打包要求代码仓库整洁。清单的 `include` 模式可以选择被忽略的文件；嵌套的工作区 package 以及符号链接目录目前尚不支持。`mitts publish` 面向 crates.io，或通过 `--registry` 面向其他注册表，并从 `CARGO_REGISTRY_TOKEN`、`mitts login` 或 `--token` 读取令牌。
 
@@ -189,12 +189,12 @@ steps:
     if: always()
 ```
 
-输入、输出、缓存键和限制：[docs/github-action.md](../docs/github-action.md)。
+输入、输出、缓存键和限制：[docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md)。
 
 <a id="how-it-works"></a>
 ## 工作原理
 
-```
+```text
 Cargo.toml + Cargo.lock
         │
         ▼
@@ -220,14 +220,14 @@ Cargo.toml + Cargo.lock
 
 构建成功后，Mitts 会记录工作区快照。如果其中没有任何内容变动，下一次构建将直接跳到结果。任何不匹配都会回退到全量键控构建，因此快速路径绝不会跳过协议本应执行的工作。
 
-完整的协议——键派生、锁机制、build script、快速路径、存储布局与垃圾回收——见 [docs/architecture.md](../docs/architecture.md)。
+完整的协议——键派生、锁机制、build script、快速路径、存储布局与垃圾回收——见 [docs/architecture.md](https://github.com/alex09x/mitts/blob/main/docs/architecture.md)。
 
 <a id="architecture"></a>
 ## 架构
 
 Mitts 是一个语言无关的核心，上层覆盖语言适配器。核心对 Cargo 一无所知；Rust 适配器负责将 Cargo 工作区转换为带键的动作。
 
-```
+```text
                  ┌──────────────────────────────────────────────┐
   mitts CLI ───▶ │ Rust adapter                                 │
   (src/cli)      │ manifest · resolver · fetcher · features     │
@@ -249,7 +249,7 @@ Mitts 是一个语言无关的核心，上层覆盖语言适配器。核心对 C
 | `src/adapter/rust/` | Cargo 语义：清单、lockfile、sparse index、特性解析、单元规划、动作键、DAG 运行器、build script、文档测试 |
 | `src/adapter/c/` | 基于同一存储的实验性 C/C++ 适配器 |
 | `src/core/` | 语言无关的存储（`cas.rs`）、动作缓存、锁、jobserver、快速路径（`build_lock*.rs`）、GC、reflink |
-| `docs/` | [协议](../docs/architecture.md)、[设计决策](../docs/decisions)、[场景说明](../docs/scenarios) |
+| `docs/` | [协议](https://github.com/alex09x/mitts/blob/main/docs/architecture.md)、[设计决策](https://github.com/alex09x/mitts/blob/main/docs/decisions)、[场景说明](https://github.com/alex09x/mitts/blob/main/docs/scenarios) |
 | `tests/` | 集成测试，包括 Cargo 等价性测试与缓存失效测试 |
 | `scripts/` | 基准测试与审计测试套件 |
 | `fixtures/` | 测试使用的最小 Rust 和 C 项目 |
@@ -315,13 +315,13 @@ Mitts 处于预发布阶段。在依赖它之前请先了解以下几点：
 <a id="performance"></a>
 ## 性能
 
-基于 Mitts `0.3.17` 在 macOS（Apple M2 Ultra，APFS）与 Linux ARM64（XFS）上的 **100 个开源 Rust 项目**，以及 Linux x86_64（AMD Ryzen 9 9950X，XFS）上的 **90 个项目**实测，对比原生 `cargo` 与 `cargo` + `sccache`（`0.17.0`）。每项读数均为 3 次重复运行的中位数，并校验诊断信息、退出码与测试结果等价性；全部受测项目均计入汇总（分别有 `0`、`7`、`0` 个运行被标记为波动），且所有数字均不夸大实测优势：基线数据向下截断，Mitts 数据向上进位（[ROADMAP M8](../ROADMAP.md)）。完整研究报告、逐项目数据与测试方法见 [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/)。
+基于 Mitts `0.3.17` 在 macOS（Apple M2 Ultra，APFS）与 Linux ARM64（XFS）上的 **100 个开源 Rust 项目**，以及 Linux x86_64（AMD Ryzen 9 9950X，XFS）上的 **90 个项目**实测，对比原生 `cargo` 与 `cargo` + `sccache`（`0.17.0`）。每项读数均为 3 次重复运行的中位数，并校验诊断信息、退出码与测试结果等价性；全部受测项目均计入汇总（分别有 `0`、`7`、`0` 个运行被标记为波动），且所有数字均不夸大实测优势：基线数据向下截断，Mitts 数据向上进位（[ROADMAP M8](https://github.com/alex09x/mitts/blob/main/ROADMAP.md)）。完整研究报告、逐项目数据与测试方法见 [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/)。
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-scenarios-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-scenarios-light.svg">
-    <img src="../docs/img/bench-scenarios-light.svg" width="920" alt="六种场景下中位数项目的构建耗时：Cargo、Cargo + sccache 与 Mitts">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg" width="920" alt="六种场景下中位数项目的构建耗时：Cargo、Cargo + sccache 与 Mitts">
   </picture>
 </p>
 
@@ -335,9 +335,9 @@ Mitts 未占优的场景：
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-swarm-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-swarm-light.svg">
-    <img src="../docs/img/bench-swarm-light.svg" width="920" alt="100 个 Rust 项目上 12 个并行 worktree 构建计分板：耗时、CPU、编译器调用次数与磁盘写入量">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg" width="920" alt="100 个 Rust 项目上 12 个并行 worktree 构建计分板：耗时、CPU、编译器调用次数与磁盘写入量">
   </picture>
 </p>
 
@@ -372,7 +372,7 @@ macOS 上的总 CPU 时间从 **20.3 h**（`cargo`）和 **8.0 h**（`sccache`�
 | Windows (x86-64 MSVC) | 已完成，0.5.0 起提供二进制 |
 | 交叉编译 (`--target`) | 已完成 |
 
-里程碑与证明：[ROADMAP.md](../ROADMAP.md)。
+里程碑与证明：[ROADMAP.md](https://github.com/alex09x/mitts/blob/main/ROADMAP.md)。
 
 ## 常见问题
 
@@ -398,8 +398,8 @@ Mitts 使用与 Cargo 相同的默认输出路径。其共享工件存储保持�
 - 共享工件不可变且在使用前经过校验。可变状态保留在各个工作区中。不建立指向可写文件的硬链接，不搞时间戳花招。
 - 清理操作绝不触碰正在进行的活跃构建的工件。
 
-贡献者与 Agent 规则：[AGENTS.md](../AGENTS.md)。
-架构决策：[docs/decisions](../docs/decisions)。
+贡献者与 Agent 规则：[AGENTS.md](https://github.com/alex09x/mitts/blob/main/AGENTS.md)。
+架构决策：[docs/decisions](https://github.com/alex09x/mitts/blob/main/docs/decisions)。
 
 ## 作者
 
@@ -407,7 +407,7 @@ Mitts 使用与 Cargo 相同的默认输出路径。其共享工件存储保持�
 
 ## 引用
 
-引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.5.9 的版本 DOI 为 [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535)。GitHub 的「Cite this repository」会读取 [CITATION.cff](../CITATION.cff)。
+引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.5.9 的版本 DOI 为 [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
 
 ```bibtex
 @software{panasenko_2026_24583535,
@@ -423,8 +423,8 @@ Mitts 使用与 Cargo 相同的默认输出路径。其共享工件存储保持�
 
 ## 参与贡献
 
-欢迎提交错误报告和拉取请求。[CONTRIBUTING.md](../CONTRIBUTING.md)（英文）介绍了如何报告错误、如何用 Mitts 构建和测试仓库，以及从哪里开始（[good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)）。
+欢迎提交错误报告和拉取请求。[CONTRIBUTING.md](https://github.com/alex09x/mitts/blob/main/CONTRIBUTING.md)（英文）介绍了如何报告错误、如何用 Mitts 构建和测试仓库，以及从哪里开始（[good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)）。
 
 ## 许可证
 
-基于 [MIT](../LICENSE-MIT) 或 [Apache-2.0](../LICENSE-APACHE) 双重许可，任您选择。
+基于 [MIT](https://github.com/alex09x/mitts/blob/main/LICENSE-MIT) 或 [Apache-2.0](https://github.com/alex09x/mitts/blob/main/LICENSE-APACHE) 双重许可，任您选择。
