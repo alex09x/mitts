@@ -154,3 +154,57 @@ fn an_inherited_workspace_dependency_is_checked_by_its_version() {
     );
     assert!(!compatible(&root), "itoa 2 is required, 1.0.11 is locked");
 }
+
+/// Issue 212: the lock held `inner-sys` as a path package; the manifest now asks for it from
+/// the registry. The path entry of the same name and version must not count as locked.
+const PATH_LOCK: &str = r#"version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "inner-sys",
+]
+
+[[package]]
+name = "inner-sys"
+version = "0.1.2"
+"#;
+
+fn compatible_with(lock: &str, manifest_path: &Path) -> bool {
+    CargoLock::parse(lock)
+        .unwrap()
+        .validate_manifest_compatibility(manifest_path)
+        .unwrap()
+}
+
+#[test]
+fn a_path_entry_does_not_lock_a_registry_requirement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!("{PKG}\n[dependencies]\ninner-sys = \"0.1.2\"\n"),
+    );
+    assert!(!compatible_with(PATH_LOCK, &path), "needs a resolve");
+
+    // Patched to a path, the crate is locked without a registry source: still current.
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!(
+            "{PKG}\n[dependencies]\ninner-sys = \"0.1.2\"\n\n[patch.crates-io]\ninner-sys = {{ path = \"inner-sys\" }}\n"
+        ),
+    );
+    assert!(compatible_with(PATH_LOCK, &path), "a patched crate is locked by its patch");
+
+    // Inherited from the workspace table, which may name a path: any entry will do.
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!(
+            "{PKG}\n[dependencies]\ninner-sys = {{ workspace = true }}\n\n[workspace]\n\n[workspace.dependencies]\ninner-sys = {{ path = \"inner-sys\" }}\n"
+        ),
+    );
+    assert!(compatible_with(PATH_LOCK, &path));
+}
