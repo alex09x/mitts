@@ -14,7 +14,7 @@
 //! the sparse index, path ones inside the same repository, git ones recursively.
 
 use anyhow::{anyhow, bail, Context, Result};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::git_source::{resolve_reference, GitReference, GitSource, GitSourceStore};
@@ -22,6 +22,7 @@ use super::lockfile::CargoLockPackage;
 use super::manifest::CargoToml;
 use super::manifest_models::{TomlDependency, TomlDetailedDep};
 use super::registry_config::RegistryConfig;
+use super::resolver::member_deps::DepSpec;
 use super::resolver::ManifestDirectDep;
 use crate::core::cache_root::GIT_DIR;
 
@@ -32,6 +33,12 @@ pub struct GitResolution {
     pub packages: Vec<CargoLockPackage>,
     /// Registry requirements those packages declare; the index resolver takes them from here.
     pub registry_deps: Vec<ManifestDirectDep>,
+    /// Each package's dependencies with the requirement of every registry one, keyed by
+    /// `(name, version, lock source)`. The `dependencies` lists above are bare names; once the
+    /// lock holds every package, these give "name version" where a name is shared (one
+    /// package can depend on two versions of a crate under two names: slint's `wgpu-29` and
+    /// `wgpu-30`, both the crate `wgpu`).
+    pub(crate) dep_specs: HashMap<(String, String, String), Vec<DepSpec>>,
 }
 
 pub struct GitResolver {
@@ -120,6 +127,9 @@ impl GitResolver {
         }
 
         let mut dep_names = Vec::new();
+        let mut specs = Vec::new();
+        // (key in the manifest, index in `out.registry_deps`) of this package's registry deps.
+        let mut registry_keys: Vec<(String, usize)> = Vec::new();
         let tables = [&toml.dependencies, &toml.build_dependencies]
             .into_iter()
             .chain(
@@ -130,8 +140,10 @@ impl GitResolver {
         for (dname, dval) in tables.flatten() {
             let listed = match dval {
                 TomlDependency::Simple(req) => {
+                    registry_keys.push((dname.clone(), out.registry_deps.len()));
                     out.registry_deps
                         .push(ManifestDirectDep::crates_io(dname.clone(), req.clone()));
+                    specs.push(DepSpec::registry(dname.clone(), Some(req.clone())));
                     dname.clone()
                 }
                 TomlDependency::Detailed(d) if d.path.is_some() => {
@@ -143,13 +155,18 @@ impl GitResolver {
                             src.url
                         );
                     }
-                    self.collect(src, checkout, &dir, offline, out)?
+                    let n = self.collect(src, checkout, &dir, offline, out)?;
+                    specs.push(DepSpec::bare(n.clone()));
+                    n
                 }
                 TomlDependency::Detailed(d) if d.git.is_some() => {
-                    self.resolve(dname, d, offline, out)?
+                    let n = self.resolve(dname, d, offline, out)?;
+                    specs.push(DepSpec::bare(n.clone()));
+                    n
                 }
                 TomlDependency::Detailed(d) => {
                     let pkg = d.package_name.clone().unwrap_or_else(|| dname.clone());
+                    registry_keys.push((dname.clone(), out.registry_deps.len()));
                     out.registry_deps.push(ManifestDirectDep {
                         name: pkg.clone(),
                         req: d.version.clone().unwrap_or_else(|| "*".to_string()),
@@ -159,13 +176,34 @@ impl GitResolver {
                         features: d.features.clone().unwrap_or_default(),
                         default_features: d.default_features.unwrap_or(true),
                     });
+                    specs.push(DepSpec::registry(pkg.clone(), d.version.clone()));
                     pkg
                 }
             };
             dep_names.push(listed);
         }
+        // Like a workspace member, a git package enters the lock with every feature on: its
+        // `dep/feat` and `dep?/feat` entries turn `feat` on for that registry dependency
+        // (slint's winit backend: `softbuffer?/wayland`, which pulls in `wayland-client`).
+        // Without them the lock missed packages a default build needs.
+        for value in toml.features.values().flatten() {
+            let Some((dep, feat)) = value.split_once('/') else {
+                continue;
+            };
+            let dep = dep.trim_end_matches('?');
+            for (_, idx) in registry_keys.iter().filter(|(k, _)| k == dep) {
+                let features = &mut out.registry_deps[*idx].features;
+                if !features.iter().any(|f| f == feat) {
+                    features.push(feat.to_string());
+                }
+            }
+        }
         dep_names.sort();
         dep_names.dedup();
+        specs.sort();
+        specs.dedup();
+        out.dep_specs
+            .insert((name.clone(), version.clone(), source.clone()), specs);
         out.packages.push(CargoLockPackage {
             name: name.clone(),
             version,

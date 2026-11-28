@@ -18,7 +18,7 @@ use super::CargoLockPackage;
 
 /// One dependency of a path package, before the lock is complete.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct DepSpec {
+pub(crate) struct DepSpec {
     pub name: String,
     /// The version of a path package dependency.
     pub path_version: Option<String>,
@@ -27,7 +27,7 @@ pub(super) struct DepSpec {
 }
 
 impl DepSpec {
-    pub(super) fn bare(name: impl Into<String>) -> Self {
+    pub(crate) fn bare(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             path_version: None,
@@ -43,7 +43,7 @@ impl DepSpec {
         }
     }
 
-    pub(super) fn registry(name: impl Into<String>, req: Option<String>) -> Self {
+    pub(crate) fn registry(name: impl Into<String>, req: Option<String>) -> Self {
         Self {
             name: name.into(),
             path_version: None,
