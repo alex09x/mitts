@@ -17,8 +17,13 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// The lock the next [`explain_plan`] call plans from instead of `Cargo.lock` (see
+/// [`super::planner_lock_gap`]).
+static LOCK_FOR_THIS_BUILD: std::sync::Mutex<Option<CargoLock>> = std::sync::Mutex::new(None);
+
 /// Derives the effective build plan and compilation units natively without invoking Cargo.
 pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplanation> {
+    let original_opt = opt;
     // `-p name@version` becomes the name plus `package_versions` before anything compares it.
     let split = opt.with_package_specs_split();
     let mut selected = split;
@@ -107,7 +112,11 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         .ancestors()
         .map(|p| p.join("Cargo.lock"))
         .find(|p| p.is_file());
+    // Set when the first plan found features turning on packages the lock lacks.
+    let in_memory = LOCK_FOR_THIS_BUILD.lock().unwrap().take();
+    let replanning = in_memory.is_some();
     let mut lockfile = match lock_path {
+        _ if replanning => in_memory.expect("checked"),
         Some(ref lp) if opt.locked || opt.frozen => {
             let lock = CargoLock::from_file(lp)?;
             if !lock.validate_manifest_compatibility(&manifest_path)? {
@@ -315,6 +324,22 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         is_primary_pkg,
         Some(ws_root.as_path()),
     );
+    // Features that turn on optional dependencies the lock lacks (`--features slint/mcp`):
+    // resolve the graph again in memory, keeping the versions the lock pins, and plan once
+    // more from it. The lock file stays as it is, as with Cargo (issue 223).
+    if !replanning {
+        if let Some(gap) = super::planner_lock_gap::first_missing(&units, &resolved_packages) {
+            if crate::core::verbosity::level() >= 1 {
+                eprintln!("[mitts] Cargo.lock does not cover this build ({gap}): resolving the dependencies for it in memory");
+            }
+            let full = super::resolver::NativeResolver::for_cache_dir(opt.cache_dir.as_deref())?
+                .prefer_locked(&lockfile)
+                .resolve_manifest(&manifest_path, opt.offline || opt.frozen)?;
+            *LOCK_FOR_THIS_BUILD.lock().unwrap() = Some(full);
+            drop(manifest_scope);
+            return explain_plan(original_opt);
+        }
+    }
     let t_units = std::time::Instant::now();
     let s_units = super::compiler_resolve::rustc_subproc_stats();
 
