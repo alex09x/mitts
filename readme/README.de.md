@@ -5,7 +5,7 @@
 > Die kanonische und aktuellste Version ist die [englische README](https://github.com/alex09x/mitts/blob/main/README.md).
 
 <p align="center">
-  <img src="../site/logo.svg" width="96" height="96" alt="Mitts Build logo">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/logo.svg" width="96" height="96" alt="Mitts Build logo">
 </p>
 
 <h1 align="center">Mitts Build</h1>
@@ -29,9 +29,9 @@
   <a href="#quick-start">Schnellstart</a> ·
   <a href="#how-it-works">Funktionsweise</a> ·
   <a href="#architecture">Architektur</a> ·
-  <a href="../docs/architecture.md">Protokoll</a> ·
+  <a href="https://github.com/alex09x/mitts/blob/main/docs/architecture.md">Protokoll</a> ·
   <a href="#limitations">Einschränkungen</a> ·
-  <a href="../ROADMAP.md">Roadmap</a>
+  <a href="https://github.com/alex09x/mitts/blob/main/ROADMAP.md">Roadmap</a>
 </p>
 
 <p align="center">
@@ -51,9 +51,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-hero-light.svg">
-    <img src="../docs/img/bench-hero-light.svg" width="920" alt="Das Bauen von 12 Worktrees von 100 Rust-Projekten auf einem Mac dauert 13 Minuten mit Mitts und 76 Minuten mit Cargo; die Compiler-Läufe sinken von 90,961 auf 6,905 und die geschriebene Datenmenge von 641 GB auf 112 GB">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg" width="920" alt="Das Bauen von 12 Worktrees von 100 Rust-Projekten auf einem Mac dauert 13 Minuten mit Mitts und 76 Minuten mit Cargo; die Compiler-Läufe sinken von 90,961 auf 6,905 und die geschriebene Datenmenge von 641 GB auf 112 GB">
   </picture>
 </p>
 
@@ -196,7 +196,7 @@ mitts install ripgrep        # build a binary with the shared cache into ~/.carg
 mitts search | info | login | logout | owner | yank | report | version
 ```
 
-Die vollständige Liste mit den wenigen Abweichungen von Cargo steht in [docs/cargo-commands.md](../docs/cargo-commands.md).
+Die vollständige Liste mit den wenigen Abweichungen von Cargo steht in [docs/cargo-commands.md](https://github.com/alex09x/mitts/blob/main/docs/cargo-commands.md).
 
 Bei Git-Projekten erfordert das Paketieren ein sauberes Repository, sofern nicht `--allow-dirty` angegeben ist. Manifest-`include`-Muster können ignorierte Dateien auswählen; verschachtelte Workspace-Pakete und Verzeichnisse mit symbolischen Links werden noch nicht unterstützt. `mitts publish` veröffentlicht auf crates.io oder mit `--registry` in einer anderen Registry und liest das Token aus `CARGO_REGISTRY_TOKEN`, `mitts login` oder `--token`.
 
@@ -259,12 +259,12 @@ steps:
     if: always()
 ```
 
-Eingaben, Ausgaben, Cache-Schlüssel und Grenzen: [docs/github-action.md](../docs/github-action.md).
+Eingaben, Ausgaben, Cache-Schlüssel und Grenzen: [docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md).
 
 <a id="how-it-works"></a>
 ## Funktionsweise
 
-```
+```text
 Cargo.toml + Cargo.lock
         │
         ▼
@@ -299,7 +299,7 @@ die das Protokoll ausführen würde.
 
 Das vollständige Protokoll – Schlüsselableitung, Sperren, Build-Skripte, der schnelle Pfad,
 Speicherlayout und Garbage Collection – befindet sich in
-[docs/architecture.md](../docs/architecture.md).
+[docs/architecture.md](https://github.com/alex09x/mitts/blob/main/docs/architecture.md).
 
 <a id="architecture"></a>
 ## Architektur
@@ -308,7 +308,7 @@ Mitts besteht aus einem sprachneutralen Kern mit darauf aufsetzenden Sprachadapt
 nichts über Cargo; der Rust-Adapter überführt einen Cargo-Workspace in geschlüsselte
 Aktionen.
 
-```
+```text
                  ┌──────────────────────────────────────────────┐
   mitts CLI ───▶ │ Rust adapter                                 │
   (src/cli)      │ manifest · resolver · fetcher · features     │
@@ -330,7 +330,7 @@ Aktionen.
 | `src/adapter/rust/` | Cargo-Semantik: Manifeste, Lock-Datei, Sparse-Index, Feature-Auflösung, Einheitenplanung, Aktionsschlüssel, der DAG-Runner, Build-Skripte, Doctests |
 | `src/adapter/c/` | Experimenteller C/C++-Adapter auf demselben Speicher |
 | `src/core/` | Sprachneutraler Speicher (`cas.rs`), Action-Cache, Sperren, Jobserver, schneller Pfad (`build_lock*.rs`), GC, Reflinks |
-| `docs/` | [Protokoll](../docs/architecture.md), [Designentscheidungen](../docs/decisions), [Szenarien](../docs/scenarios) |
+| `docs/` | [Protokoll](https://github.com/alex09x/mitts/blob/main/docs/architecture.md), [Designentscheidungen](https://github.com/alex09x/mitts/blob/main/docs/decisions), [Szenarien](https://github.com/alex09x/mitts/blob/main/docs/scenarios) |
 | `tests/` | Integrationstests, einschließlich Cargo-Paritäts- und Cache-Invalidierungstests |
 | `scripts/` | Benchmark- und Audit-Harness |
 | `fixtures/` | Minimale, von Tests verwendete Rust- und C-Projekte |
@@ -428,13 +428,13 @@ ein stabiles Release benötigen. Cargo (optional mit sccache) ist in diesen Fäl
 <a id="performance"></a>
 ## Leistung
 
-Gemessen mit Mitts `0.3.17` über **100 Open-Source-Rust-Projekte** unter macOS (Apple M2 Ultra, APFS) und Linux ARM64 (XFS) sowie **90** unter Linux x86_64 (AMD Ryzen 9 9950X, XFS) im Vergleich zu reinem `cargo` und `cargo` mit `sccache` (`0.17.0`). Jeder Messwert ist der Median aus 3 Durchläufen mit geprüfter Parität von Diagnosen, Exit-Codes und Testergebnissen; alle gemessenen Projekte bleiben in den Gesamtsummen enthalten (`0`, `7` und `0` als verrauscht markierte Läufe), und kein Zahlenwert übertrifft die Messung: Vergleichswerte werden abgeschnitten und Mitts wird aufgerundet ([ROADMAP M8](../ROADMAP.md)). Die vollständige Studie, jedes einzelne Projekt und die Methodik finden sich unter [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/).
+Gemessen mit Mitts `0.3.17` über **100 Open-Source-Rust-Projekte** unter macOS (Apple M2 Ultra, APFS) und Linux ARM64 (XFS) sowie **90** unter Linux x86_64 (AMD Ryzen 9 9950X, XFS) im Vergleich zu reinem `cargo` und `cargo` mit `sccache` (`0.17.0`). Jeder Messwert ist der Median aus 3 Durchläufen mit geprüfter Parität von Diagnosen, Exit-Codes und Testergebnissen; alle gemessenen Projekte bleiben in den Gesamtsummen enthalten (`0`, `7` und `0` als verrauscht markierte Läufe), und kein Zahlenwert übertrifft die Messung: Vergleichswerte werden abgeschnitten und Mitts wird aufgerundet ([ROADMAP M8](https://github.com/alex09x/mitts/blob/main/ROADMAP.md)). Die vollständige Studie, jedes einzelne Projekt und die Methodik finden sich unter [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/).
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-scenarios-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-scenarios-light.svg">
-    <img src="../docs/img/bench-scenarios-light.svg" width="920" alt="Build-Zeit des Medianprojekts über sechs Szenarien: Cargo, Cargo + sccache und Mitts">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg" width="920" alt="Build-Zeit des Medianprojekts über sechs Szenarien: Cargo, Cargo + sccache und Mitts">
   </picture>
 </p>
 
@@ -448,9 +448,9 @@ Wo Mitts nicht gewinnt:
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-swarm-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-swarm-light.svg">
-    <img src="../docs/img/bench-swarm-light.svg" width="920" alt="12-Worktree-Build-Scoreboard über 100 Rust-Projekte: Zeit, CPU, Compiler-Läufe und geschriebene Datenmenge">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg" width="920" alt="12-Worktree-Build-Scoreboard über 100 Rust-Projekte: Zeit, CPU, Compiler-Läufe und geschriebene Datenmenge">
   </picture>
 </p>
 
@@ -485,7 +485,7 @@ Die CPU-Zeit unter macOS sinkt von **20.3 h** (`cargo`) und **8.0 h** (`sccache`
 | Windows (x86-64 MSVC) | fertig, Binärdateien mit 0.5.0 |
 | Cross-Kompilierung (`--target`) | fertig |
 
-Meilensteine und Nachweise: [ROADMAP.md](../ROADMAP.md).
+Meilensteine und Nachweise: [ROADMAP.md](https://github.com/alex09x/mitts/blob/main/ROADMAP.md).
 
 ## FAQ
 
@@ -523,8 +523,8 @@ infrage kam oder nicht.
   in jedem Workspace. Keine Hardlinks auf beschreibbare Dateien, keine Zeitstempeltricks.
 - Bereinigungsvorgänge rühren niemals Artefakte eines aktiven Builds an.
 
-Regeln für Beitragende und Agenten: [AGENTS.md](../AGENTS.md).
-Architektur-Entscheidungen: [docs/decisions](../docs/decisions).
+Regeln für Beitragende und Agenten: [AGENTS.md](https://github.com/alex09x/mitts/blob/main/AGENTS.md).
+Architektur-Entscheidungen: [docs/decisions](https://github.com/alex09x/mitts/blob/main/docs/decisions).
 
 ## Autor
 
@@ -533,7 +533,7 @@ Architektur-Entscheidungen: [docs/decisions](../docs/decisions).
 
 ## Zitierung
 
-Zum Zitieren von Mitts verwenden Sie die archivierte Version. Der Konzept-DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) verweist immer auf die neueste Version; der Versions-DOI von 0.5.9 ist [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535). Die GitHub-Funktion „Cite this repository“ liest [CITATION.cff](../CITATION.cff).
+Zum Zitieren von Mitts verwenden Sie die archivierte Version. Der Konzept-DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) verweist immer auf die neueste Version; der Versions-DOI von 0.5.9 ist [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535). Die GitHub-Funktion „Cite this repository“ liest [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
 @software{panasenko_2026_24583535,
@@ -549,8 +549,8 @@ Zum Zitieren von Mitts verwenden Sie die archivierte Version. Der Konzept-DOI [1
 
 ## Mitwirken
 
-Fehlerberichte und Pull Requests sind willkommen. [CONTRIBUTING.md](../CONTRIBUTING.md) (auf Englisch) beschreibt, wie man einen Fehler meldet, das Repository mit Mitts baut und testet und wo man anfängt ([good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)).
+Fehlerberichte und Pull Requests sind willkommen. [CONTRIBUTING.md](https://github.com/alex09x/mitts/blob/main/CONTRIBUTING.md) (auf Englisch) beschreibt, wie man einen Fehler meldet, das Repository mit Mitts baut und testet und wo man anfängt ([good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)).
 
 ## Lizenz
 
-Doppelt lizenziert unter [MIT](../LICENSE-MIT) ODER [Apache-2.0](../LICENSE-APACHE), nach Ihrer Wahl.
+Doppelt lizenziert unter [MIT](https://github.com/alex09x/mitts/blob/main/LICENSE-MIT) ODER [Apache-2.0](https://github.com/alex09x/mitts/blob/main/LICENSE-APACHE), nach Ihrer Wahl.

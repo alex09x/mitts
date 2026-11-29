@@ -4,7 +4,7 @@
 > この文書はコミット [1a92608](https://github.com/alex09x/mitts/blob/1a926080b49fae712d44fdae44fb6f96b80d3499/README.md) 時点の公式英語ドキュメントの翻訳です。最新の正式な内容は[英語版README](https://github.com/alex09x/mitts/blob/main/README.md)を参照してください。
 
 <p align="center">
-  <img src="../site/logo.svg" width="96" height="96" alt="Mitts Build logo">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/logo.svg" width="96" height="96" alt="Mitts Build logo">
 </p>
 
 <h1 align="center">Mitts Build</h1>
@@ -28,9 +28,9 @@
   <a href="#quick-start">クイックスタート</a> ·
   <a href="#how-it-works">仕組み</a> ·
   <a href="#architecture">アーキテクチャ</a> ·
-  <a href="../docs/architecture.md">プロトコル</a> ·
+  <a href="https://github.com/alex09x/mitts/blob/main/docs/architecture.md">プロトコル</a> ·
   <a href="#limitations">制限事項</a> ·
-  <a href="../ROADMAP.md">ロードマップ</a>
+  <a href="https://github.com/alex09x/mitts/blob/main/ROADMAP.md">ロードマップ</a>
 </p>
 
 <p align="center">
@@ -50,9 +50,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-hero-light.svg">
-    <img src="../docs/img/bench-hero-light.svg" width="920" alt="Mac上で100個のRustプロジェクトの12ワークツリーを同時ビルドすると、Cargoの76分に対しMittsは13分で完了し、コンパイラ実行回数は90,961回から6,905回へ、ディスク書き込み量は641 GBから112 GBへ減少します">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg" width="920" alt="Mac上で100個のRustプロジェクトの12ワークツリーを同時ビルドすると、Cargoの76分に対しMittsは13分で完了し、コンパイラ実行回数は90,961回から6,905回へ、ディスク書き込み量は641 GBから112 GBへ減少します">
   </picture>
 </p>
 
@@ -160,7 +160,7 @@ mitts install ripgrep        # build a binary with the shared cache into ~/.carg
 mitts search | info | login | logout | owner | yank | report | version
 ```
 
-全コマンドの一覧と、Mitts が Cargo と異なる数少ない点は [docs/cargo-commands.md](../docs/cargo-commands.md) にあります。
+全コマンドの一覧と、Mitts が Cargo と異なる数少ない点は [docs/cargo-commands.md](https://github.com/alex09x/mitts/blob/main/docs/cargo-commands.md) にあります。
 
 Gitプロジェクトの場合、`--allow-dirty` を指定しない限り、パッケージングにはクリーンなリポジトリが必要です。マニフェストの `include` パターンによって無視対象のファイルを選択できます。ネストされたワークスペースパッケージやシンボリックリンクされたディレクトリはまだサポートされていません。`mitts publish` は crates.io、または `--registry` で指定した別のレジストリを対象とし、`CARGO_REGISTRY_TOKEN`、`mitts login`、または `--token` からトークンを読み取ります。
 
@@ -193,12 +193,12 @@ steps:
     if: always()
 ```
 
-入力、出力、キャッシュキー、制限: [docs/github-action.md](../docs/github-action.md)。
+入力、出力、キャッシュキー、制限: [docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md)。
 
 <a id="how-it-works"></a>
 ## 仕組み
 
-```
+```text
 Cargo.toml + Cargo.lock
         │
         ▼
@@ -224,14 +224,14 @@ Cargo.toml + Cargo.lock
 
 ビルドが成功した後、Mittsはワークスペースのスナップショットを記録します。ワークスペース内の何も変更されていない場合、次回のビルドは即座に結果へとスキップします。不一致があった場合は完全なキー指定ビルドへとフォールバックするため、プロトコルが実行すべき作業をファストパスがスキップしてしまうことは決してありません。
 
-キーの導出、ロック、ビルドスクリプト、ファストパス、ストアのレイアウト、ガベージコレクションを含む完全なプロトコルは [docs/architecture.md](../docs/architecture.md) に記載されています。
+キーの導出、ロック、ビルドスクリプト、ファストパス、ストアのレイアウト、ガベージコレクションを含む完全なプロトコルは [docs/architecture.md](https://github.com/alex09x/mitts/blob/main/docs/architecture.md) に記載されています。
 
 <a id="architecture"></a>
 ## アーキテクチャ
 
 Mittsは言語ニュートラルなコアとその上に位置する言語アダプターで構成されています。コアはCargoについて何も認識しません。RustアダプターがCargoワークスペースをキー付きのアクションへと変換します。
 
-```
+```text
                  ┌──────────────────────────────────────────────┐
   mitts CLI ───▶ │ Rust adapter                                 │
   (src/cli)      │ manifest · resolver · fetcher · features     │
@@ -253,7 +253,7 @@ Mittsは言語ニュートラルなコアとその上に位置する言語アダ
 | `src/adapter/rust/` | Cargoセマンティクス: マニフェスト、ロックファイル、sparseインデックス、フィーチャー解決、ユニット計画、アクションキー、DAGランナー、ビルドスクリプト、doctest |
 | `src/adapter/c/` | 同じストアを利用する実験的C/C++アダプター |
 | `src/core/` | 言語ニュートラルなストア（`cas.rs`）、アクションキャッシュ、ロック、ジョブサーバー、ファストパス（`build_lock*.rs`）、GC、reflink |
-| `docs/` | [プロトコル](../docs/architecture.md)、[設計上の決定](../docs/decisions)、[シナリオ](../docs/scenarios) |
+| `docs/` | [プロトコル](https://github.com/alex09x/mitts/blob/main/docs/architecture.md)、[設計上の決定](https://github.com/alex09x/mitts/blob/main/docs/decisions)、[シナリオ](https://github.com/alex09x/mitts/blob/main/docs/scenarios) |
 | `tests/` | Cargo同等性テストおよびキャッシュ無効化テストを含む統合テスト |
 | `scripts/` | ベンチマークおよび監査ハーネス |
 | `fixtures/` | テストで使用される最小限のRustおよびCプロジェクト |
@@ -319,13 +319,13 @@ Mittsはプレリリース段階です。依存する前に以下を把握して
 <a id="performance"></a>
 ## パフォーマンス
 
-Mitts `0.3.17` を用い、macOS（Apple M2 Ultra、APFS）およびLinux ARM64（XFS）上の **100個のオープンソースRustプロジェクト**、ならびにLinux x86_64（AMD Ryzen 9 9950X、XFS）上の **90プロジェクト**で、プレーンな `cargo` および `cargo` + `sccache`（`0.17.0`）と比較測定しました。すべての数値は3回実行の中央値であり、診断メッセージ・終了コード・テスト結果の同等性を検証しています。測定された全プロジェクトが集計に含まれ（ノイズと判定された `0`、`7`、`0` 件も除外せず保持）、どの数値も実測を超えて有利にならないよう、ベースラインは切り捨て、Mittsは切り上げています（[ROADMAP M8](../ROADMAP.md)）。調査の全文、全プロジェクトの結果、および測定手法は [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/) で公開しています。
+Mitts `0.3.17` を用い、macOS（Apple M2 Ultra、APFS）およびLinux ARM64（XFS）上の **100個のオープンソースRustプロジェクト**、ならびにLinux x86_64（AMD Ryzen 9 9950X、XFS）上の **90プロジェクト**で、プレーンな `cargo` および `cargo` + `sccache`（`0.17.0`）と比較測定しました。すべての数値は3回実行の中央値であり、診断メッセージ・終了コード・テスト結果の同等性を検証しています。測定された全プロジェクトが集計に含まれ（ノイズと判定された `0`、`7`、`0` 件も除外せず保持）、どの数値も実測を超えて有利にならないよう、ベースラインは切り捨て、Mittsは切り上げています（[ROADMAP M8](https://github.com/alex09x/mitts/blob/main/ROADMAP.md)）。調査の全文、全プロジェクトの結果、および測定手法は [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/) で公開しています。
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-scenarios-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-scenarios-light.svg">
-    <img src="../docs/img/bench-scenarios-light.svg" width="920" alt="6つのシナリオにおける中央値プロジェクトのビルド時間：Cargo、Cargo + sccache、Mitts">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg" width="920" alt="6つのシナリオにおける中央値プロジェクトのビルド時間：Cargo、Cargo + sccache、Mitts">
   </picture>
 </p>
 
@@ -339,9 +339,9 @@ Mittsが勝たないケース：
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../docs/img/bench-swarm-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../docs/img/bench-swarm-light.svg">
-    <img src="../docs/img/bench-swarm-light.svg" width="920" alt="100個のRustプロジェクトにおける12並列ワークツリービルドのスコアボード：時間、CPU、コンパイラ実行回数、ディスク書き込み量">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg" width="920" alt="100個のRustプロジェクトにおける12並列ワークツリービルドのスコアボード：時間、CPU、コンパイラ実行回数、ディスク書き込み量">
   </picture>
 </p>
 
@@ -376,7 +376,7 @@ macOSでのCPU時間は **20.3 h**（`cargo`）および **8.0 h**（`sccache`�
 | Windows (x86-64 MSVC) | 完了、0.5.0 でバイナリ提供 |
 | クロスコンパイル (`--target`) | 完了 |
 
-マイルストーンと実績: [ROADMAP.md](../ROADMAP.md)。
+マイルストーンと実績: [ROADMAP.md](https://github.com/alex09x/mitts/blob/main/ROADMAP.md)。
 
 ## FAQ
 
@@ -402,8 +402,8 @@ MittsはCargoと同じデフォルトの出力パスを使用します。共有�
 - 共有アーティファクトは不変であり、使用前に検証される。ミュータブルな状態は各ワークスペース内に保持する。書き込み可能なファイルへのハードリンクや、タイムスタンプによる小細工は行いません。
 - クリーンアップがアクティブなビルドのアーティファクトに触れることは決してありません。
 
-コントリビューターおよびエージェント向けルール: [AGENTS.md](../AGENTS.md)。
-アーキテクチャの決定事項: [docs/decisions](../docs/decisions)。
+コントリビューターおよびエージェント向けルール: [AGENTS.md](https://github.com/alex09x/mitts/blob/main/AGENTS.md)。
+アーキテクチャの決定事項: [docs/decisions](https://github.com/alex09x/mitts/blob/main/docs/decisions)。
 
 ## 著者
 
@@ -412,7 +412,7 @@ MittsはCargoと同じデフォルトの出力パスを使用します。共有�
 
 ## 引用
 
-Mitts を引用するには、アーカイブされたリリースを使用してください。コンセプト DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) は常に最新バージョンを指し、バージョン 0.5.9 のバージョン DOI は [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535) です。GitHub の「Cite this repository」は [CITATION.cff](../CITATION.cff) を読み取ります。
+Mitts を引用するには、アーカイブされたリリースを使用してください。コンセプト DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) は常に最新バージョンを指し、バージョン 0.5.9 のバージョン DOI は [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535) です。GitHub の「Cite this repository」は [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff) を読み取ります。
 
 ```bibtex
 @software{panasenko_2026_24583535,
@@ -428,8 +428,8 @@ Mitts を引用するには、アーカイブされたリリースを使用し�
 
 ## コントリビュート
 
-バグ報告とプルリクエストを歓迎します。[CONTRIBUTING.md](../CONTRIBUTING.md)（英語）に、バグの報告方法、Mitts でのビルドとテストの方法、最初に取り組むとよい課題（[good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)）をまとめています。
+バグ報告とプルリクエストを歓迎します。[CONTRIBUTING.md](https://github.com/alex09x/mitts/blob/main/CONTRIBUTING.md)（英語）に、バグの報告方法、Mitts でのビルドとテストの方法、最初に取り組むとよい課題（[good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)）をまとめています。
 
 ## ライセンス
 
-利用者の選択に応じて、[MIT](../LICENSE-MIT) または [Apache-2.0](../LICENSE-APACHE) のデュアルライセンスです。
+利用者の選択に応じて、[MIT](https://github.com/alex09x/mitts/blob/main/LICENSE-MIT) または [Apache-2.0](https://github.com/alex09x/mitts/blob/main/LICENSE-APACHE) のデュアルライセンスです。

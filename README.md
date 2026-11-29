@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="site/logo.svg" width="96" height="96" alt="Mitts Build logo">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/logo.svg" width="96" height="96" alt="Mitts Build logo">
 </p>
 
 <h1 align="center">Mitts Build</h1>
@@ -23,9 +23,9 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#architecture">Architecture</a> ·
-  <a href="docs/architecture.md">Protocol</a> ·
+  <a href="https://github.com/alex09x/mitts/blob/main/docs/architecture.md">Protocol</a> ·
   <a href="#limitations">Limitations</a> ·
-  <a href="ROADMAP.md">Roadmap</a>
+  <a href="https://github.com/alex09x/mitts/blob/main/ROADMAP.md">Roadmap</a>
 </p>
 
 <p align="center">
@@ -45,9 +45,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/img/bench-hero-light.svg">
-    <img src="docs/img/bench-hero-light.svg" width="920" alt="Building 12 worktrees of 100 Rust projects on a Mac takes 13 minutes with Mitts and 76 minutes with Cargo; compiler runs drop from 90,961 to 6,905 and disk writes from 641 GB to 112 GB">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg" width="920" alt="Building 12 worktrees of 100 Rust projects on a Mac takes 13 minutes with Mitts and 76 minutes with Cargo; compiler runs drop from 90,961 to 6,905 and disk writes from 641 GB to 112 GB">
   </picture>
 </p>
 
@@ -196,7 +196,7 @@ mitts search | info | login | logout | owner | yank | report | version
 ```
 
 The full list, with the few places Mitts differs, is in
-[docs/cargo-commands.md](docs/cargo-commands.md).
+[docs/cargo-commands.md](https://github.com/alex09x/mitts/blob/main/docs/cargo-commands.md).
 
 For Git projects, packaging requires a clean repository unless `--allow-dirty` is given.
 Manifest `include` patterns can select ignored files; nested workspace packages
@@ -267,11 +267,11 @@ steps:
     if: always()
 ```
 
-Inputs, outputs, the cache key and limits: [docs/github-action.md](docs/github-action.md).
+Inputs, outputs, the cache key and limits: [docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md).
 
 ## How it works
 
-```
+```text
 Cargo.toml + Cargo.lock
         │
         ▼
@@ -306,7 +306,7 @@ would do.
 
 The full protocol — key derivation, locking, build scripts, the fast path,
 store layout and garbage collection — is in
-[docs/architecture.md](docs/architecture.md).
+[docs/architecture.md](https://github.com/alex09x/mitts/blob/main/docs/architecture.md).
 
 ## Architecture
 
@@ -314,7 +314,7 @@ Mitts is a language-neutral core with language adapters on top. The core knows
 nothing about Cargo; the Rust adapter turns a Cargo workspace into keyed
 actions.
 
-```
+```text
                  ┌──────────────────────────────────────────────┐
   mitts CLI ───▶ │ Rust adapter                                 │
   (src/cli)      │ manifest · resolver · fetcher · features     │
@@ -336,7 +336,7 @@ actions.
 | `src/adapter/rust/` | Cargo semantics: manifests, lockfile, sparse index, feature resolution, unit planning, action keys, the DAG runner, build scripts, doctests |
 | `src/adapter/c/` | Experimental C/C++ adapter on the same store |
 | `src/core/` | Language-neutral store (`cas.rs`), action cache, locks, jobserver, fast path (`build_lock*.rs`), GC, reflinks |
-| `docs/` | [Protocol](docs/architecture.md), [design decisions](docs/decisions), [scenarios](docs/scenarios) |
+| `docs/` | [Protocol](https://github.com/alex09x/mitts/blob/main/docs/architecture.md), [design decisions](https://github.com/alex09x/mitts/blob/main/docs/decisions), [scenarios](https://github.com/alex09x/mitts/blob/main/docs/scenarios) |
 | `tests/` | Integration tests, including Cargo-parity and cache-invalidation tests |
 | `scripts/` | Benchmark and audit harness |
 | `fixtures/` | Minimal Rust and C projects used by tests |
@@ -431,13 +431,13 @@ Mitts is pre-release. Know these before you rely on it:
 
 ## Performance
 
-Measured with Mitts `0.3.17` across **100 open-source Rust projects** on macOS (Apple M2 Ultra, APFS) and Linux ARM64 (XFS), and **90** on Linux x86_64 (AMD Ryzen 9 9950X, XFS), against plain `cargo` and `cargo` with `sccache` (`0.17.0`). Every reading is the median of 3 repeats with diagnostic, exit-code and test-result parity checked; all measured projects stay in the totals (`0`, `7` and `0` runs flagged noisy), and no figure exceeds the measurement: baselines are truncated and Mitts is rounded up ([ROADMAP M8](ROADMAP.md)). The full study, every project and the method are on [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/). Mitts then stored the projects' own crates in the shared store too; since 0.5.8 that takes `MITTS_SHARE_WORKSPACE_CRATES=1`.
+Measured with Mitts `0.3.17` across **100 open-source Rust projects** on macOS (Apple M2 Ultra, APFS) and Linux ARM64 (XFS), and **90** on Linux x86_64 (AMD Ryzen 9 9950X, XFS), against plain `cargo` and `cargo` with `sccache` (`0.17.0`). Every reading is the median of 3 repeats with diagnostic, exit-code and test-result parity checked; all measured projects stay in the totals (`0`, `7` and `0` runs flagged noisy), and no figure exceeds the measurement: baselines are truncated and Mitts is rounded up ([ROADMAP M8](https://github.com/alex09x/mitts/blob/main/ROADMAP.md)). The full study, every project and the method are on [mittsbuild.com/the-hundred](https://mittsbuild.com/the-hundred/). Mitts then stored the projects' own crates in the shared store too; since 0.5.8 that takes `MITTS_SHARE_WORKSPACE_CRATES=1`.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-scenarios-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/img/bench-scenarios-light.svg">
-    <img src="docs/img/bench-scenarios-light.svg" width="920" alt="Build time of the median project across six scenarios: Cargo, Cargo + sccache, and Mitts">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-scenarios-light.svg" width="920" alt="Build time of the median project across six scenarios: Cargo, Cargo + sccache, and Mitts">
   </picture>
 </p>
 
@@ -451,9 +451,9 @@ Where Mitts does not win:
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-swarm-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/img/bench-swarm-light.svg">
-    <img src="docs/img/bench-swarm-light.svg" width="920" alt="12-worktree build scoreboard across 100 Rust projects: time, CPU, compiler runs, and disk written">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg">
+    <img src="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-swarm-light.svg" width="920" alt="12-worktree build scoreboard across 100 Rust projects: time, CPU, compiler runs, and disk written">
   </picture>
 </p>
 
@@ -487,7 +487,7 @@ CPU time on macOS drops from **20.3 h** (`cargo`) and **8.0 h** (`sccache`) to *
 | Windows (x86-64 MSVC) | done, binaries with 0.5.0 |
 | Cross-compilation (`--target`) | done |
 
-Milestones and evidence: [ROADMAP.md](ROADMAP.md).
+Milestones and evidence: [ROADMAP.md](https://github.com/alex09x/mitts/blob/main/ROADMAP.md).
 
 ## FAQ
 
@@ -525,8 +525,8 @@ eligible for the cache.
   in each workspace. No hardlinks to writable files, no timestamp tricks.
 - Cleanup never touches artifacts of an active build.
 
-Contributor and agent rules: [AGENTS.md](AGENTS.md).
-Architecture decisions: [docs/decisions](docs/decisions).
+Contributor and agent rules: [AGENTS.md](https://github.com/alex09x/mitts/blob/main/AGENTS.md).
+Architecture decisions: [docs/decisions](https://github.com/alex09x/mitts/blob/main/docs/decisions).
 
 ## Author
 
@@ -539,7 +539,7 @@ To cite Mitts, use the archived release. The concept DOI
 [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) always resolves to the
 latest version; the version DOI of 0.5.9 is
 [10.5281/zenodo.24583535](https://doi.org/10.5281/zenodo.24583535). GitHub's
-"Cite this repository" reads [CITATION.cff](CITATION.cff).
+"Cite this repository" reads [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
 @software{panasenko_2026_24583535,
@@ -555,10 +555,10 @@ latest version; the version DOI of 0.5.9 is
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](https://github.com/alex09x/mitts/blob/main/CONTRIBUTING.md) says how to
 report a bug, build and test the checkout with Mitts, and where to start
 ([good first issues](https://github.com/alex09x/mitts/labels/good%20first%20issue)).
 
 ## License
 
-Dual-licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), at your option.
+Dual-licensed under [MIT](https://github.com/alex09x/mitts/blob/main/LICENSE-MIT) OR [Apache-2.0](https://github.com/alex09x/mitts/blob/main/LICENSE-APACHE), at your option.

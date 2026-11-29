@@ -68,11 +68,11 @@ class ReadmeChartsAndTranslationsTests(unittest.TestCase):
             canonical = (ROOT / "README.md").read_text(encoding="utf-8")
             valid_ru = (ROOT / "readme" / "README.ru.md").read_text(encoding="utf-8")
 
-            # 1. Broken srcset path (missing ../ prefix from readme/)
-            bad_srcset = valid_ru.replace(
-                'srcset="../docs/img/bench-scenarios-dark.svg"',
-                'srcset="docs/img/bench-scenarios-dark.svg"',
-                1,
+            # 1. Broken srcset path (missing ../ prefix from readme/). The committed READMEs
+            # use absolute URLs (they are the docs.rs crate page), so the probe adds one.
+            bad_srcset = (
+                valid_ru
+                + '\n<picture><source srcset="docs/img/bench-scenarios-dark.svg"></picture>\n'
             )
             fake_path = ROOT / "readme" / "_tmp_check.md"
             self.assertFalse(fake_path.exists())

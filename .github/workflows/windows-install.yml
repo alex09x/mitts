@@ -21,6 +21,12 @@ on:
   workflow_dispatch:
   workflow_call:
 
+# A new push to a pull request cancels the run on its previous commit, as in ci.yml; any
+# other run (dispatch, a release calling this workflow) has a group of its own.
+concurrency:
+  group: windows-install-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

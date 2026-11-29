@@ -52,7 +52,10 @@ def image_filenames(text):
     names = []
     for item in raw:
         parts = urlsplit(item)
-        if not parts.scheme and not parts.netloc and parts.path:
+        # Local images, and the repository's own images by absolute URL (the README is
+        # also the docs.rs crate page, where relative paths do not resolve).
+        own = parts.netloc == "raw.githubusercontent.com" and parts.path.startswith("/alex09x/mitts/")
+        if (own or not parts.scheme and not parts.netloc) and parts.path:
             names.append(Path(unquote(parts.path)).name)
     return names
 
