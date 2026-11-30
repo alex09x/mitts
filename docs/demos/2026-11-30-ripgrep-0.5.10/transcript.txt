@@ -1,0 +1,71 @@
+# Mitts demo, 2026-11-30 02:12 UTC
+# mitts 0.5.10 (dd263888f91f6a9cafc2fdb7e066c298a88b31b8) | rustc 1.99.1 (58cf8f9c3 2026-10-13)
+# Apple M2 Ultra, 24 cores, 128 GB, macOS 15.7.8, APFS
+# project: ripgrep 14.1.1 (4649aa9), dev profile; empty Mitts cache; sources fetched first
+# scheduler priority 31 (normal terminal); other programs on the machine were not stopped
+
+$ mitts fetch
+⚡ Mitts Build fetch · mitts 0.5.10 ──────────────────────────────────────────
+┌─ 🔍 Resolving dependencies for /private/tmp/mitts-demo-0510-rg/rg-a/Cargo.toml
+├─ 📦 Synchronizing packages with registry
+│  ├─ [cached] 0 packages already present in registry
+│  └─ [download] 51 packages downloaded & verified (parallel)
+└─ ✨ sources profile completed in 1257ms (registry: /tmp/mitts-demo-0510-rg/cache/sources)
+
+  wall 1.294 s
+
+## 1. first build, empty cache
+
+$ mitts build
+⚡ Mitts Build build [dev] · mitts 0.5.10 ──────────────────────────────────────────
+
+[mitts::stats] compiled=33 cached=0 tainted=0 total=33 fast_lock=0
+┌─ 🔨 Compiled target [dev]
+│  ├─ [compile] 33 units: 33 compiled
+│  └─ [compile] Compiled ripgrep@14.1.1::bin:rg
+│  toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) · stable-aarch64-apple-darwin
+│  linker: cc (Apple clang version 17.0.0 (clang-1700.6.4.2))
+│  time: fast lock 0.00s · resolve and plan 0.09s · keys 0.03s · build 5.64s · rustc 14.43s over 33 units (compile 14.29s, link 0.14s in 1)
+└─ ✨ dev profile completed in 5.81s (33 compiled)
+
+  wall 5.856 s
+
+## 2. same build again, nothing changed
+
+$ mitts build
+⚡ Mitts Build build [dev] · mitts 0.5.10 ──────────────────────────────────────────
+[mitts::stats] compiled=0 cached=0 tainted=0 total=33 fast_lock=1
+
+┌─ 🔨 Compiled target [dev]
+│  ├─ [AC HIT] Fast build lock verified: 0 project changes detected
+│  └─ [cached] Existing bin /private/tmp/mitts-demo-0510-rg/rg-a/target/debug/rg
+│  toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) · stable-aarch64-apple-darwin
+└─ ✨ dev profile completed in 0.01s (Up-to-date (no-op))
+
+  wall 0.014 s
+
+## 3. a second worktree of the same commit, empty target/
+$ cd ../rg-b   # git worktree add ../rg-b
+
+$ mitts build
+⚡ Mitts Build build [dev] · mitts 0.5.10 ──────────────────────────────────────────
+[mitts::stats] compiled=9 cached=24 tainted=0 total=33 fast_lock=0
+┌─ 🔨 Compiled target [dev]
+│  ├─ [compile] 33 units: 9 compiled, 24 from the cache
+│  └─ [compile] Compiled ripgrep@14.1.1::bin:rg
+│  toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) · stable-aarch64-apple-darwin
+│  linker: cc (Apple clang version 17.0.0 (clang-1700.6.4.2))
+│  time: fast lock 0.00s · resolve and plan 0.03s · keys 0.01s · build 3.17s · rustc 4.05s over 9 units (compile 3.89s, link 0.17s in 1) · cache restore 0.08s over 24 units
+└─ ✨ dev profile completed in 3.21s (9 compiled, 24 from the cache)
+
+  wall 3.236 s
+
+$ du -sh $MITTS_CACHE_DIR ../rg-a/target ../rg-b/target
+203M	/tmp/mitts-demo-0510-rg/cache
+267M	../rg-a/target
+267M	../rg-b/target
+
+# done
+Script started on Sun Nov 29 18:12:46 2026
+
+Script done on Sun Nov 29 18:12:57 2026

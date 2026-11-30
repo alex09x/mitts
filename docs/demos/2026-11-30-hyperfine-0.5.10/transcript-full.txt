@@ -1,0 +1,436 @@
+# Mitts demo, 2026-11-30 02:13 UTC
+# mitts 0.5.10 (dd263888f91f6a9cafc2fdb7e066c298a88b31b8) | rustc 1.99.1 (58cf8f9c3 2026-10-13)
+# Apple M2 Ultra, 24 cores, 128 GB, macOS 15.7.8, APFS
+# project: hyperfine 1.19.0 (12fec42), dev profile; empty Mitts cache; sources fetched first
+# scheduler priority 31 (normal terminal); other programs on the machine were not stopped
+
+$ mitts fetch
+⚡ Mitts Build fetch · mitts 0.5.10 ──────────────────────────────────────────
+┌─ 🔍 Resolving dependencies for /private/tmp/mitts-demo-0510-hf/hf-a/Cargo.toml
+📦 Fetching ⠁ [00:00:00] [                              ] 0/155 ()              
+📦 Fetching ⠁ [00:00:00] [                              ] 0/155 ()              
+📦 Fetching ⠉ [00:00:00] [██▌                           ] 13/155 ()             
+📦 Fetching ⠙ [00:00:00] [███▍                          ] 17/155 ()             
+📦 Fetching ⠚ [00:00:00] [████▌                         ] 23/155 ()             
+📦 Fetching ⠒ [00:00:00] [██████▎                       ] 32/155 ()             
+📦 Fetching ⠂ [00:00:00] [███████▎                      ] 37/155 ()             
+📦 Fetching ⠂ [00:00:00] [████████▌                     ] 44/155 ()             
+📦 Fetching ⠒ [00:00:00] [█████████▋                    ] 50/155 ()             
+📦 Fetching ⠲ [00:00:00] [██████████▌                   ] 54/155 ()             
+📦 Fetching ⠴ [00:00:00] [███████████▏                  ] 57/155 ()             
+📦 Fetching ⠤ [00:00:00] [███████████▎                  ] 58/155 ()             
+📦 Fetching ⠄ [00:00:00] [███████████▊                  ] 61/155 ()             
+📦 Fetching ⠄ [00:00:00] [████████████▎                 ] 63/155 ()             
+📦 Fetching ⠤ [00:00:01] [████████████▎                 ] 63/155 ()             
+📦 Fetching ⠠ [00:00:01] [████████████▎                 ] 63/155 ()             
+📦 Fetching ⠠ [00:00:01] [████████████▍                 ] 64/155 ()             
+📦 Fetching ⠤ [00:00:01] [████████████▍                 ] 64/155 ()             
+📦 Fetching ⠦ [00:00:01] [████████████▋                 ] 65/155 ()             
+📦 Fetching ⠖ [00:00:01] [████████████▉                 ] 67/155 ()             
+📦 Fetching ⠒ [00:00:01] [█████████████▎                ] 68/155 ()             
+📦 Fetching ⠐ [00:00:01] [█████████████▊                ] 71/155 ()             
+📦 Fetching ⠐ [00:00:01] [██████████████▉               ] 77/155 ()             
+📦 Fetching ⠒ [00:00:01] [███████████████▌              ] 80/155 ()             
+📦 Fetching ⠓ [00:00:01] [█████████████████▎            ] 89/155 ()             
+📦 Fetching ⠋ [00:00:02] [██████████████████▏           ] 93/155 ()             
+📦 Fetching ⠉ [00:00:02] [██████████████████▊           ] 97/155 ()             
+📦 Fetching ⠈ [00:00:02] [████████████████████▏         ] 104/155 ()            
+📦 Fetching ⠈ [00:00:02] [████████████████████▋         ] 107/155 ()            
+📦 Fetching ⠁ [00:00:02] [█████████████████████▋        ] 112/155 ()            
+📦 Fetching ⠁ [00:00:02] [██████████████████████▊       ] 118/155 ()            
+📦 Fetching ⠉ [00:00:02] [████████████████████████▎     ] 125/155 ()            
+📦 Fetching ⠙ [00:00:02] [████████████████████████▍     ] 126/155 ()            
+📦 Fetching ⠚ [00:00:02] [█████████████████████████▍    ] 131/155 ()            
+📦 Fetching ⠒ [00:00:02] [█████████████████████████▉    ] 134/155 ()            
+📦 Fetching ⠂ [00:00:02] [███████████████████████████▍  ] 141/155 ()            
+📦 Fetching ⠂ [00:00:02] [████████████████████████████▏ ] 145/155 ()            
+📦 Fetching ⠒ [00:00:03] [████████████████████████████▋ ] 148/155 ()            
+📦 Fetching ⠲ [00:00:03] [████████████████████████████▋ ] 148/155 ()            
+📦 Fetching ⠴ [00:00:03] [█████████████████████████████▏] 150/155 ()            
+📦 Fetching ⠤ [00:00:03] [█████████████████████████████▍] 152/155 ()            
+📦 Fetching ⠄ [00:00:03] [█████████████████████████████▋] 153/155 ()            
+📦 Fetching ⠄ [00:00:03] [█████████████████████████████▋] 153/155 ()            
+📦 Fetching ⠤ [00:00:03] [█████████████████████████████▋] 153/155 ()            
+📦 Fetching ⠠ [00:00:03] [█████████████████████████████▋] 153/155 ()            
+├─ 📦 Synchronizing packages with registry
+│  ├─ [cached] 0 packages already present in registry
+│  └─ [download] 155 packages downloaded & verified (parallel)
+└─ ✨ sources profile completed in 3623ms (registry: /tmp/mitts-demo-0510-hf/cache/sources)
+
+  wall 3.632 s
+
+## 1. first build, empty cache
+
+$ mitts build
+⚡ Mitts Build build [dev] · mitts 0.5.10 ──────────────────────────────────────────
+⠋ [dev]                                                                         
+⠋ [dev] Planning compilation...                                                 
+⠙ [dev] Planning compilation...                                                 
+⠹ [dev] Planning compilation...                                                 
+⠸ [dev] Planning compilation...                                                 
+⠸ [dev] Planning compilation...                                                 
+⠸ [dev] [                         ] 0/88 Compiling...                           
+⠸ [dev] [                         ] 0/88 • clap_lex v0.7.2                      
+⠸ [dev] [                         ] 0/88 • rand_core v0.4.2                     
+⠸ [dev] [                         ] 0/88 • bitflags v2.6.0                      
+⠸ [dev] [                         ] 0/88 • lazy_static v1.5.0                   
+⠸ [dev] [                         ] 0/88 • is_terminal_polyfill v1.70.1         
+⠸ [dev] [                         ] 0/88 • unicode-ident v1.0.13                
+⠸ [dev] [                         ] 0/88 • anstyle v1.0.10                      
+⠸ [dev] [                         ] 0/88 • unicode-width v0.1.14                
+⠸ [dev] [                         ] 0/88 • anstyle-query v1.1.2                 
+⠸ [dev] [                         ] 0/88 • utf8parse v0.2.2                     
+⠸ [dev] [                         ] 0/88 • clap_lex v0.7.2                      
+⠸ [dev] [                         ] 0/88 • byteorder v1.5.0                     
+⠸ [dev] [                         ] 0/88 • memchr v2.7.4                        
+⠸ [dev] [                         ] 0/88 • strsim v0.11.1                       
+⠸ [dev] [                         ] 0/88 • arrayvec v0.7.6                      
+⠸ [dev] [                         ] 0/88 • utf8parse v0.2.2                     
+⠸ [dev] [                         ] 0/88 • number_prefix v0.4.0                 
+⠼ [dev] [                         ] 0/88 • anstyle v1.0.10                      
+⠴ [dev] [                         ] 0/88 • anstyle v1.0.10                      
+⠦ [dev] [                         ] 0/88 • anstyle v1.0.10                      
+⠦ [dev] [▌                        ] 2/88 • shell-words v1.1.0                   
+⠦ [dev] [▌                        ] 2/88 • colorchoice v1.0.3                   
+⠧ [dev] [▌                        ] 2/88 • colorchoice v1.0.3                   
+⠇ [dev] [▊                        ] 3/88 • ryu v1.0.18                          
+⠋ [dev] [▊                        ] 3/88 • ryu v1.0.18                          
+⠋ [dev] [█▏                       ] 4/88 • autocfg v1.4.0                       
+⠙ [dev] [█▍                       ] 5/88 • autocfg v1.4.0                       
+⠙ [dev] [█▍                       ] 5/88 • anstyle-query v1.1.2                 
+⠙ [dev] [█▋                       ] 6/88 • strsim v0.11.1                       
+⠹ [dev] [██▌                      ] 9/88 • cfg-if v1.0.0                        
+⠸ [dev] [██████▎                  ] 22/88 • csv-core v0.1.11                    
+⠸ [dev] [██████▊                  ] 24/88 • anstream v0.6.18                    
+⠼ [dev] [████████▎                ] 29/88 • anstream v0.6.18                    
+⠼ [dev] [█████████▏               ] 32/88 • libc v0.2.162                       
+⠦ [dev] [███████████▍             ] 40/88 • libc v0.2.162                       
+⠦ [dev] [███████████▍             ] 40/88 • anyhow v1.0.93                      
+⠧ [dev] [███████████▍             ] 40/88 • anyhow v1.0.93                      
+⠧ [dev] [███████████▍             ] 40/88 • libc v0.2.162                       
+⠇ [dev] [███████████▋             ] 41/88 • libc v0.2.162                       
+⠇ [dev] [███████████▋             ] 41/88 • portable-atomic v1.9.0              
+⠇ [dev] [███████████▋             ] 41/88 • errno v0.3.9                        
+⠙ [dev] [████████████▎            ] 43/88 • errno v0.3.9                        
+⠙ [dev] [████████████▎            ] 43/88 • proc-macro2 v1.0.89                 
+⠹ [dev] [████████████▎            ] 43/88 • proc-macro2 v1.0.89                 
+⠹ [dev] [████████████▌            ] 44/88 • console v0.15.8                     
+⠹ [dev] [████████████▌            ] 44/88 • errno v0.3.9                        
+⠸ [dev] [████████████▌            ] 44/88 • num-traits v0.2.19                  
+⠸ [dev] [█████████████▍           ] 47/88 • quote v1.0.37                       
+⠼ [dev] [██████████████▎          ] 50/88 • rand_chacha v0.1.1                  
+⠴ [dev] [██████████████▌          ] 51/88 • syn v2.0.87                         
+⠦ [dev] [███████████████▍         ] 54/88 • syn v2.0.87                         
+⠧ [dev] [███████████████▋         ] 55/88 • rand_pcg v0.1.2                     
+⠧ [dev] [███████████████▋         ] 55/88 • rustix build script (run) 0s, num-traits num_traits (lib) 0s, indicatif indicatif (lib) 0s, +3 more                 
+
+⠧ [dev] [███████████████▋         ] 55/88 • rustix v0.38.40                     
+⠇ [dev] [███████████████▉         ] 56/88 • num-integer v0.1.46                 
+⠇ [dev] [████████████████▎        ] 57/88 • rustix v0.38.40                     
+⠙ [dev] [████████████████▊        ] 59/88 • num-iter v0.1.45                    
+⠙ [dev] [████████████████▊        ] 59/88 • rand v0.6.5                         
+⠹ [dev] [████████████████▊        ] 59/88 • rand v0.6.5                         
+⠸ [dev] [████████████████▊        ] 59/88 • rand v0.6.5                         
+⠸ [dev] [████████████████▊        ] 59/88 • num-complex v0.2.4                  
+⠼ [dev] [████████████████▊        ] 59/88 • num-complex v0.2.4                  
+⠼ [dev] [████████████████▊        ] 59/88 • num-bigint v0.2.6                   
+⠴ [dev] [████████████████▊        ] 59/88 • num-bigint v0.2.6                   
+⠴ [dev] [████████████████▊        ] 59/88 • terminal_size v0.4.0                
+⠦ [dev] [████████████████▊        ] 59/88 • terminal_size v0.4.0                
+⠦ [dev] [██████████████████▎      ] 64/88 • zerocopy-derive v0.7.35             
+⠦ [dev] [██████████████████▎      ] 64/88 • terminal_size v0.4.0                
+⠇ [dev] [██████████████████▊      ] 66/88 • clap_builder v4.5.20                
+⠋ [dev] [██████████████████▊      ] 66/88 • clap_builder v4.5.20                
+⠋ [dev] [███████████████████▍     ] 68/88 • zerocopy v0.7.35                    
+⠙ [dev] [███████████████████▍     ] 68/88 • zerocopy v0.7.35                    
+⠙ [dev] [███████████████████▍     ] 68/88 • clap_builder clap_builder (lib) [host] 0s, thiserror-impl thiserror_impl (proc-macro) [host] 0s, serde_derive serde_derive (proc-macro) [host] 0s, +3 more                                          
+
+
+⠹ [dev] [███████████████████▍     ] 68/88 • clap_builder clap_builder (lib) [host] 0s, thiserror-impl thiserror_impl (proc-macro) [host] 0s, serde_derive serde_derive (proc-macro) [host] 0s, +3 more                                          
+
+
+⠸ [dev] [███████████████████▋     ] 69/88 • clap_builder clap_builder (lib) [host] 0s, thiserror-impl thiserror_impl (proc-macro) [host] 0s, serde_derive serde_derive (proc-macro) [host] 0s, +3 more                                          
+
+
+⠸ [dev] [███████████████████▋     ] 69/88 • num-rational v0.2.4                 
+⠼ [dev] [███████████████████▋     ] 69/88 • num-rational v0.2.4                 
+⠴ [dev] [███████████████████▋     ] 69/88 • num-rational v0.2.4                 
+⠴ [dev] [███████████████████▋     ] 69/88 • num v0.2.1                          
+⠴ [dev] [███████████████████▋     ] 69/88 • statistical v1.0.0                  
+⠦ [dev] [███████████████████▉     ] 70/88 • statistical v1.0.0                  
+⠦ [dev] [████████████████████▌    ] 72/88 • thiserror v2.0.3                    
+⠧ [dev] [████████████████████▌    ] 72/88 • thiserror v2.0.3                    
+⠧ [dev] [████████████████████▌    ] 72/88 • ppv-lite86 v0.2.20                  
+⠇ [dev] [████████████████████▌    ] 72/88 • ppv-lite86 v0.2.20                  
+⠇ [dev] [█████████████████████▏   ] 74/88 • clap_complete v4.5.37               
+⠋ [dev] [█████████████████████▍   ] 75/88 • clap_complete v4.5.37               
+⠙ [dev] [█████████████████████▋   ] 76/88 • clap v4.5.20                        
+⠹ [dev] [██████████████████████▎  ] 78/88 • clap v4.5.20                        
+⠹ [dev] [██████████████████████▎  ] 78/88 • rand_chacha v0.3.1                  
+⠸ [dev] [██████████████████████▊  ] 80/88 • rand_chacha v0.3.1                  
+⠸ [dev] [██████████████████████▊  ] 80/88 • rand v0.8.5                         
+⠼ [dev] [██████████████████████▊  ] 80/88 • rand v0.8.5                         
+⠴ [dev] [███████████████████████▏ ] 81/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠦ [dev] [███████████████████████▍ ] 82/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠧ [dev] [███████████████████████▍ ] 82/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠇ [dev] [███████████████████████▋ ] 83/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠋ [dev] [███████████████████████▋ ] 83/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠙ [dev] [███████████████████████▋ ] 83/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠹ [dev] [███████████████████████▋ ] 83/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠸ [dev] [███████████████████████▋ ] 83/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠼ [dev] [███████████████████████▋ ] 83/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠴ [dev] [███████████████████████▋ ] 83/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠦ [dev] [███████████████████████▋ ] 83/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠧ [dev] [███████████████████████▋ ] 83/88 • clap_builder clap_builder (lib) 1s, rand_chacha rand_chacha (lib) 0s, rand rand (lib) 0s                            
+
+⠧ [dev] [███████████████████████▋ ] 83/88 • serde serde (lib) 1s                
+⠇ [dev] [███████████████████████▋ ] 83/88 • serde serde (lib) 1s                
+⠋ [dev] [███████████████████████▋ ] 83/88 • serde serde (lib) 1s                
+⠙ [dev] [███████████████████████▋ ] 83/88 • serde serde (lib) 1s                
+⠙ [dev] [███████████████████████▋ ] 83/88 • csv v1.3.1                          
+⠹ [dev] [███████████████████████▋ ] 83/88 • csv v1.3.1                          
+⠸ [dev] [███████████████████████▉ ] 84/88 • csv v1.3.1                          
+⠼ [dev] [███████████████████████▉ ] 84/88 • csv v1.3.1                          
+⠴ [dev] [███████████████████████▉ ] 84/88 • csv v1.3.1                          
+⠴ [dev] [███████████████████████▉ ] 84/88 • serde_json v1.0.132                 
+⠦ [dev] [███████████████████████▉ ] 84/88 • serde_json v1.0.132                 
+⠦ [dev] [████████████████████████▎] 85/88 • rust_decimal v1.36.0                
+⠧ [dev] [████████████████████████▎] 85/88 • rust_decimal v1.36.0                
+⠇ [dev] [████████████████████████▎] 85/88 • rust_decimal v1.36.0                
+⠋ [dev] [████████████████████████▎] 85/88 • rust_decimal v1.36.0                
+⠙ [dev] [████████████████████████▌] 86/88 • rust_decimal v1.36.0                
+⠙ [dev] [████████████████████████▌] 86/88 • serde_json serde_json (lib) 0s      
+⠹ [dev] [████████████████████████▊] 87/88 • serde_json serde_json (lib) 0s      
+⠸ [dev] [████████████████████████▊] 87/88 • serde_json serde_json (lib) 0s      
+⠼ [dev] [████████████████████████▊] 87/88 • serde_json serde_json (lib) 0s      
+⠴ [dev] [████████████████████████▊] 87/88 • serde_json serde_json (lib) 0s      
+⠦ [dev] [████████████████████████▊] 87/88 • serde_json serde_json (lib) 0s      
+⠦ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠧ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠇ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠋ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠙ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠹ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠸ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠼ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠼ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠴ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠦ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠧ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠇ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠋ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠙ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:99:14
+    |
+ 99 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+100 |     sort_order: SortOrder,
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed>> {
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed<'_>>> {
+    |                                                 ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:113:14
+    |
+113 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+114 |     sort_order: SortOrder,
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed> {
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed<'_>> {
+    |                                          ++++
+
+warning: 2 warnings emitted
+
+⠙ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠹ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠸ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠼ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+[mitts::stats] compiled=88 cached=0 tainted=0 total=88 fast_lock=0
+⠼ [dev] [█████████████████████████] 88/88 • hyperfine hyperfine (bin) 0s        
+┌─ 🔨 Compiled target [dev]
+│  ├─ [compile] 88 units: 88 compiled
+│  └─ [compile] Compiled hyperfine@1.19.0::bin:hyperfine
+│  toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) · stable-aarch64-apple-darwin
+│  linker: cc (Apple clang version 17.0.0 (clang-1700.6.4.2))
+│  time: fast lock 0.00s · resolve and plan 0.14s · keys 0.04s · build 7.60s · rustc 23.91s over 88 units (compile 23.79s, link 0.11s in 1)
+└─ ✨ dev profile completed in 7.81s (88 compiled)
+
+  wall 7.851 s
+
+## 2. same build again, nothing changed
+
+$ mitts build
+⚡ Mitts Build build [dev] · mitts 0.5.10 ──────────────────────────────────────────
+⠋ [dev]                                                                         
+⠋ [dev] Planning compilation...                                                 
+⠙ [dev] Planning compilation...                                                 [mitts::stats] compiled=0 cached=0 tainted=0 total=88 fast_lock=1
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:99:14
+    |
+ 99 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+100 |     sort_order: SortOrder,
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed>> {
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed<'_>>> {
+    |                                                 ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:113:14
+    |
+113 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+114 |     sort_order: SortOrder,
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed> {
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed<'_>> {
+    |                                          ++++
+
+warning: 2 warnings emitted
+
+⠙ [dev] Planning compilation...                                                 
+┌─ 🔨 Compiled target [dev]
+│  ├─ [AC HIT] Fast build lock verified: 0 project changes detected
+│  └─ [cached] Existing bin /private/tmp/mitts-demo-0510-hf/hf-a/target/debug/hyperfine
+│  toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) · stable-aarch64-apple-darwin
+└─ ✨ dev profile completed in 0.01s (Up-to-date (no-op))
+
+  wall 0.013 s
+
+## 3. a second worktree of the same commit, empty target/
+$ cd ../hf-b   # git worktree add ../hf-b
+
+$ mitts build
+⚡ Mitts Build build [dev] · mitts 0.5.10 ──────────────────────────────────────────
+⠋ [dev]                                                                         
+⠋ [dev] Planning compilation...                                                 
+⠙ [dev] Planning compilation...                                                 
+⠙ [dev] Planning compilation...                                                 
+⠙ [dev] [                         ] 0/88 Compiling...                           
+⠹ [dev] [█▍                       ] 5/88 Compiling...                           
+⠹ [dev] [████████▎                ] 29/88 • byteorder v1.5.0                    
+⠸ [dev] [█████████▋               ] 34/88 • byteorder v1.5.0                    
+⠸ [dev] [████████████▎            ] 43/88 • lazy_static v1.5.0                  
+⠼ [dev] [█████████████████▏       ] 60/88 • lazy_static v1.5.0                  
+⠼ [dev] [████████████████████████▌] 86/88 • rand v0.8.5                         
+⠴ [dev] [████████████████████████▌] 86/88 • rand v0.8.5                         
+⠦ [dev] [████████████████████████▌] 86/88 • rand v0.8.5                         
+⠧ [dev] [████████████████████████▌] 86/88 • rand v0.8.5                         
+⠇ [dev] [████████████████████████▌] 86/88 • rand v0.8.5                         
+⠋ [dev] [████████████████████████▌] 86/88 • rand v0.8.5                         
+⠙ [dev] [████████████████████████▌] 86/88 • rand v0.8.5                         
+⠹ [dev] [████████████████████████▌] 86/88 • rand v0.8.5                         
+⠸ [dev] [████████████████████████▊] 87/88 • rand v0.8.5                         
+⠸ [dev] [████████████████████████▊] 87/88 • hyperfine build script (compile) 0s 
+⠼ [dev] [████████████████████████▊] 87/88 • hyperfine build script (compile) 0s 
+⠴ [dev] [████████████████████████▊] 87/88 • hyperfine build script (compile) 0s 
+⠦ [dev] [████████████████████████▊] 87/88 • hyperfine build script (compile) 0s 
+⠧ [dev] [████████████████████████▊] 87/88 • hyperfine build script (compile) 0s 
+⠧ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠇ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠋ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠙ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠹ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠸ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠼ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠴ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠦ [dev] [████████████████████████▊] 87/88 • hyperfine v1.19.0                   
+⠦ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠧ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠇ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠋ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠙ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠹ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠸ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠼ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:99:14
+    |
+ 99 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+100 |     sort_order: SortOrder,
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed>> {
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed<'_>>> {
+    |                                                 ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:113:14
+    |
+113 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+114 |     sort_order: SortOrder,
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed> {
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed<'_>> {
+    |                                          ++++
+
+warning: 2 warnings emitted
+
+⠼ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠴ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠦ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+⠧ [dev] [████████████████████████▊] 87/88 • hyperfine hyperfine (bin) 0s        
+[mitts::stats] compiled=4 cached=84 tainted=0 total=88 fast_lock=0
+⠧ [dev] [█████████████████████████] 88/88 • hyperfine hyperfine (bin) 0s        
+┌─ 🔨 Compiled target [dev]
+│  ├─ [compile] 88 units: 4 compiled, 84 from the cache
+│  └─ [compile] Compiled hyperfine@1.19.0::bin:hyperfine
+│  toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) · stable-aarch64-apple-darwin
+│  linker: cc (Apple clang version 17.0.0 (clang-1700.6.4.2))
+│  time: fast lock 0.00s · resolve and plan 0.05s · keys 0.01s · build 2.73s · rustc 1.90s over 4 units (compile 1.77s, link 0.12s in 1) · cache restore 0.23s over 84 units
+└─ ✨ dev profile completed in 2.80s (4 compiled, 84 from the cache)
+
+  wall 2.822 s
+
+$ du -sh $MITTS_CACHE_DIR ../hf-a/target ../hf-b/target
+498M	/tmp/mitts-demo-0510-hf/cache
+188M	../hf-a/target
+189M	../hf-b/target
+
+# done
+Script started on Sun Nov 29 18:13:17 2026
+
+Script done on Sun Nov 29 18:13:31 2026

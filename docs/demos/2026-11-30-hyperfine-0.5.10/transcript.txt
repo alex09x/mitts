@@ -1,0 +1,170 @@
+# Mitts demo, 2026-11-30 02:13 UTC
+# mitts 0.5.10 (dd263888f91f6a9cafc2fdb7e066c298a88b31b8) | rustc 1.99.1 (58cf8f9c3 2026-10-13)
+# Apple M2 Ultra, 24 cores, 128 GB, macOS 15.7.8, APFS
+# project: hyperfine 1.19.0 (12fec42), dev profile; empty Mitts cache; sources fetched first
+# scheduler priority 31 (normal terminal); other programs on the machine were not stopped
+
+$ mitts fetch
+⚡ Mitts Build fetch · mitts 0.5.10 ──────────────────────────────────────────
+┌─ 🔍 Resolving dependencies for /private/tmp/mitts-demo-0510-hf/hf-a/Cargo.toml
+├─ 📦 Synchronizing packages with registry
+│  ├─ [cached] 0 packages already present in registry
+│  └─ [download] 155 packages downloaded & verified (parallel)
+└─ ✨ sources profile completed in 3623ms (registry: /tmp/mitts-demo-0510-hf/cache/sources)
+
+  wall 3.632 s
+
+## 1. first build, empty cache
+
+$ mitts build
+⚡ Mitts Build build [dev] · mitts 0.5.10 ──────────────────────────────────────────
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:99:14
+    |
+ 99 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+100 |     sort_order: SortOrder,
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed>> {
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed<'_>>> {
+    |                                                 ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:113:14
+    |
+113 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+114 |     sort_order: SortOrder,
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed> {
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed<'_>> {
+    |                                          ++++
+
+warning: 2 warnings emitted
+
+[mitts::stats] compiled=88 cached=0 tainted=0 total=88 fast_lock=0
+┌─ 🔨 Compiled target [dev]
+│  ├─ [compile] 88 units: 88 compiled
+│  └─ [compile] Compiled hyperfine@1.19.0::bin:hyperfine
+│  toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) · stable-aarch64-apple-darwin
+│  linker: cc (Apple clang version 17.0.0 (clang-1700.6.4.2))
+│  time: fast lock 0.00s · resolve and plan 0.14s · keys 0.04s · build 7.60s · rustc 23.91s over 88 units (compile 23.79s, link 0.11s in 1)
+└─ ✨ dev profile completed in 7.81s (88 compiled)
+
+  wall 7.851 s
+
+## 2. same build again, nothing changed
+
+$ mitts build
+⚡ Mitts Build build [dev] · mitts 0.5.10 ──────────────────────────────────────────
+[mitts::stats] compiled=0 cached=0 tainted=0 total=88 fast_lock=1
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:99:14
+    |
+ 99 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+100 |     sort_order: SortOrder,
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed>> {
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed<'_>>> {
+    |                                                 ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:113:14
+    |
+113 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+114 |     sort_order: SortOrder,
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed> {
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed<'_>> {
+    |                                          ++++
+
+warning: 2 warnings emitted
+
+┌─ 🔨 Compiled target [dev]
+│  ├─ [AC HIT] Fast build lock verified: 0 project changes detected
+│  └─ [cached] Existing bin /private/tmp/mitts-demo-0510-hf/hf-a/target/debug/hyperfine
+│  toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) · stable-aarch64-apple-darwin
+└─ ✨ dev profile completed in 0.01s (Up-to-date (no-op))
+
+  wall 0.013 s
+
+## 3. a second worktree of the same commit, empty target/
+$ cd ../hf-b   # git worktree add ../hf-b
+
+$ mitts build
+⚡ Mitts Build build [dev] · mitts 0.5.10 ──────────────────────────────────────────
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:99:14
+    |
+ 99 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+100 |     sort_order: SortOrder,
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed>> {
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+    = note: `#[warn(mismatched_lifetime_syntaxes)]` on by default
+help: use `'_` for type paths
+    |
+101 | ) -> Option<Vec<BenchmarkResultWithRelativeSpeed<'_>>> {
+    |                                                 ++++
+
+warning: hiding a lifetime that's elided elsewhere is confusing
+   --> src/benchmark/relative_speed.rs:113:14
+    |
+113 |     results: &[BenchmarkResult],
+    |              ^^^^^^^^^^^^^^^^^^ the lifetime is elided here
+114 |     sort_order: SortOrder,
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed> {
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the same lifetime is hidden here
+    |
+    = help: the same lifetime is referred to in inconsistent ways, making the signature confusing
+help: use `'_` for type paths
+    |
+115 | ) -> Vec<BenchmarkResultWithRelativeSpeed<'_>> {
+    |                                          ++++
+
+warning: 2 warnings emitted
+
+[mitts::stats] compiled=4 cached=84 tainted=0 total=88 fast_lock=0
+┌─ 🔨 Compiled target [dev]
+│  ├─ [compile] 88 units: 4 compiled, 84 from the cache
+│  └─ [compile] Compiled hyperfine@1.19.0::bin:hyperfine
+│  toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) · stable-aarch64-apple-darwin
+│  linker: cc (Apple clang version 17.0.0 (clang-1700.6.4.2))
+│  time: fast lock 0.00s · resolve and plan 0.05s · keys 0.01s · build 2.73s · rustc 1.90s over 4 units (compile 1.77s, link 0.12s in 1) · cache restore 0.23s over 84 units
+└─ ✨ dev profile completed in 2.80s (4 compiled, 84 from the cache)
+
+  wall 2.822 s
+
+$ du -sh $MITTS_CACHE_DIR ../hf-a/target ../hf-b/target
+498M	/tmp/mitts-demo-0510-hf/cache
+188M	../hf-a/target
+189M	../hf-b/target
+
+# done
+Script started on Sun Nov 29 18:13:17 2026
+
+Script done on Sun Nov 29 18:13:31 2026
