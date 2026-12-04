@@ -242,6 +242,7 @@ pub(crate) fn execute_build_script_with_key(
             extra_env,
             target: &target,
             link_searches,
+            platform: &platform,
         },
     )?;
 

@@ -25,6 +25,11 @@ fn dependencies(table: &toml::Table, target: Option<&str>, out: &mut Vec<Value>)
             .as_table()
             .context("dependency section must be a table")?;
         for (alias, raw) in deps {
+            // As the registry sees it: a `path` or `git` with a `version` is that version.
+            let Some(raw) = &super::package_manifest::published_dependency(section, alias, raw)?
+            else {
+                continue;
+            };
             let mut spec = toml::Table::new();
             match raw {
                 toml::Value::String(version) => {
@@ -33,7 +38,7 @@ fn dependencies(table: &toml::Table, target: Option<&str>, out: &mut Vec<Value>)
                 toml::Value::Table(value) => spec = value.clone(),
                 _ => bail!("invalid dependency {alias}"),
             }
-            if ["path", "git", "workspace", "registry"]
+            if ["workspace", "registry"]
                 .iter()
                 .any(|key| spec.contains_key(*key))
             {

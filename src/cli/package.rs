@@ -13,7 +13,10 @@ use anyhow::{Context, Result};
 use clap::Args;
 use std::path::{Path, PathBuf};
 
-use super::{package_archive, package_directory, package_lock, registry_metadata, registry_upload};
+use super::{
+    package_archive, package_directory, package_lock, package_manifest, registry_metadata,
+    registry_upload,
+};
 
 #[derive(Args, Debug)]
 pub struct PackageArgs {
@@ -131,7 +134,8 @@ fn prepared_archive(
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes.as_slice()));
     let mut seen = std::collections::HashSet::new();
     let mut found_manifest = false;
-    let mut found_normalized = false;
+    let mut normalized_text = None;
+    let mut files = std::collections::HashSet::new();
     let mut unpacked_size = 0u64;
     for entry in archive.entries()? {
         let entry = entry?;
@@ -152,25 +156,17 @@ fn prepared_archive(
         {
             bail!("invalid or duplicate archive path");
         }
+        if entry.header().entry_type().is_file() {
+            let relative: PathBuf = path.components().skip(1).collect();
+            files.insert(relative.to_string_lossy().replace('\\', "/"));
+        }
         if path == Path::new(&prefix).join("Cargo.toml") {
             let mut raw = String::new();
             entry.take(1024 * 1024 + 1).read_to_string(&mut raw)?;
             if raw.len() > 1024 * 1024 {
                 bail!("archive manifest is too large");
             }
-            let normalized: toml::Value = toml::from_str(&raw)?;
-            let mut expected: toml::Value =
-                toml::from_str(&std::fs::read_to_string(manifest_path)?)?;
-            let table = expected
-                .as_table_mut()
-                .context("manifest must be a table")?;
-            for section in ["workspace", "patch", "replace"] {
-                table.remove(section);
-            }
-            if normalized != expected {
-                bail!("normalized archive manifest differs from source");
-            }
-            found_normalized = true;
+            normalized_text = Some(raw);
         } else if path == Path::new(&prefix).join("Cargo.toml.orig") {
             let mut raw = String::new();
             entry.take(1024 * 1024 + 1).read_to_string(&mut raw)?;
@@ -194,8 +190,15 @@ fn prepared_archive(
             found_manifest = true;
         }
     }
-    if !found_manifest || !found_normalized {
+    let (Some(raw), true) = (normalized_text, found_manifest) else {
         bail!("archive is missing a required manifest");
+    };
+    // The manifest Mitts would write for exactly these files.
+    let (expected, _) =
+        package_manifest::normalize(&std::fs::read(manifest_path)?, &|path| files.contains(path))?;
+    let normalized: toml::Value = toml::from_str(&raw)?;
+    if normalized != toml::from_str::<toml::Value>(std::str::from_utf8(&expected)?)? {
+        bail!("normalized archive manifest differs from source");
     }
     Ok(bytes)
 }
@@ -355,9 +358,33 @@ fn prepare(args: &PackageArgs, manifest: &Path) -> Result<(serde_json::Value, Ve
         fresh.version = lock.version;
         Ok(fresh.to_string_formatted().into_bytes())
     };
+    let source_manifest = std::fs::read(&manifest)?;
+    // A `path` or `git` dependency published as a registry one: the archive's lock is
+    // resolved for the manifest it carries, as Cargo resolves it (`--list` writes nothing).
+    let published_lock = |existing: Option<&crate::adapter::rust::lockfile::CargoLock>| {
+        let target = crate::adapter::RustAdapter::resolve_target_dir_without_tags(
+            &manifest,
+            &crate::adapter::RustBuildOptions {
+                target_dir: args.target_dir.clone(),
+                ..Default::default()
+            },
+        )?;
+        package_lock::for_published_dependencies(
+            &source_manifest,
+            &target
+                .join("package")
+                .join(format!(".{name}-{version}-lock")),
+            args.cache_dir.as_deref(),
+            args.offline || args.frozen,
+            existing,
+        )
+    };
+    let rewritten = !args.list && package_manifest::dependencies_rewritten(&source_manifest)?;
     let lock = if lock_path.is_file() {
         let lock = crate::adapter::rust::lockfile::CargoLock::from_file(&lock_path)?;
-        if !package_lock::compatible(&lock, &manifest, name, version)? {
+        if rewritten {
+            published_lock(Some(&lock))?
+        } else if !package_lock::compatible(&lock, &manifest, name, version)? {
             if args.locked || args.frozen {
                 anyhow::bail!("Cargo.lock does not match the package manifest");
             }
@@ -371,6 +398,8 @@ fn prepare(args: &PackageArgs, manifest: &Path) -> Result<(serde_json::Value, Ve
         }
     } else if args.locked || args.frozen {
         anyhow::bail!("Cargo.lock is missing and locked resolution was requested");
+    } else if rewritten {
+        published_lock(None)?
     } else {
         crate::adapter::rust::resolver::NativeResolver::for_cache_dir(args.cache_dir.as_deref())?
             .resolve_manifest(&manifest, args.offline || args.frozen)?
@@ -419,6 +448,15 @@ fn prepare(args: &PackageArgs, manifest: &Path) -> Result<(serde_json::Value, Ve
     };
     if registry_metadata::from_manifest(&manifest)? != metadata {
         anyhow::bail!("package metadata changed during archive creation");
+    }
+    if !args.quiet {
+        let files: std::collections::HashSet<String> =
+            archive_files(&archive)?.into_iter().collect();
+        let (_, warnings) =
+            package_manifest::normalize(&source_manifest, &|path| files.contains(path))?;
+        for warning in warnings {
+            eprintln!("warning: {warning}");
+        }
     }
     if args.list {
         for file in archive_files(&archive)? {
