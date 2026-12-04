@@ -31,6 +31,8 @@ pub struct BuildScriptCompileArgs<'a> {
     /// passes them to the build script's link: a build dependency on windows-sys needs
     /// `windows.0.52.0.lib` from windows_x86_64_msvc's directory (hyperfine on Windows).
     pub link_searches: &'a [String],
+    /// The host linker and RUSTFLAGS the script is compiled with (both in its key).
+    pub platform: &'a crate::adapter::rust::build_script_tool_env::ScriptPlatform,
 }
 
 pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<()> {
@@ -195,6 +197,12 @@ pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<(
     } else if let Some(artifacts) = args.cas_artifacts_dir {
         compile_cmd.args(["-L", &format!("dependency={}", artifacts.display())]);
     }
+    // As Cargo: `target.<host>.linker` first, then RUSTFLAGS (only without `--target`),
+    // so a `-C linker` in RUSTFLAGS wins.
+    if let Some(linker) = args.platform.compile_linker() {
+        compile_cmd.args(["-C", &format!("linker={linker}")]);
+    }
+    compile_cmd.args(args.platform.compile_flags());
     let is_dep_active = |name: &str,
                          val: &crate::adapter::rust::manifest::TomlDependency|
      -> bool {

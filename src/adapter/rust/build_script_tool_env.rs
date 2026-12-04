@@ -32,6 +32,25 @@ pub struct ScriptPlatform {
     config_dir: PathBuf,
     flags: Vec<String>,
     linker: Option<String>,
+    /// `target.<host>.linker`: what the build script itself is linked with.
+    host_linker: Option<String>,
+}
+
+impl ScriptPlatform {
+    /// The linker the build script's own compile gets, as under Cargo: the host's.
+    pub fn compile_linker(&self) -> Option<&str> {
+        self.host_linker.as_deref()
+    }
+
+    /// The flags the build script's own compile gets, as under Cargo: RUSTFLAGS without
+    /// `--target`, none with it.
+    pub fn compile_flags(&self) -> &[String] {
+        if self.explicit.is_none() {
+            &self.flags
+        } else {
+            &[]
+        }
+    }
 }
 
 static PLATFORMS: Mutex<Option<HashMap<String, ScriptPlatform>>> = Mutex::new(None);
@@ -86,6 +105,10 @@ pub fn script_platform(
     let linker = super::cargo_config_linker::load_cargo_config_linker(&config_dir, Some(&target))
         .ok()
         .flatten();
+    let host_linker =
+        super::cargo_config_linker::load_cargo_config_linker(&config_dir, Some(&host))
+            .ok()
+            .flatten();
     let platform = ScriptPlatform {
         target,
         host,
@@ -93,6 +116,7 @@ pub fn script_platform(
         config_dir,
         flags,
         linker,
+        host_linker,
     };
     if let Ok(mut lock) = PLATFORMS.lock() {
         lock.get_or_insert_with(HashMap::new)
@@ -130,6 +154,12 @@ pub fn key_inputs(platform: &ScriptPlatform) -> Vec<(String, String)> {
     ];
     if let Some(linker) = &platform.linker {
         env.push(("RUSTC_LINKER".to_string(), linker.clone()));
+    }
+    // The script itself is linked with the host's linker. Without `--target` that is the
+    // linker above, and its flags are the ones above; with `--target` it may differ.
+    if platform.host_linker != platform.linker {
+        let host_linker = platform.host_linker.clone().unwrap_or_default();
+        env.push(("BUILD_SCRIPT_LINKER".to_string(), host_linker));
     }
     let overridden = std::env::var_os("RUSTDOC").is_some_and(|v| !v.is_empty())
         || super::cargo_config_tools::rustdoc().is_some();

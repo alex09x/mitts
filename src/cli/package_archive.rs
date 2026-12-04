@@ -160,6 +160,8 @@ pub fn create_with_lock(
     let mut manifest = None;
     let mut has_lockfile = false;
     let mut archived_paths = std::collections::HashSet::new();
+    // Every file the archive gets, `/`-separated and relative to the package root.
+    let mut packaged = std::collections::HashSet::new();
     for entry in source.entries()? {
         let mut entry = entry?;
         if entry.header().entry_type().is_dir() || entry.header().entry_type().as_byte() == b'g' {
@@ -222,17 +224,13 @@ pub fn create_with_lock(
                 contents = expected.to_vec();
             }
         }
+        // The normalized manifest is written last: which targets it keeps depends on the
+        // files the package ends up with.
         if path == Path::new("Cargo.toml") {
-            manifest = Some(contents.clone());
-            let mut normalized: toml::Value = toml::from_str(std::str::from_utf8(&contents)?)?;
-            let table = normalized
-                .as_table_mut()
-                .context("manifest must be a table")?;
-            for section in ["workspace", "patch", "replace"] {
-                table.remove(section);
-            }
-            contents = toml::to_string(&normalized)?.into_bytes();
+            manifest = Some(contents);
+            continue;
         }
+        packaged.insert(path.to_string_lossy().replace('\\', "/"));
         // Every member gets a GNU header, like the synthesized ones below: git's ustar header must not
         // be reused, because an archive that mixes ustar and GNU headers is rejected by strict readers
         // (crates.io, issue #71). Only the permission bits are taken over from git.
@@ -297,16 +295,10 @@ pub fn create_with_lock(
                 bail!("package file differs from committed source: {name}");
             }
             if path == Path::new("Cargo.toml") {
-                manifest = Some(content.clone());
-                let mut normalized: toml::Value = toml::from_str(std::str::from_utf8(&content)?)?;
-                let table = normalized
-                    .as_table_mut()
-                    .context("manifest must be a table")?;
-                for section in ["workspace", "patch", "replace"] {
-                    table.remove(section);
-                }
-                content = toml::to_string(&normalized)?.into_bytes();
+                manifest = Some(content);
+                continue;
             }
+            packaged.insert(name.to_owned());
             if path == Path::new("Cargo.lock") {
                 if let Some(expected) = lock {
                     content = expected.to_vec();
@@ -352,6 +344,7 @@ pub fn create_with_lock(
         if !resolved.starts_with(std::fs::canonicalize(root)?) || !resolved.is_file() {
             bail!("included ignored path must resolve to a file inside the package: {name}");
         }
+        packaged.insert(name.to_owned());
         let content = std::fs::read(&resolved)?;
         let mut header = tar::Header::new_gnu();
         #[cfg(unix)]
@@ -372,6 +365,18 @@ pub fn create_with_lock(
         )?;
     }
     let manifest = manifest.context("missing root Cargo.toml")?;
+    let (normalized, _) =
+        super::package_manifest::normalize(&manifest, &|path| packaged.contains(path))?;
+    let mut header = tar::Header::new_gnu();
+    header.set_size(normalized.len() as u64);
+    header.set_mode(0o644);
+    header.set_mtime(0);
+    header.set_cksum();
+    archive.append_data(
+        &mut header,
+        Path::new(&prefix).join("Cargo.toml"),
+        normalized.as_slice(),
+    )?;
     if !has_lockfile {
         let bytes = lock.context("missing package lockfile")?;
         let mut header = tar::Header::new_gnu();

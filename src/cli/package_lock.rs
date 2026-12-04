@@ -81,6 +81,42 @@ pub fn compatible(lock: &CargoLock, manifest: &Path, name: &str, version: &str) 
     Ok(true)
 }
 
+/// The lock of a package whose `path` or `git` dependencies are published as registry
+/// ones: resolved for the published manifest, keeping `existing` versions where they fit.
+/// The manifest is resolved in `scratch` (under the target directory, so the project's
+/// `.cargo/config.toml` still applies), which is removed afterwards.
+pub fn for_published_dependencies(
+    manifest: &[u8],
+    scratch: &Path,
+    cache_dir: Option<&Path>,
+    offline: bool,
+    existing: Option<&CargoLock>,
+) -> Result<Vec<u8>> {
+    struct Remove<'a>(&'a Path);
+    impl Drop for Remove<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0);
+        }
+    }
+    let _ = std::fs::remove_dir_all(scratch);
+    std::fs::create_dir_all(scratch)?;
+    let _remove = Remove(scratch);
+    let published = scratch.join("Cargo.toml");
+    std::fs::write(
+        &published,
+        super::package_manifest::with_published_dependencies(manifest)?,
+    )?;
+    let mut resolver = crate::adapter::rust::resolver::NativeResolver::for_cache_dir(cache_dir)?;
+    if let Some(lock) = existing {
+        resolver = resolver.prefer_locked(lock);
+    }
+    let mut fresh = resolver.resolve_manifest(&published, offline)?;
+    if let Some(lock) = existing {
+        fresh.version = lock.version;
+    }
+    Ok(fresh.to_string_formatted().into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::compatible;

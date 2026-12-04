@@ -58,7 +58,7 @@ pub fn create_skipping(
         bail!("invalid package name or version");
     }
     let manifest = std::fs::read(root.join("Cargo.toml"))?;
-    let mut data: toml::Value = toml::from_str(std::str::from_utf8(&manifest)?)?;
+    let data: toml::Value = toml::from_str(std::str::from_utf8(&manifest)?)?;
     let package = data
         .get("package")
         .and_then(toml::Value::as_table)
@@ -107,11 +107,36 @@ pub fn create_skipping(
         None
     };
     let include_mode = rules.as_ref().is_some_and(|(_, include)| *include);
-    let table = data.as_table_mut().context("manifest must be a table")?;
-    for section in ["workspace", "patch", "replace"] {
-        table.remove(section);
-    }
-    let normalized = toml::to_string(&data)?.into_bytes();
+    let kept: Vec<(std::path::PathBuf, String)> = paths
+        .into_iter()
+        .zip(names)
+        .filter(|(_, relative)| {
+            if [
+                "Cargo.toml",
+                "Cargo.lock",
+                "Cargo.toml.orig",
+                ".cargo_vcs_info.json",
+            ]
+            .contains(&relative.as_str())
+            {
+                return false;
+            }
+            let mandatory = license.as_deref() == Some(relative.as_str());
+            let hidden = relative.split('/').any(|part| part.starts_with('.'));
+            let git_ignored = ignored.is_some_and(|set| set.contains(relative))
+                && !(include_mode && selected.as_ref().is_some_and(|set| set.contains(relative)));
+            mandatory
+                || !(git_ignored
+                    || (!include_mode && hidden)
+                    || selected.as_ref().is_some_and(|set| !set.contains(relative)))
+        })
+        .collect();
+    let packaged: std::collections::HashSet<String> = kept
+        .iter()
+        .map(|(_, relative)| relative.replace('\\', "/"))
+        .collect();
+    let (normalized, _) =
+        super::package_manifest::normalize(&manifest, &|path| packaged.contains(path))?;
     let gzip = GzBuilder::new()
         .mtime(0)
         .write(Vec::new(), Compression::default());
@@ -134,30 +159,7 @@ pub fn create_skipping(
         )?;
     }
     let canonical_root = std::fs::canonicalize(root)?;
-    for (path, relative) in paths.into_iter().zip(names) {
-        if [
-            "Cargo.toml",
-            "Cargo.lock",
-            "Cargo.toml.orig",
-            ".cargo_vcs_info.json",
-        ]
-        .contains(&relative.as_str())
-        {
-            continue;
-        }
-        let mandatory = license.as_deref() == Some(relative.as_str());
-        let hidden = relative.split('/').any(|part| part.starts_with('.'));
-        let git_ignored = ignored.is_some_and(|set| set.contains(&relative))
-            && !(include_mode && selected.as_ref().is_some_and(|set| set.contains(&relative)));
-        if !mandatory
-            && (git_ignored
-                || (!include_mode && hidden)
-                || selected
-                    .as_ref()
-                    .is_some_and(|set| !set.contains(&relative)))
-        {
-            continue;
-        }
+    for (path, relative) in kept {
         let resolved = std::fs::canonicalize(&path)?;
         if !resolved.starts_with(&canonical_root) || !resolved.is_file() {
             bail!("package path must resolve to a file inside the package: {relative}");
