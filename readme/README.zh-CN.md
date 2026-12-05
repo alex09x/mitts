@@ -183,9 +183,9 @@ Cargo 配置中的 `[env]` 会应用到 rustc、build script 以及 `mitts run` 
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.10
+  - uses: alex09x/mitts@v0.5.11
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.10
+  - uses: alex09x/mitts/save@v0.5.11
     if: always()
 ```
 
@@ -407,17 +407,17 @@ Mitts 使用与 Cargo 相同的默认输出路径。其共享工件存储保持�
 
 ## 引用
 
-引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.5.10 的版本 DOI 为 [10.5281/zenodo.24642662](https://doi.org/10.5281/zenodo.24642662)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
+引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.5.11 的版本 DOI 为 [10.5281/zenodo.24850497](https://doi.org/10.5281/zenodo.24850497)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
 
 ```bibtex
-@software{panasenko_2026_24642662,
+@software{panasenko_2026_24850497,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.10},
-  doi       = {10.5281/zenodo.24642662},
-  url       = {https://doi.org/10.5281/zenodo.24642662}
+  version   = {0.5.11},
+  doi       = {10.5281/zenodo.24850497},
+  url       = {https://doi.org/10.5281/zenodo.24850497}
 }
 ```
 

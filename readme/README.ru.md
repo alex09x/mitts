@@ -254,9 +254,9 @@ Git-зависимости, публичные или приватные, кло
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.10
+  - uses: alex09x/mitts@v0.5.11
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.10
+  - uses: alex09x/mitts/save@v0.5.11
     if: always()
 ```
 
@@ -534,17 +534,17 @@ Mitts использует те же стандартные пути вывод�
 
 ## Цитирование
 
-Чтобы сослаться на Mitts, используйте архивированный релиз. Концептуальный DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) всегда ведёт к последней версии; DOI версии 0.5.10 — [10.5281/zenodo.24642662](https://doi.org/10.5281/zenodo.24642662). Кнопка GitHub «Cite this repository» читает [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Чтобы сослаться на Mitts, используйте архивированный релиз. Концептуальный DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) всегда ведёт к последней версии; DOI версии 0.5.11 — [10.5281/zenodo.24850497](https://doi.org/10.5281/zenodo.24850497). Кнопка GitHub «Cite this repository» читает [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_24642662,
+@software{panasenko_2026_24850497,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.10},
-  doi       = {10.5281/zenodo.24642662},
-  url       = {https://doi.org/10.5281/zenodo.24642662}
+  version   = {0.5.11},
+  doi       = {10.5281/zenodo.24850497},
+  url       = {https://doi.org/10.5281/zenodo.24850497}
 }
 ```
 
