@@ -252,9 +252,9 @@ Este repositório também é uma GitHub Action, **Setup Mitts**: instala uma ver
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.11
+  - uses: alex09x/mitts@v0.5.12
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.11
+  - uses: alex09x/mitts/save@v0.5.12
     if: always()
 ```
 
@@ -532,17 +532,17 @@ Decisões de arquitetura: [docs/decisions](https://github.com/alex09x/mitts/blob
 
 ## Como citar
 
-Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) sempre aponta para a versão mais recente; o DOI da versão 0.5.11 é [10.5281/zenodo.24850497](https://doi.org/10.5281/zenodo.24850497). A opção «Cite this repository» do GitHub lê o [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) sempre aponta para a versão mais recente; o DOI da versão 0.5.12 é [10.5281/zenodo.24852499](https://doi.org/10.5281/zenodo.24852499). A opção «Cite this repository» do GitHub lê o [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_24850497,
+@software{panasenko_2026_24852499,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.11},
-  doi       = {10.5281/zenodo.24850497},
-  url       = {https://doi.org/10.5281/zenodo.24850497}
+  version   = {0.5.12},
+  doi       = {10.5281/zenodo.24852499},
+  url       = {https://doi.org/10.5281/zenodo.24852499}
 }
 ```
 
