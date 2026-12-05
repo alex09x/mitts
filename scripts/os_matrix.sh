@@ -23,7 +23,7 @@
 #
 # Each container needs a Mitts binary for its architecture to drive the tests
 # (Mitts is the only test driver): OS_MATRIX_MITTS_<ARCH> (x86_64, aarch64,
-# riscv64) points at one; otherwise the released binary for x86_64/aarch64 is
+# riscv64) points at one; otherwise the released binary for the architecture is
 # downloaded from GitHub. The checkout is copied into the container read-only,
 # so nothing in the working tree changes. rustup data is kept in one Docker
 # volume per image so repeated runs do not download toolchains again.
@@ -64,18 +64,26 @@ version=$(awk -F'"' '/^version = /{print $2; exit}' "$repo/Cargo.toml")
 # A Mitts binary for one architecture, as a path on the host.
 mitts_for() {
   local arch=$1 var="OS_MATRIX_MITTS_$1"
-  if [ -n "${!var:-}" ]; then echo "${!var}"; return; fi
-  local bin="$out/bin/mitts-$arch"
+  if [ -n "${!var:-}" ]; then
+    # A missing path would be bind-mounted as an empty directory and fail with exit 126.
+    if [ ! -f "${!var}" ] || [ ! -x "${!var}" ]; then
+      echo "os_matrix: $var=${!var} is not an executable file" >&2; return 1
+    fi
+    echo "${!var}"; return
+  fi
+  local bin="$out/bin/mitts-$arch" triple
   if [ ! -x "$bin" ]; then
-    case $arch in x86_64|aarch64) ;; *)
-      echo "os_matrix: no released Mitts for $arch; set $var" >&2; return 1 ;;
+    case $arch in
+      x86_64|aarch64) triple=$arch-unknown-linux-gnu ;;
+      riscv64) triple=riscv64gc-unknown-linux-gnu ;;
+      *) echo "os_matrix: no released Mitts for $arch; set $var" >&2; return 1 ;;
     esac
     local release latest
     release=$(curl -fsSL https://api.github.com/repos/alex09x/mitts/releases/latest)
     latest=$(printf '%s\n' "$release" | awk -F'"' '/"tag_name"/{print $4; exit}')
     local unpack="$out/bin/$arch"
     mkdir -p "$unpack"
-    curl -fsSL "https://github.com/alex09x/mitts/releases/download/$latest/mitts-$latest-$arch-unknown-linux-gnu.tar.gz" |
+    curl -fsSL "https://github.com/alex09x/mitts/releases/download/$latest/mitts-$latest-$triple.tar.gz" |
       tar -xz -C "$unpack" mitts
     mv "$unpack/mitts" "$bin"
   fi

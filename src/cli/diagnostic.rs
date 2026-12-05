@@ -232,82 +232,98 @@ type ParsedRustcError = (
     Option<String>,
 );
 
-fn parse_rustc_errors(body: &str) -> Vec<ParsedRustcError> {
-    let mut errors = Vec::new();
-    let mut cur_code = String::new();
-    let mut cur_msg = String::new();
-    let mut cur_loc = None;
-    let mut cur_help: Option<String> = None;
-    // `= note:` text, and the indented lines that continue it: a linker failure says what
-    // went wrong only there (`LINK : fatal error LNK1181: cannot open input file ...`), and
-    // dropping it left hyperfine's Windows failure without a cause.
-    let mut cur_notes: Vec<String> = Vec::new();
-    let mut in_note = false;
-    let with_notes = |help: Option<String>, notes: &mut Vec<String>| -> Option<String> {
-        if notes.is_empty() {
-            return help;
-        }
-        let mut text = help.unwrap_or_default();
-        for note in notes.drain(..) {
+/// The error being read: its code and message, its own location and its `= help:` and
+/// `= note:` lines.
+#[derive(Default)]
+struct PendingError {
+    code: String,
+    msg: String,
+    loc: Option<(String, usize, usize)>,
+    help: Option<String>,
+    notes: Vec<String>,
+}
+
+impl PendingError {
+    /// The help text shown under the error: rustc's help line, then the notes.
+    fn finish(self) -> ParsedRustcError {
+        let mut help = self.help;
+        for note in self.notes {
+            let text = help.get_or_insert_with(String::new);
             if !text.is_empty() {
                 text.push('\n');
             }
             text.push_str(&note);
         }
-        Some(text)
-    };
+        (self.code, self.msg, self.loc, help)
+    }
+}
+
+/// The errors in rustc's human output. rustc starts each diagnostic, warnings included,
+/// on an unindented `error`/`warning` line; what follows belongs to that diagnostic. A
+/// warning's location and notes are not the error's (#236), and of an error's own `-->`
+/// lines only the first is where it is: the rest are its notes' (`function defined here`).
+fn parse_rustc_errors(body: &str) -> Vec<ParsedRustcError> {
+    let mut errors = Vec::new();
+    // None before the first error and while a warning is read.
+    let mut current: Option<PendingError> = None;
+    // `= note:` text, and the indented lines that continue it: a linker failure says what
+    // went wrong only there (`LINK : fatal error LNK1181: cannot open input file ...`), and
+    // dropping it left hyperfine's Windows failure without a cause.
+    let mut in_note = false;
 
     for line in body.lines() {
         let trimmed = line.trim();
+        let is_error = line.starts_with("error[") || line.starts_with("error:");
+        if is_error || line.starts_with("warning[") || line.starts_with("warning:") {
+            errors.extend(current.take().map(PendingError::finish));
+            in_note = false;
+            if let Some(rest) = line.strip_prefix("error[") {
+                let (code, msg) = rest.split_once("]: ").unwrap_or((rest, ""));
+                current = Some(PendingError {
+                    code: code.to_string(),
+                    msg: msg.trim().to_string(),
+                    ..PendingError::default()
+                });
+            } else if let Some(msg) = line.strip_prefix("error:") {
+                current = Some(PendingError {
+                    code: "error".to_string(),
+                    msg: msg.trim().to_string(),
+                    ..PendingError::default()
+                });
+            }
+            continue;
+        }
+        let Some(error) = current.as_mut() else {
+            continue;
+        };
         if in_note {
-            if trimmed.is_empty() || trimmed.starts_with("error") || trimmed.starts_with("= ") {
-                in_note = false;
-            } else {
-                cur_notes.push(clip(trimmed));
+            let continues = line.starts_with(char::is_whitespace) && !trimmed.starts_with("= ");
+            if continues && !trimmed.is_empty() {
+                error.notes.push(clip(trimmed));
                 continue;
             }
+            in_note = false;
         }
-        if trimmed.starts_with("error[") || trimmed.starts_with("error:") {
-            if !cur_code.is_empty() || !cur_msg.is_empty() {
-                let help = with_notes(cur_help.take(), &mut cur_notes);
-                errors.push((cur_code.clone(), cur_msg.clone(), cur_loc.take(), help));
+        if let Some(loc) = trimmed.strip_prefix("--> ") {
+            if error.loc.is_none() {
+                error.loc = parse_location(loc.trim());
             }
-            if let Some(rest) = trimmed.strip_prefix("error[") {
-                let (code, msg) = rest.split_once("]: ").unwrap_or((rest, ""));
-                cur_code = code.to_string();
-                cur_msg = msg.to_string();
-            } else if let Some(msg) = trimmed.strip_prefix("error: ") {
-                cur_code = "error".to_string();
-                cur_msg = msg.to_string();
-            }
-        } else if trimmed.starts_with("--> ") {
-            let loc_str = trimmed.strip_prefix("--> ").unwrap_or("").trim();
-            if let Some((path, rest)) = loc_str.rsplit_once(':') {
-                if let Some((line_s, col_s)) = rest.split_once(':') {
-                    if let (Ok(l), Ok(c)) = (line_s.parse::<usize>(), col_s.parse::<usize>()) {
-                        cur_loc = Some((path.to_string(), l, c));
-                    }
-                } else if let Some((p2, line_s)) = path.rsplit_once(':') {
-                    if let (Ok(l), Ok(c)) = (line_s.parse::<usize>(), rest.parse::<usize>()) {
-                        cur_loc = Some((p2.to_string(), l, c));
-                    }
-                }
-            }
-        } else if trimmed.starts_with("= help: ") {
-            let h = trimmed.strip_prefix("= help: ").unwrap_or("").trim();
-            cur_help = Some(h.to_string());
+        } else if let Some(help) = trimmed.strip_prefix("= help: ") {
+            error.help = Some(help.trim().to_string());
         } else if let Some(note) = trimmed.strip_prefix("= note: ") {
-            cur_notes.push(format!("note: {}", clip(note.trim())));
+            error.notes.push(format!("note: {}", clip(note.trim())));
             in_note = true;
         }
     }
-
-    if !cur_code.is_empty() || !cur_msg.is_empty() {
-        let help = with_notes(cur_help, &mut cur_notes);
-        errors.push((cur_code, cur_msg, cur_loc, help));
-    }
-
+    errors.extend(current.map(PendingError::finish));
     errors
+}
+
+/// `path:line:column` from a `-->` line; the path may hold a `:` of its own (`C:\...`).
+fn parse_location(loc: &str) -> Option<(String, usize, usize)> {
+    let (rest, col) = loc.rsplit_once(':')?;
+    let (path, line) = rest.rsplit_once(':')?;
+    Some((path.to_string(), line.parse().ok()?, col.parse().ok()?))
 }
 
 /// A note line as shown: the linker's own command line can run to tens of kilobytes.
@@ -364,80 +380,5 @@ fn resolve_source_span(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_linker_failure_keeps_the_notes_that_say_why() {
-        let long_command = format!("\"link.exe\" {}", "\"/LIBPATH:x\" ".repeat(200));
-        let body = format!(
-            "error: linking with `link.exe` failed: exit code: 1181\n  |\n  \
-             = note: {long_command}\n  \
-             = note: LINK : fatal error LNK1181: cannot open input file 'foo.lib'\n          \
-             continued linker line\n\nerror: aborting due to 1 previous error\n"
-        );
-        let errors = parse_rustc_errors(&body);
-        let help = errors[0].3.as_deref().unwrap();
-        assert!(
-            help.contains("LNK1181: cannot open input file 'foo.lib'"),
-            "{help}"
-        );
-        assert!(help.contains("continued linker line"), "{help}");
-        assert!(
-            help.len() < 1200,
-            "the linker command is clipped: {}",
-            help.len()
-        );
-    }
-
-    #[test]
-    fn test_parse_rustc_error_with_code_and_location() {
-        let stderr = r#"rustc failed for unit 'arrayvec@0.7.6::lib:arrayvec' (exit code 1):
-  command: "rustc" "--crate-name" "arrayvec"
-  cwd: /tmp/test_dir
-error[E0658]: use of unstable library feature rustc_private
- --> src/lib.rs:10:1
-  |
-10 | extern crate serde;
-  | ^^^^^^^^^^^^^^^^^^^
-  = help: add `#![feature(rustc_private)]` to the crate attributes to enable
-"#;
-        let diags = parse_diagnostics(stderr);
-        assert_eq!(diags.len(), 1);
-        let (diag, cmd, cwd) = &diags[0];
-        assert_eq!(
-            diag.header,
-            "Failed to compile arrayvec v0.7.6 [lib:arrayvec]"
-        );
-        assert_eq!(diag.code.as_deref(), Some("rustc::E0658"));
-        // The source cannot be read (no /tmp/test_dir/src/lib.rs): the location stays, before
-        // rustc's help line.
-        assert_eq!(
-            diag.help.as_deref(),
-            Some(
-                "src/lib.rs:10:1: use of unstable library feature rustc_private\n\
-                 add `#![feature(rustc_private)]` to the crate attributes to enable"
-            )
-        );
-        assert!(cmd.is_some());
-        assert_eq!(cwd.as_deref(), Some("/tmp/test_dir"));
-    }
-
-    #[test]
-    fn test_parse_macro_compile_error() {
-        let stderr = r#"rustc failed for unit 'glam@0.30.9::lib:glam' (exit code 1):
-  command: "rustc" "--crate-name" "glam"
-  cwd: /tmp/glam
-error: You must specify a math backend. Consider enabling either std, libm, or nostd-libm.
- --> src/lib.rs:94:9
-  |
-94 | compile_error!("backend missing");
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-"#;
-        let diags = parse_diagnostics(stderr);
-        assert_eq!(diags.len(), 1);
-        let (diag, _, _) = &diags[0];
-        assert_eq!(diag.header, "Failed to compile glam v0.30.9 [lib:glam]");
-        assert_eq!(diag.code.as_deref(), Some("rustc::error"));
-    }
-}
+#[path = "diagnostic_tests.rs"]
+mod tests;
