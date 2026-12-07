@@ -5,9 +5,9 @@
 <h1 align="center">Mitts Build</h1>
 
 <p align="center">
-  <b>Build work, accounted for.</b><br>
-  A Rust-first build system with a machine-wide, content-addressed artifact cache
-  and explicit input tracking. It reads your existing <code>Cargo.toml</code> and <code>Cargo.lock</code>.
+  <b>Faster repeat builds for Rust projects</b><br>
+  Mitts is a Rust build system with a shared, content-addressed build cache and explicit input tracking.
+  It reads your existing <code>Cargo.toml</code> and <code>Cargo.lock</code>.
 </p>
 
 <p align="center">
