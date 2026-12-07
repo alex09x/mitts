@@ -225,6 +225,44 @@ fn a_cc_linker_chosen_in_rustflags_is_measured() {
     }
 }
 
+/// `-C link-arg=-fuse-ld=...` makes the driver run another linker; the summary names it
+/// and its version next to the driver (issue #109: wild under clang showed as `clang`).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_linker_chosen_with_fuse_ld_is_named_with_its_version() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(real) = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("ld.bfd"))
+            .find(|p| p.is_file())
+    }) else {
+        eprintln!("skipped: no ld.bfd in PATH");
+        return;
+    };
+    let temp = project();
+    let root = temp.path();
+    // gcc and clang look for `ld.bfd` in the -B prefixes before PATH.
+    let fake = root.join("fake-ld/ld.bfd");
+    write_file(
+        &fake,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'Fake BFD 9.9.9'; exit 0; fi\n\
+             exec '{}' \"$@\"\n",
+            real.display()
+        ),
+    );
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let flags = format!(
+        "-Clink-arg=-B{} -Clink-arg=-fuse-ld=bfd",
+        root.join("fake-ld").display()
+    );
+    let (stdout, _) = ok(mitts_with(root, &["build"], &[("RUSTFLAGS", &flags)]));
+    assert!(stdout.contains("linker: cc"), "{stdout}");
+    assert!(stdout.contains(" with bfd (Fake BFD 9.9.9)"), "{stdout}");
+    let exe = root.join("target/debug/app");
+    assert!(Command::new(exe).status().unwrap().success());
+}
+
 /// `check` and `clippy` link nothing, so `-v` must not put the timing wrapper on their
 /// commands or name a linker (review of #122).
 #[test]

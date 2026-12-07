@@ -35,9 +35,18 @@ pub fn lines() -> Vec<String> {
     }
     let (link, linked_units, linkers) = link_timing::snapshot();
     for linker in &linkers {
-        match link_timing::linker_version(linker) {
-            Some(version) => out.push(format!("linker: {linker} ({version})")),
-            None => out.push(format!("linker: {linker}")),
+        let driver = named(linker, link_timing::linker_version(linker));
+        let chosen = link_timing::chosen_with(linker);
+        if chosen.is_empty() {
+            out.push(format!("linker: {driver}"));
+        }
+        // `-fuse-ld=wild`: the driver runs wild, so the line names both (issue #109).
+        for ld in chosen {
+            let version = ld.program.as_ref().and_then(link_timing::linker_version);
+            out.push(format!(
+                "linker: {driver} with {}",
+                named(&ld.name, version)
+            ));
         }
     }
     if !report.fast_lock {
@@ -59,6 +68,14 @@ pub fn lines() -> Vec<String> {
         out.push(line);
     }
     out
+}
+
+/// `name (version)`, or the name alone when the program gave no version.
+fn named(name: &str, version: Option<String>) -> String {
+    match version {
+        Some(version) => format!("{name} ({version})"),
+        None => name.to_string(),
+    }
 }
 
 /// Prints the summary lines as notes of the current stage.

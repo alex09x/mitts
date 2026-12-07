@@ -23,7 +23,8 @@
 //! no link time. The wrapper never
 //! enters an action key: it changes who starts the linker, not what it links.
 
-use std::ffi::OsString;
+use super::link_choice::{self, Chosen};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -40,6 +41,8 @@ static LINK_NANOS: AtomicU64 = AtomicU64::new(0);
 static LINKED_UNITS: AtomicU64 = AtomicU64::new(0);
 static REPORT_SEQ: AtomicU64 = AtomicU64::new(0);
 static LINKERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The linkers the drivers' arguments chose (`-fuse-ld=wild`), with their driver.
+static CHOSEN: Mutex<Vec<(String, Chosen)>> = Mutex::new(Vec::new());
 
 /// Measures link times for the rest of this command.
 pub fn enable() {
@@ -118,14 +121,22 @@ pub fn report_of(cmd: &Command) -> Option<PathBuf> {
         .and_then(|(_, value)| value.map(PathBuf::from))
 }
 
-/// Reads and removes a unit's report; adds its link time to this command's total.
+/// Reads and removes a unit's report; adds its link time to this command's total and
+/// remembers the linker its driver was told to run.
 pub fn collect(report: &Path) -> Option<Duration> {
     let text = std::fs::read_to_string(report).ok();
     let _ = std::fs::remove_file(report);
-    let nanos: u64 = text?
+    let text = text?;
+    let nanos: u64 = text
         .lines()
         .filter_map(|line| line.trim().parse::<u64>().ok())
         .sum();
+    for choice in text.lines().filter_map(link_choice::parse_report_line) {
+        let mut chosen = CHOSEN.lock().unwrap_or_else(|e| e.into_inner());
+        if !chosen.contains(&choice) {
+            chosen.push(choice);
+        }
+    }
     LINK_NANOS.fetch_add(nanos, Ordering::Relaxed);
     LINKED_UNITS.fetch_add(1, Ordering::Relaxed);
     Some(Duration::from_nanos(nanos))
@@ -136,6 +147,7 @@ pub fn reset() {
     LINK_NANOS.store(0, Ordering::Relaxed);
     LINKED_UNITS.store(0, Ordering::Relaxed);
     LINKERS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    CHOSEN.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// Total link time, linked units, and the linkers that were wrapped.
@@ -145,6 +157,17 @@ pub fn snapshot() -> (Duration, u64, Vec<String>) {
         LINKED_UNITS.load(Ordering::Relaxed),
         LINKERS.lock().unwrap_or_else(|e| e.into_inner()).clone(),
     )
+}
+
+/// The linkers chosen in the arguments of a wrapped `driver` (`-fuse-ld=wild`).
+pub fn chosen_with(driver: &str) -> Vec<Chosen> {
+    CHOSEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(d, _)| d == driver)
+        .map(|(_, chosen)| chosen.clone())
+        .collect()
 }
 
 /// When this process was started by rustc as the linker: runs the real linker, records
@@ -160,13 +183,19 @@ pub fn run_as_linker_if_requested() -> Option<i32> {
         .env_remove(REPORT_ENV)
         .status();
     let nanos = start.elapsed().as_nanos();
+    let mut lines = format!("{nanos}\n");
+    let path = std::env::var_os("PATH");
+    if let Some(chosen) = link_choice::chosen_in_invocation(&args, path.as_deref()) {
+        lines.push_str(&link_choice::report_line(&real.to_string_lossy(), &chosen));
+        lines.push('\n');
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&report)
     {
         use std::io::Write;
-        let _ = writeln!(file, "{nanos}");
+        let _ = file.write_all(lines.as_bytes());
     }
     Some(match status {
         Ok(status) => status.code().unwrap_or(1),
@@ -181,7 +210,7 @@ pub fn run_as_linker_if_requested() -> Option<i32> {
 }
 
 /// `<linker> --version`'s first line, for the build summary.
-pub fn linker_version(linker: &str) -> Option<String> {
+pub fn linker_version(linker: impl AsRef<OsStr>) -> Option<String> {
     let output = Command::new(linker).arg("--version").output().ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     text.lines()
@@ -245,5 +274,20 @@ mod tests {
         assert_eq!(collect(&report), Some(Duration::from_millis(3)));
         assert!(!report.exists());
         assert_eq!(collect(&report), None);
+    }
+
+    #[test]
+    fn a_report_names_the_linker_the_driver_was_told_to_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let report = dir.path().join("r");
+        let wild = Chosen {
+            name: "wild".into(),
+            program: Some(PathBuf::from("/usr/local/bin/ld.wild")),
+        };
+        let line = link_choice::report_line("clang-for-this-test", &wild);
+        std::fs::write(&report, format!("1000000\n{line}\n1000000\n{line}\n")).unwrap();
+        assert_eq!(collect(&report), Some(Duration::from_millis(2)));
+        assert_eq!(chosen_with("clang-for-this-test"), vec![wild]);
+        assert!(chosen_with("gcc-for-this-test").is_empty());
     }
 }
