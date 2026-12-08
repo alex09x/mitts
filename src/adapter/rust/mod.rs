@@ -88,6 +88,7 @@ pub mod planner_units;
 pub mod profile;
 pub mod project_config;
 pub mod registry_config;
+mod registry_copy_manifest;
 pub mod resolve_graph;
 pub mod resolver;
 pub mod rust_version;

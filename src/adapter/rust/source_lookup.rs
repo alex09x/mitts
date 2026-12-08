@@ -334,6 +334,13 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
                         e
                     )
                 })?;
+                // An edited Cargo copy builds as it is, but plans like the published package.
+                let toml = super::registry_copy_manifest::with_published_dependencies(
+                    pkg,
+                    &resolved_dir,
+                    toml,
+                    fetcher.as_ref(),
+                );
                 Ok(Some((*pkg, false, resolved_dir, toml)))
             }
         };
