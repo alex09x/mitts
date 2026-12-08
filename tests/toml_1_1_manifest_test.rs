@@ -1,9 +1,7 @@
 /*
  * Mitts Build — manifests written in TOML 1.1 syntax
- * Copyright (c) 2026 Alexander Panasenko
+ * Copyright (c) 2026 José Duarte
  *
- * Contact: alex@prod.codes
- * Author: https://prod.codes/about/
  * Project: https://github.com/alex09x/mitts
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
