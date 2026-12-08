@@ -261,9 +261,9 @@ of the job. Linux x86-64 and ARM64, macOS on Apple Silicon, Windows x86-64.
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.12
+  - uses: alex09x/mitts@v0.5.13
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.12
+  - uses: alex09x/mitts/save@v0.5.13
     if: always()
 ```
 
@@ -537,19 +537,19 @@ Architecture decisions: [docs/decisions](https://github.com/alex09x/mitts/blob/m
 
 To cite Mitts, use the archived release. The concept DOI
 [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) always resolves to the
-latest version; the version DOI of 0.5.12 is
-[10.5281/zenodo.24852499](https://doi.org/10.5281/zenodo.24852499). GitHub's
+latest version; the version DOI of 0.5.13 is
+[10.5281/zenodo.24959359](https://doi.org/10.5281/zenodo.24959359). GitHub's
 "Cite this repository" reads [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_24852499,
+@software{panasenko_2026_24959359,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.12},
-  doi       = {10.5281/zenodo.24852499},
-  url       = {https://doi.org/10.5281/zenodo.24852499}
+  version   = {0.5.13},
+  doi       = {10.5281/zenodo.24959359},
+  url       = {https://doi.org/10.5281/zenodo.24959359}
 }
 ```
 
