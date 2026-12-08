@@ -160,7 +160,7 @@ mod tests {
     use super::*;
 
     fn profiles(text: &str) -> ResolvedProfiles {
-        let value: toml::Value = text.parse().unwrap();
+        let value: toml::Table = text.parse().unwrap();
         let mut resolved = ResolvedProfiles::default();
         for (name, table) in value["profile"].as_table().unwrap() {
             resolved

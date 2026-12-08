@@ -351,7 +351,7 @@ fn run_add(args: &AddArgs) -> Result<()> {
             if let Some(version) = (!args.dev)
                 .then(|| std::fs::read_to_string(&dep_manifest).ok())
                 .flatten()
-                .and_then(|t| t.parse::<toml::Value>().ok())
+                .and_then(|t| t.parse::<toml::Table>().ok())
                 .and_then(|v| v.get("package")?.get("version")?.as_str().map(String::from))
             {
                 entry.insert("version", version.as_str().into());
