@@ -22,7 +22,7 @@ fn inherited_package_fields(path: &Path) -> std::collections::HashSet<String> {
     let Ok(text) = super::manifest_snapshot::read_text(path) else {
         return opted;
     };
-    let Ok(raw) = text.parse::<toml::Value>() else {
+    let Ok(raw) = text.parse::<toml::Table>() else {
         return opted;
     };
     let Some(pkg) = raw.get("package").and_then(|p| p.as_table()) else {

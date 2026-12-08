@@ -369,10 +369,10 @@ fn load_workspace_and_config_profiles(
     for path in files.into_iter().filter(|p| p.is_file()) {
         let content = std::fs::read_to_string(&path)
             .map_err(|e| anyhow::anyhow!("Failed to read {}: {}", path.display(), e))?;
-        let val: toml::Value = content
+        let val: toml::Table = content
             .parse()
             .map_err(|e| anyhow::anyhow!("Failed to parse {}: {}", path.display(), e))?;
-        documents.push((path, val));
+        documents.push((path, toml::Value::Table(val)));
     }
     // Every profile the active one inherits from is validated, not only the active one:
     // its settings are applied too. The chain needs every file first.
