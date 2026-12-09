@@ -64,12 +64,14 @@ impl DepSpec {
         if let Some(version) = &self.path_version {
             return format!("{} {version}", self.name);
         }
+        // A git dependency (and a registry one without a usable requirement) names the
+        // only registry or git package of its name, if there is one.
         let Some(req) = self
             .req
             .as_deref()
             .and_then(|r| semver::VersionReq::parse(r).ok())
         else {
-            return self.name.clone();
+            return qualify_remote_entry(&self.name, packages);
         };
         // The newest registry or git version the requirement accepts, as the resolver picks.
         let chosen = packages
@@ -88,9 +90,82 @@ impl DepSpec {
     }
 }
 
+/// A registry or git package's dependency entry once the path packages are in the lock.
+/// The resolver wrote a bare name when only one registry or git package had it; a path
+/// package of the same name (a crate whose dev-dependencies pull its own published
+/// version, as aHash's do through hashbrown) makes that entry ambiguous. It becomes
+/// "name version", and "name version (source)" when the path package has the same
+/// version too, as Cargo writes it.
+pub(super) fn qualify_remote_entry(entry: &str, packages: &[CargoLockPackage]) -> String {
+    if entry.contains(' ') {
+        return entry.to_string();
+    }
+    let mut remote = packages
+        .iter()
+        .filter(|p| p.name == entry && p.source.is_some());
+    let (Some(target), None) = (remote.next(), remote.next()) else {
+        return entry.to_string();
+    };
+    if packages.iter().filter(|p| p.name == entry).count() <= 1 {
+        return entry.to_string();
+    }
+    let same_version = packages
+        .iter()
+        .filter(|p| p.name == entry && p.version == target.version)
+        .count();
+    match (&target.source, same_version > 1) {
+        (Some(source), true) => format!(
+            "{entry} {} ({})",
+            target.version,
+            super::super::dependency_check::source_without_precise(source)
+        ),
+        _ => format!("{entry} {}", target.version),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_registry_entry_shared_with_a_path_package_gets_its_version() {
+        let packages = vec![
+            package("ahash", "0.8.10", None),
+            package("ahash", "0.8.16", Some(CRATES_IO)),
+        ];
+        assert_eq!(qualify_remote_entry("ahash", &packages), "ahash 0.8.16");
+        assert_eq!(
+            qualify_remote_entry("ahash 0.8.16", &packages),
+            "ahash 0.8.16"
+        );
+        let alone = vec![package("ahash", "0.8.16", Some(CRATES_IO))];
+        assert_eq!(qualify_remote_entry("ahash", &alone), "ahash");
+    }
+
+    #[test]
+    fn a_path_package_depending_on_a_git_namesake_names_its_version() {
+        let git = "git+https://example.com/petgraph?branch=0.8#be5a86e9";
+        let packages = vec![
+            package("petgraph", "0.9.0", None),
+            package("petgraph", "0.8.3", Some(git)),
+        ];
+        assert_eq!(
+            DepSpec::bare("petgraph").lock_entry(&packages, 2),
+            "petgraph 0.8.3"
+        );
+    }
+
+    #[test]
+    fn the_same_version_as_a_path_package_adds_the_source() {
+        let packages = vec![
+            package("itoa", "1.0.19", None),
+            package("itoa", "1.0.19", Some(CRATES_IO)),
+        ];
+        assert_eq!(
+            qualify_remote_entry("itoa", &packages),
+            format!("itoa 1.0.19 ({CRATES_IO})")
+        );
+    }
 
     const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
