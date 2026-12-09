@@ -154,12 +154,15 @@ impl<'a> ArchiveFile<'a> {
     }
 }
 
+/// The file and its contents, without the change time: a build tool that hands out the
+/// same archive through hard links (Mitts' store does) bumps its ctime with every new
+/// link, while another link reads it.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct FileSnapshot {
     len: u64,
     modified: Option<SystemTime>,
     #[cfg(unix)]
-    identity: (u64, u64, i64, i64),
+    identity: (u64, u64),
 }
 
 impl FileSnapshot {
@@ -171,12 +174,7 @@ impl FileSnapshot {
             len: metadata.len(),
             modified: metadata.modified().ok(),
             #[cfg(unix)]
-            identity: (
-                metadata.dev(),
-                metadata.ino(),
-                metadata.ctime(),
-                metadata.ctime_nsec(),
-            ),
+            identity: (metadata.dev(), metadata.ino()),
         }
     }
 }

@@ -46,9 +46,12 @@ struct Indexed {
     file: Option<File>,
 }
 
+/// The file and its contents, without the change time: a build tool that hands out the
+/// same archive through hard links (Mitts' store does) bumps its ctime with every new
+/// link, while another link reads it.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[derive(PartialEq, Eq)]
-struct Identity([i64; 7]);
+struct Identity([i64; 5]);
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Identity {
@@ -59,8 +62,6 @@ impl Identity {
             metadata.size() as i64,
             metadata.mtime(),
             metadata.mtime_nsec(),
-            metadata.ctime(),
-            metadata.ctime_nsec(),
         ])
     }
 }
@@ -211,5 +212,26 @@ impl Indexed {
             return Err("archive changed while it was being linked".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_hard_link_keeps_the_identity_and_new_contents_change_it() {
+        let dir = std::env::temp_dir().join(format!("mitts-link-identity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lib.a");
+        std::fs::write(&path, b"!<arch>\n").unwrap();
+        let before = Identity::of(&std::fs::metadata(&path).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::hard_link(&path, dir.join("other.a")).unwrap();
+        assert!(Identity::of(&std::fs::metadata(&path).unwrap()) == before);
+        std::fs::write(&path, b"!<arch>\nchanged").unwrap();
+        assert!(Identity::of(&std::fs::metadata(&path).unwrap()) != before);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
