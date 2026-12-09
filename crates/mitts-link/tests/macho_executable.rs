@@ -20,6 +20,8 @@ mod function_atoms;
 mod runtime_symbols;
 #[path = "macho_executable/sparse_archive.rs"]
 mod sparse_archive;
+#[path = "macho_executable/unwind_personality.rs"]
+mod unwind_personality;
 
 use std::{
     ffi::OsString,
