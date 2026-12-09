@@ -247,20 +247,18 @@ impl<'a> Relocator<'a, '_> {
                     }
                 }
                 7 if r.width == 4 && r.external && r.pc_relative => {
-                    let original = self.inputs.objects[oid].symbols[r.number].value;
-                    let raw = u32_at(self.bytes, start)? as i32;
-                    // The object field already contains its original
-                    // section-relative difference. Recompute it against GOT.
-                    let addend = i128::from(raw) - i128::from(original) + r.offset as i128;
+                    // ARM64_RELOC_POINTER_TO_GOT has no addend: ld64 and LLD ignore the
+                    // field. LLVM leaves a biased placeholder there (-offset - 2^30 in
+                    // Rust's CIE personality references), so reading it moved every
+                    // personality pointer 1 GiB away from its GOT slot.
                     let slot = self
                         .slots
                         .entries
                         .get(&target)
                         .ok_or("missing Mach-O GOT entry")?;
                     let address = self.layout.got(slot.got)?.address;
-                    let value =
-                        i32::try_from(i128::from(address) - i128::from(loc.address) + addend)
-                            .map_err(|_| "Mach-O GOT displacement overflows")?;
+                    let value = i32::try_from(i128::from(address) - i128::from(loc.address))
+                        .map_err(|_| "Mach-O GOT displacement overflows")?;
                     self.write(loc, &value.to_le_bytes())?;
                 }
                 2..=6 | 8 | 9 if r.width == 4 && r.external => {
