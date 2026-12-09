@@ -45,6 +45,30 @@ def receipt():
 
 
 class ApplePolicyTests(unittest.TestCase):
+    def test_both_executables_need_distinct_tickets(self):
+        result = receipt()
+        target = apple_verify.MAC_TARGETS[0]
+        sidecar_hash = "d" * 40
+        apple_verify.receipt_matches(result, JOB, ZIP_SHA, target, CDHASH)
+        with self.assertRaises(ValueError):
+            apple_verify.receipt_matches(
+                result, JOB, ZIP_SHA, target, sidecar_hash, "mitts-link"
+            )
+        result["ticketContents"].append(
+            {
+                "cdhash": sidecar_hash,
+                "arch": "arm64",
+                "path": f"submission.zip/{target}/mitts-link",
+            }
+        )
+        apple_verify.receipt_matches(
+            result, JOB, ZIP_SHA, target, sidecar_hash, "mitts-link"
+        )
+        with self.assertRaises(ValueError):
+            apple_verify.receipt_matches(
+                result, JOB, ZIP_SHA, target, CDHASH, "mitts-link"
+            )
+
     def test_temporary_keychain_is_searchable_during_signing_and_originals_restored(
         self,
     ):
@@ -197,6 +221,7 @@ class ApplePolicyTests(unittest.TestCase):
                 ) as archive:
                     files = {
                         "mitts": b"fixture",
+                        "mitts-link": b"fixture link",
                         "LICENSE-MIT": b"license",
                         "LICENSE-APACHE": b"license",
                         "BUILD.txt": f"Mitts Build v0.3.18\nTarget: {target}\nSource: https://github.com/alex09x/mitts/tree/{SHA}\n".encode(),
@@ -216,7 +241,11 @@ class ApplePolicyTests(unittest.TestCase):
                     with zipfile.ZipFile(archive) as content:
                         self.assertEqual(
                             set(content.namelist()),
-                            {target + "/mitts" for target in apple_verify.MAC_TARGETS},
+                            {
+                                target + "/" + name
+                                for target in apple_verify.MAC_TARGETS
+                                for name in ("mitts", "mitts-link")
+                            },
                         )
                     return SimpleNamespace(
                         stdout=json.dumps({"id": JOB, "status": "Invalid"})

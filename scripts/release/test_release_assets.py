@@ -35,6 +35,10 @@ JOB_ID = "12345678-1234-4321-8765-123456789abc"
 ASSETS_SCRIPT = Path(__file__).with_name("assets.py")
 
 
+def link_hash(value):
+    return "e" * len(value)
+
+
 class ReleaseAssetTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -57,6 +61,8 @@ class ReleaseAssetTests(unittest.TestCase):
                 f"Source: https://github.com/alex09x/mitts/tree/{sha}\n"
             ).encode(),
         }
+        if target in DARWIN_ARCHES:
+            contents["mitts-link"] = b"fixture sidecar"
         with tarfile.open(archive, "w:gz") as tar:
             for entry, data in contents.items():
                 info = tarfile.TarInfo(entry)
@@ -148,8 +154,13 @@ class NotarizedReleaseAssetTests(unittest.TestCase):
                 tickets
                 if tickets is not None
                 else [
-                    self.ticket(f"notarize.zip/{t}/mitts", arch, hashes[t])
+                    self.ticket(
+                        f"notarize.zip/{t}/{name}",
+                        arch,
+                        hashes[t] if name == "mitts" else link_hash(hashes[t]),
+                    )
                     for t, arch in DARWIN_ARCHES.items()
+                    for name in ("mitts", "mitts-link")
                 ]
             ),
         }
@@ -170,6 +181,8 @@ class NotarizedReleaseAssetTests(unittest.TestCase):
             "LICENSE-APACHE": b"fixture license",
             "BUILD.txt": metadata.encode(),
         }
+        if target in DARWIN_ARCHES:
+            contents["mitts-link"] = f"sidecar-{target}".encode()
         with tarfile.open(archive, "w:gz") as tar:
             for entry, data in contents.items():
                 info = tarfile.TarInfo(entry)
@@ -185,6 +198,10 @@ class NotarizedReleaseAssetTests(unittest.TestCase):
             "Signing-Team": TEAM,
             "Signed-Binary-SHA256": hashlib.sha256(payload).hexdigest(),
             "CodeDirectory-Hash": self.cdhashes[target],
+            "Signed-Sidecar-SHA256": hashlib.sha256(
+                f"sidecar-{target}".encode()
+            ).hexdigest(),
+            "Sidecar-CodeDirectory-Hash": link_hash(self.cdhashes[target]),
             "Notarization-ID": JOB_ID,
             "Notarization-Status": "Accepted",
             "Notarization-Receipt": json.dumps(
@@ -231,6 +248,38 @@ class NotarizedReleaseAssetTests(unittest.TestCase):
         ):
             validate_notarized(self.folder, TAG, SHA)
 
+    def test_darwin_sidecar_is_required_and_bound_to_signing_proof(self):
+        target = "aarch64-apple-darwin"
+        self.write_archive(target, extra_lines=self.darwin_lines(target))
+        archive = self.folder / f"mitts-{TAG}-{target}.tar.gz"
+        with tarfile.open(archive) as tar:
+            files = {m.name: tar.extractfile(m).read() for m in tar.getmembers()}
+        cases = {
+            "missing": lambda f: f.pop("mitts-link"),
+            "tampered": lambda f: f.update({"mitts-link": b"other"}),
+        }
+        for label, mutate in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as scratch:
+                copy = Path(scratch)
+                for path in self.folder.iterdir():
+                    (copy / path.name).write_bytes(path.read_bytes())
+                changed = dict(files)
+                mutate(changed)
+                with tarfile.open(copy / archive.name, "w:gz") as tar:
+                    for entry, data in changed.items():
+                        info = tarfile.TarInfo(entry)
+                        info.size = len(data)
+                        tar.addfile(info, io.BytesIO(data))
+                (copy / (archive.name + ".sha256")).write_text(
+                    f"{digest(copy / archive.name)}  {archive.name}\n"
+                )
+                (copy / "SHA256SUMS").unlink(missing_ok=True)
+                with (
+                    patch.dict(os.environ, {"APPLE_TEAM_ID": TEAM}),
+                    self.assertRaises(ValueError),
+                ):
+                    validate_notarized(copy, TAG, SHA)
+
     def test_raw_set_passes_raw_mode_and_fails_notarized_without_side_effects(self):
         self.build_set(notarized=False)
         self.assert_rejected()
@@ -255,7 +304,8 @@ class NotarizedReleaseAssetTests(unittest.TestCase):
             with tarfile.open(self.folder / f"mitts-{TAG}-{target}.tar.gz") as tar:
                 self.assertEqual(
                     {m.name for m in tar.getmembers()},
-                    {executable_name(target), "BUILD.txt", "LICENSE-MIT", "LICENSE-APACHE"},
+                    {executable_name(target), "BUILD.txt", "LICENSE-MIT", "LICENSE-APACHE"}
+                    | ({"mitts-link"} if target in DARWIN_ARCHES else set()),
                 )
                 body = tar.extractfile("BUILD.txt").read().decode()
                 if target not in DARWIN_ARCHES:
@@ -266,14 +316,18 @@ class NotarizedReleaseAssetTests(unittest.TestCase):
             "status": "Accepted",
             "issues": [],
             "ticketContents": [
-                {"path": f"{t}/mitts", "cdhash": cd64[t], "arch": arch}
+                {"path": f"{t}/{n}", "cdhash": c, "arch": arch}
                 for t, arch in DARWIN_ARCHES.items()
+                for n, c in (("mitts", cd64[t]), ("mitts-link", link_hash(cd64[t])))
             ],
         }
         for target in DARWIN_ARCHES:
             lines = self.darwin_lines(
                 target,
-                overrides={"CodeDirectory-Hash": cd64[target]},
+                overrides={
+                    "CodeDirectory-Hash": cd64[target],
+                    "Sidecar-CodeDirectory-Hash": link_hash(cd64[target]),
+                },
                 receipt=alt_receipt,
             )
             self.write_archive(target, extra_lines=lines)

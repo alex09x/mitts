@@ -16,6 +16,7 @@ from pathlib import Path
 from apple_keychain import expected_team, run
 
 MAC_TARGETS = ("aarch64-apple-darwin",)
+BINARIES = ("mitts", "mitts-link")
 
 
 def signature(binary, team):
@@ -41,14 +42,14 @@ def signature(binary, team):
     return cdhash[1].lower()
 
 
-def receipt_matches(receipt, submission, zip_sha, target, cdhash):
+def receipt_matches(receipt, submission, zip_sha, target, cdhash, name="mitts"):
     """The signer binds Apple's receipt to independently hashed submitted ZIP bytes."""
     if receipt.get("sha256", "").lower() != zip_sha:
         raise ValueError("Apple receipt does not describe the submitted ZIP bytes")
-    accepted_ticket(receipt, submission, target, cdhash)
+    accepted_ticket(receipt, submission, target, cdhash, name)
 
 
-def accepted_ticket(receipt, submission, target, cdhash):
+def accepted_ticket(receipt, submission, target, cdhash, name="mitts"):
     """Check ticket identity; native verification additionally queries Apple online."""
     arch = "arm64" if target.startswith("aarch64") else "x86_64"
     if (
@@ -60,7 +61,7 @@ def accepted_ticket(receipt, submission, target, cdhash):
     if not any(
         ticket.get("cdhash", "").lower() == cdhash
         and ticket.get("arch") == arch
-        and ticket.get("path", "").endswith(target + "/mitts")
+        and ticket.get("path", "").endswith(target + "/" + name)
         for ticket in receipt.get("ticketContents", [])
     ):
         raise ValueError("Apple's ticket does not cover the final binary/architecture")
@@ -69,9 +70,9 @@ def accepted_ticket(receipt, submission, target, cdhash):
 def extract_archive(archive, destination, tag, sha, target):
     with tarfile.open(archive) as content:
         members = content.getmembers()
-        names = {"mitts", "BUILD.txt", "LICENSE-MIT", "LICENSE-APACHE"}
+        names = {"mitts", "mitts-link", "BUILD.txt", "LICENSE-MIT", "LICENSE-APACHE"}
         if (
-            len(members) != 4
+            len(members) != 5
             or {m.name for m in members} != names
             or not all(m.isfile() for m in members)
         ):
@@ -88,6 +89,7 @@ def extract_archive(archive, destination, tag, sha, target):
         if line not in metadata.splitlines():
             raise ValueError("Archive source/target does not match tested release")
     (destination / "mitts").chmod(0o755)
+    (destination / "mitts-link").chmod(0o755)
     return metadata
 
 
@@ -101,21 +103,26 @@ def verify_archive(archive, target, tag, sha):
             if ": " in line:
                 key, value = line.split(": ", 1)
                 if key.startswith(
-                    ("Signing-", "Signed-", "CodeDirectory-", "Notarization-")
+                    ("Signing-", "Signed-", "CodeDirectory-", "Sidecar-", "Notarization-")
                 ):
                     if key in fields:
                         raise ValueError("Duplicate signing proof")
                     fields[key] = value
         binary = root / "archive/mitts"
+        sidecar = root / "archive/mitts-link"
         actual = signature(binary, team)
+        link_actual = signature(sidecar, team)
         if (
             fields.get("Signing-Team") != team
             or fields.get("CodeDirectory-Hash") != actual
+            or fields.get("Sidecar-CodeDirectory-Hash") != link_actual
         ):
             raise ValueError("Signing proof does not describe actual code signature")
         if (
             fields.get("Signed-Binary-SHA256")
             != hashlib.sha256(binary.read_bytes()).hexdigest()
+            or fields.get("Signed-Sidecar-SHA256")
+            != hashlib.sha256(sidecar.read_bytes()).hexdigest()
         ):
             raise ValueError("Signed binary bytes differ from proof")
         receipt = json.loads(fields["Notarization-Receipt"])
@@ -123,26 +130,35 @@ def verify_archive(archive, target, tag, sha):
         # digest was checked by the signer; here bind the actual signed Mach-O
         # to the receipt and require Apple's live notarization assessment below.
         accepted_ticket(receipt, fields["Notarization-ID"], target, actual)
+        accepted_ticket(
+            receipt, fields["Notarization-ID"], target, link_actual, "mitts-link"
+        )
         if fields.get("Notarization-Status") != "Accepted":
             raise ValueError("Missing accepted notarization")
-        for attempt in range(6):
-            result = run(
-                [
-                    "codesign",
-                    "--verify",
-                    "--strict",
-                    "-R=notarized",
-                    "--check-notarization",
-                    binary,
-                ],
-                timeout=90,
-                check=False,
-            )
-            if result.returncode == 0:
-                break
-            if attempt == 5:
-                raise ValueError("Apple's online notarization assessment did not pass")
-            time.sleep(10)
+        for item in (binary, sidecar):
+            for attempt in range(6):
+                result = run(
+                    [
+                        "codesign",
+                        "--verify",
+                        "--strict",
+                        "-R=notarized",
+                        "--check-notarization",
+                        item,
+                    ],
+                    timeout=90,
+                    check=False,
+                )
+                if result.returncode == 0:
+                    break
+                if attempt == 5:
+                    raise ValueError(
+                        "Apple's online notarization assessment did not pass"
+                    )
+                time.sleep(10)
+        link_version = run([sidecar, "--version"]).stdout.strip()
+        if not link_version.startswith("mitts-link "):
+            raise ValueError("Installed signed sidecar has wrong identity")
         version = run([binary, "--version"]).stdout.strip()
         if version != f"mitts {tag[1:]} ({sha})":
             raise ValueError("Installed signed binary has wrong version/source")

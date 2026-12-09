@@ -265,8 +265,9 @@ pub(crate) fn execute_unit(
 
     let early_metadata_files = std::sync::Mutex::new(Vec::<PathBuf>::new());
     let t_rustc = std::time::Instant::now();
+    let native_linker = ctx.opt.native_linker.as_deref();
     let output = if let Some(cb) = ctx.on_metadata_ready {
-        invocation.execute_pipelined(|rmeta_path| {
+        invocation.execute_pipelined_with_linker(native_linker, |rmeta_path| {
             let (final_key, final_purity) = resolve_post_rustc();
             let ws_root = if super::unit_inputs::is_mutable_unit(unit) {
                 Some(super::compiler::find_workspace_root(&unit.manifest_path))
@@ -360,7 +361,7 @@ pub(crate) fn execute_unit(
             }
         })
     } else {
-        invocation.execute()
+        invocation.execute_pipelined_with_linker(native_linker, |_| {})
     };
     // A unit that fails after signalling its metadata takes that metadata back (issue 89):
     // its target/ copy and per-build dependency file, its completed artifact and its

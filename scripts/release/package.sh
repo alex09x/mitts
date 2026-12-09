@@ -61,10 +61,22 @@ lock_digest() {
     if command -v sha256sum >/dev/null; then sha256sum Cargo.lock; else shasum -a 256 Cargo.lock; fi
 }
 lock_before=$(lock_digest)
+link_lock=crates/mitts-link/Cargo.lock
+sidecar=
 "$builder" --version
 "$builder" build --release --native --bin mitts --manifest-path "$source_root/Cargo.toml" \
     --cache-dir "$cache" --target-dir "$source_root/target" ${target_args[@]+"${target_args[@]}"}
 [[ "$(lock_digest)" == "$lock_before" ]]
+if [[ "$target" == *apple-darwin ]]; then
+    # The sidecar linker ships beside mitts on macOS ARM64, built from the same source
+    # with the same driver, in its own target directory and the same isolated cache.
+    link_before=$(shasum -a 256 "$link_lock")
+    "$builder" build --locked --release --native --bin mitts-link \
+        --manifest-path "$source_root/crates/mitts-link/Cargo.toml" \
+        --cache-dir "$cache" --target-dir "$source_root/target/mitts-link"
+    [[ "$(shasum -a 256 "$link_lock")" == "$link_before" ]]
+    sidecar=mitts-link
+fi
 # Mitts outputs may share immutable CAS inodes. Sign only an owned private copy.
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -80,18 +92,29 @@ elif [[ "$target" == *apple-darwin ]]; then
     # the debug map whatever rustc did; the signature is made afterwards.
     strip -S "$binary"
     codesign --force --sign - "$binary"
+    cp "$source_root/target/mitts-link/release/mitts-link" "$stage/mitts-link"
+    chmod u+w "$stage/mitts-link"
+    strip -S "$stage/mitts-link"
+    codesign --force --sign - "$stage/mitts-link"
 else
     bash "$source_root/scripts/release/check-glibc.sh" "$binary"
 fi
 version=$(${run[@]+"${run[@]}"} "$binary" --version)
 [[ "$version" == "mitts $package_version ($commit)" ]]
+link_version=
+if [[ -n "$sidecar" ]]; then
+    link_version=$("$stage/mitts-link" --version)
+    [[ "$link_version" == mitts-link\ * ]]
+fi
 # Reject either checkout/home spelling, including canonical aliases on macOS.
 for needle in "$source_root" "$HOME" "$(cd "$HOME" && pwd -P)" \
     "$(native "$source_root")" "$(native "$HOME")"; do
-    if grep -aFiq "$needle" "$binary"; then
-        echo 'Private build path found in release binary' >&2
-        exit 1
-    fi
+    for file in "$binary" ${sidecar:+"$stage/$sidecar"}; do
+        if grep -aFiq "$needle" "$file"; then
+            echo 'Private build path found in release binary' >&2
+            exit 1
+        fi
+    done
 done
 cp LICENSE-MIT LICENSE-APACHE "$stage/"
 {
@@ -106,11 +129,13 @@ cp LICENSE-MIT LICENSE-APACHE "$stage/"
     else
         sw_vers
         codesign --verify "$binary"
+        codesign --verify "$stage/mitts-link"
+        printf 'Linker: %s\n' "$link_version"
     fi
 } > "$stage/BUILD.txt"
 ${run[@]+"${run[@]}"} "$binary" --help > /dev/null
 archive=mitts-$tag-$target.tar.gz
-tar -czf "$output/$archive" -C "$stage" "$exe" LICENSE-MIT LICENSE-APACHE BUILD.txt
+tar -czf "$output/$archive" -C "$stage" "$exe" ${sidecar:+"$sidecar"} LICENSE-MIT LICENSE-APACHE BUILD.txt
 cd "$output"
 # `<hash>  <name>` on every platform: Git Bash's sha256sum marks binary mode with `*name`.
 if command -v sha256sum >/dev/null; then

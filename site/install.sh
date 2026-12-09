@@ -70,7 +70,9 @@ repository=https://github.com/alex09x/mitts
 download() { curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 "$1" -o "$2"; }
 temporary=$(mktemp -d) || fail 'Could not create a temporary directory.'
 pending=
-trap 'rm -rf "$temporary"; if [ -n "$pending" ]; then rm -f "$pending"; fi' EXIT
+pending_link=
+previous_link=
+trap 'rm -rf "$temporary"; if [ -n "$pending" ]; then rm -f "$pending"; fi; if [ -n "$pending_link" ]; then rm -f "$pending_link"; fi; if [ -n "$previous_link" ]; then rm -f "$previous_link"; fi' EXIT
 trap 'exit 1' HUP INT TERM
 
 if [ -z "$version" ]; then
@@ -102,9 +104,30 @@ fi
 [ "$actual" = "$expected" ] || fail 'Archive checksum mismatch; existing installation was preserved.'
 tar -xzf "$temporary/$asset" -C "$temporary" "$exe" || fail "Archive does not contain $exe."
 [ -f "$temporary/$exe" ] && [ ! -L "$temporary/$exe" ] || fail 'Release executable is not a regular file.'
+# macOS archives carry the sidecar linker; older archives do not and stay installable.
+sidecar=
+if [ "$system" = apple-darwin ]; then
+    members=$(tar -tzf "$temporary/$asset") || fail 'Cannot read the macOS archive member list.'
+    if printf '%s\n' "$members" | grep -qx mitts-link; then
+        tar -xzf "$temporary/$asset" -C "$temporary" mitts-link || fail 'Archive does not contain mitts-link.'
+        [ -f "$temporary/mitts-link" ] && [ ! -L "$temporary/mitts-link" ] || fail 'Release sidecar is not a regular file.'
+        sidecar=mitts-link
+    fi
+fi
 mkdir -p "$destination" || fail "Cannot create $destination"
 [ ! -d "$destination/$exe" ] || fail 'Install destination is a directory.'
 pending=$(mktemp "$destination/.mitts-install.XXXXXX") || fail 'Cannot stage the installation.'
+if [ -n "$sidecar" ]; then
+    [ ! -d "$destination/mitts-link" ] || fail 'Sidecar install destination is a directory.'
+    pending_link=$(mktemp "$destination/.mitts-link-install.XXXXXX") || fail 'Cannot stage the sidecar.'
+    cp "$temporary/$sidecar" "$pending_link"
+    chmod 755 "$pending_link"
+    link_version=$("$pending_link" --version) || fail 'Cannot execute mitts-link at destination.'
+    case "$link_version" in
+        "mitts-link "*) ;;
+        *) rm -f "$pending_link"; fail "Unexpected sidecar version: $link_version" ;;
+    esac
+fi
 # Windows runs only a file named `.exe`.
 if [ "$exe" = mitts.exe ]; then
     mv "$pending" "$pending.exe" || fail 'Cannot stage the installation.'
@@ -118,7 +141,32 @@ case "$installed_version" in
     "mitts ${version#v}"|"mitts ${version#v} ("*")") ;;
     *) fail "Unexpected binary version: $installed_version" ;;
 esac
-if [ "$exe" = mitts.exe ] && [ -e "$destination/$exe" ]; then
+if [ -n "$pending_link" ]; then
+    link_destination="$destination/mitts-link"
+    if [ -e "$link_destination" ] || [ -L "$link_destination" ]; then
+        previous_link=$(mktemp "$destination/.mitts-link-backup.XXXXXX") || fail 'Cannot stage the previous sidecar.'
+        rm "$previous_link"
+        cp -pP "$link_destination" "$previous_link" || fail 'Cannot back up the previous sidecar.'
+    fi
+    # Complete the two renames (or rollback) before handling an interruption.
+    trap '' HUP INT TERM
+    mv -f "$pending_link" "$link_destination" || fail 'Cannot install the new sidecar.'
+    pending_link=
+    if ! mv -f "$pending" "$destination/$exe"; then
+        if [ -n "$previous_link" ]; then
+            if ! mv -f "$previous_link" "$link_destination"; then
+                recovery=$previous_link
+                previous_link=
+                fail "Cannot install Mitts or restore its sidecar. The previous sidecar is at $recovery."
+            fi
+            previous_link=
+        else
+            rm -f "$link_destination"
+        fi
+        fail 'Cannot install the new binary.'
+    fi
+    trap 'exit 1' HUP INT TERM
+elif [ "$exe" = mitts.exe ] && [ -e "$destination/$exe" ]; then
     # Windows refuses to overwrite a running mitts.exe but lets it be renamed.
     rm -f "$destination"/.mitts-old-*.exe 2>/dev/null || true
     old="$destination/.mitts-old-$$.exe"

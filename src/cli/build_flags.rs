@@ -12,7 +12,27 @@
 //! `install`, ...), as in Cargo, where they are options of those commands and not global:
 //! `mitts fmt --help` or `mitts gc --help` does not list them.
 
-use clap::Args;
+use clap::{Args, ValueEnum};
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Linker {
+    Mitts,
+}
+
+pub(super) fn apply_linker(
+    opt: &mut crate::adapter::RustBuildOptions,
+    linker: Option<Linker>,
+) -> Result<(), i32> {
+    if linker.is_some() {
+        opt.native_linker = Some(std::sync::Arc::new(
+            crate::adapter::rust::native_linker::NativeLinker::prepare().map_err(|error| {
+                anstream::eprintln!("error: {error:#}");
+                101
+            })?,
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct BuildFlags {

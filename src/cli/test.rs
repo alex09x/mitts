@@ -27,6 +27,10 @@ pub struct TestArgs {
     #[command(flatten)]
     pub flags: super::build_flags::BuildFlags,
 
+    /// Select the experimental linker for test executables on Apple Silicon
+    #[arg(long, value_enum)]
+    pub linker: Option<super::build_flags::Linker>,
+
     /// Limit concurrent native build units (same as MITTS_JOBS; the flag wins)
     #[arg(short = 'j', long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
     pub jobs: Option<u64>,
@@ -211,6 +215,10 @@ pub struct TestArgs {
 }
 
 pub fn handle_test(args: &TestArgs) -> i32 {
+    if args.linker.is_some() && (args.coverage || args.doc) {
+        eprintln!("error: --linker=mitts is unavailable for doctest-only or coverage runs");
+        return 101;
+    }
     if let Err(error) = crate::adapter::rust::cargo_config_cli::set(&args.config) {
         eprintln!("error: {error:#}");
         return 101;
@@ -278,7 +286,11 @@ pub fn handle_test(args: &TestArgs) -> i32 {
         json_diagnostics: args.message_format.is_json(),
         diagnostic_format: args.message_format.diagnostic_format(),
         share_workspace_crates: false,
+        native_linker: None,
     };
+    if let Err(code) = super::build_flags::apply_linker(&mut opt, args.linker) {
+        return code;
+    }
     crate::cli::manifest_discovery::select_workspace_member(&mut opt, args.workspace);
     if let Some(code) = crate::cli::profile_flag::apply_or_exit(&mut opt, args.profile.as_deref()) {
         return code;

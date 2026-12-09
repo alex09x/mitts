@@ -13,7 +13,13 @@ import zipfile
 from pathlib import Path
 
 from apple_keychain import credentials, expected_team, run
-from apple_verify import MAC_TARGETS, extract_archive, receipt_matches, signature
+from apple_verify import (
+    BINARIES,
+    MAC_TARGETS,
+    extract_archive,
+    receipt_matches,
+    signature,
+)
 from assets import validate
 from plan import stable_tag
 
@@ -33,32 +39,34 @@ def sign_release(source, output, evidence, tag, sha):
             metadata[target] = extract_archive(
                 source / name, root / target, tag, sha, target
             )
-            binaries[target] = root / target / "mitts"
+            binaries[target] = {n: root / target / n for n in BINARIES}
         with credentials() as auth:
             cdhashes = {}
-            for target, binary in binaries.items():
-                run(
-                    [
-                        "codesign",
-                        "--force",
-                        "--sign",
-                        auth["identity"],
-                        "--keychain",
-                        auth["keychain"],
-                        "--identifier",
-                        "com.mittsbuild.mitts",
-                        "--options",
-                        "runtime",
-                        "--timestamp",
-                        binary,
-                    ]
-                )
-                cdhashes[target] = signature(binary, team)
+            for target, files in binaries.items():
+                for name, binary in files.items():
+                    run(
+                        [
+                            "codesign",
+                            "--force",
+                            "--sign",
+                            auth["identity"],
+                            "--keychain",
+                            auth["keychain"],
+                            "--identifier",
+                            "com.mittsbuild." + name.replace("-", "_"),
+                            "--options",
+                            "runtime",
+                            "--timestamp",
+                            binary,
+                        ]
+                    )
+                    cdhashes[target, name] = signature(binary, team)
             submission_zip = root / "submission.zip"
             # Exact allowlist: private P12/P8/keychain files are never in payload.
             with zipfile.ZipFile(submission_zip, "w", zipfile.ZIP_DEFLATED) as archive:
-                for target, binary in binaries.items():
-                    archive.write(binary, target + "/mitts")
+                for target, files in binaries.items():
+                    for name, binary in files.items():
+                        archive.write(binary, target + "/" + name)
             result = run(
                 [
                     "xcrun",
@@ -87,20 +95,27 @@ def sign_release(source, output, evidence, tag, sha):
             )
             receipt = json.loads(log_file.read_text())
         zip_sha = hashlib.sha256(submission_zip.read_bytes()).hexdigest()
-        for target, binary in binaries.items():
-            receipt_matches(receipt, job, zip_sha, target, cdhashes[target])
+        for target, files in binaries.items():
+            for name in files:
+                receipt_matches(
+                    receipt, job, zip_sha, target, cdhashes[target, name], name
+                )
+            binary, sidecar = files["mitts"], files["mitts-link"]
             clean = [
                 line
                 for line in metadata[target].splitlines()
                 if not line.startswith(
-                    ("Signing-", "Signed-", "CodeDirectory-", "Notarization-")
+                    ("Signing-", "Signed-", "CodeDirectory-", "Sidecar-", "Notarization-")
                 )
             ]
             clean += [
                 f"Signing-Team: {team}",
                 "Signed-Binary-SHA256: "
                 + hashlib.sha256(binary.read_bytes()).hexdigest(),
-                "CodeDirectory-Hash: " + cdhashes[target],
+                "CodeDirectory-Hash: " + cdhashes[target, "mitts"],
+                "Signed-Sidecar-SHA256: "
+                + hashlib.sha256(sidecar.read_bytes()).hexdigest(),
+                "Sidecar-CodeDirectory-Hash: " + cdhashes[target, "mitts-link"],
                 "Notarization-ID: " + job,
                 "Notarization-Status: Accepted",
                 "Notarization-Receipt: " + json.dumps(receipt, separators=(",", ":")),
@@ -109,7 +124,13 @@ def sign_release(source, output, evidence, tag, sha):
             name = f"mitts-{tag}-{target}.tar.gz"
             archive = output / name
             with tarfile.open(archive, "w:gz") as content:
-                for member in ["mitts", "BUILD.txt", "LICENSE-MIT", "LICENSE-APACHE"]:
+                for member in [
+                    "mitts",
+                    "mitts-link",
+                    "BUILD.txt",
+                    "LICENSE-MIT",
+                    "LICENSE-APACHE",
+                ]:
                     content.add(root / target / member, arcname=member, recursive=False)
             (output / (name + ".sha256")).write_text(
                 hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + name + "\n"

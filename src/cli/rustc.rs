@@ -13,6 +13,10 @@ use super::BuildArgs;
 use anstream::eprintln;
 
 pub fn handle_rustc(args: &BuildArgs) -> i32 {
+    if args.linker.is_some() {
+        eprintln!("error: --linker=mitts applies to executables; use mitts build, run or test");
+        return 101;
+    }
     if !args.lib {
         eprintln!("error: `mitts rustc` currently requires --lib");
         return 101;

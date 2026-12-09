@@ -25,6 +25,13 @@ use std::process::Command;
 /// Prepares and configures the `Command` for a `RustcInvocation`.
 /// Returns `(cmd, clean_crate, is_pipelined_lib)`.
 pub fn build_compiler_command(inv: &RustcInvocation) -> Result<(Command, String, bool)> {
+    build_compiler_command_with_linker(inv, None)
+}
+
+pub(super) fn build_compiler_command_with_linker(
+    inv: &RustcInvocation,
+    native_linker: Option<&super::native_linker::NativeLinker>,
+) -> Result<(Command, String, bool)> {
     for opt_name in ["--config", "--profile"] {
         let eq = format!("{opt_name}=");
         if inv
@@ -398,6 +405,7 @@ pub fn build_compiler_command(inv: &RustcInvocation) -> Result<(Command, String,
         explicit_target.as_deref(),
         &target_rustflags,
         is_check_only,
+        native_linker,
     )?;
     cmd.args(&passed_rustflags);
     let forwarded_args = diagnostics::forwarded_extra_args(

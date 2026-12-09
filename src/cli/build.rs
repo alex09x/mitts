@@ -245,6 +245,9 @@ pub fn handle_build(args: &BuildArgs) -> i32 {
     }
 
     let mut opt = to_rust_options(args);
+    if let Err(code) = super::build_flags::apply_linker(&mut opt, args.linker) {
+        return code;
+    }
     if let Some(code) = crate::cli::profile_flag::apply_or_exit(&mut opt, args.profile.as_deref()) {
         return code;
     }

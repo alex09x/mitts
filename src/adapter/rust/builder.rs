@@ -86,6 +86,10 @@ pub fn compute_options_hash(
     if opt.test_all_examples {
         payload.push_str("|test_all_examples");
     }
+    if let Some(linker) = &opt.native_linker {
+        payload.push_str("|native_linker=");
+        payload.push_str(linker.key());
+    }
     let config_overrides = super::cargo_config_cli::stamp();
     if !config_overrides.is_empty() {
         payload.push_str(&format!("|config_overrides={config_overrides}"));
@@ -189,6 +193,7 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
     let toolchain = logger.measure("toolchain", "Detected rustc toolchain", || {
         RustAdapter::detect_toolchain()
     })?;
+    super::native_linker::validate_build(opt, &toolchain, &config_dir)?;
     crate::core::build_report::begin();
     super::link_timing::reset();
     crate::core::slow_units::reset();

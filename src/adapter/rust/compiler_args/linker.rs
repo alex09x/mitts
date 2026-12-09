@@ -30,8 +30,11 @@ pub fn apply(
     explicit_target: Option<&str>,
     rustflags: &[String],
     is_check_only: bool,
+    native_linker: Option<&super::super::native_linker::NativeLinker>,
 ) -> Result<Vec<String>> {
-    if names_linker(inv.extra_compiler_args) {
+    let native =
+        native_linker.filter(|_| !is_check_only && super::super::native_linker::applies(inv.unit));
+    if native.is_none() && names_linker(inv.extra_compiler_args) {
         return Ok(rustflags.to_vec());
     }
     let is_host = inv.unit.for_host
@@ -46,6 +49,20 @@ pub fn apply(
         config_start_dir,
         if is_host { None } else { explicit_target },
     )?;
+    if let Some(native) = native {
+        super::super::native_linker::check_conflicts(
+            configured.as_deref(),
+            rustflags,
+            inv.extra_compiler_args,
+        )?;
+        let existing_args: Vec<String> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        super::super::native_linker::check_conflicts(None, &existing_args, &[])?;
+        native.apply(cmd);
+        return Ok(rustflags.to_vec());
+    }
     let (from_rustflags, rest) = split_linker(rustflags);
     // The wrapper only stands in for the host's own `cc`-flavored linking: never for a
     // cross target (its default linker or flavor may not be `cc`), never with a linker

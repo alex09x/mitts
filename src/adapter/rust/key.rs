@@ -321,6 +321,13 @@ pub fn derive_unit_action_key_context(
                 u_flags.push(format!("CONFIG_LINKER:{linker}"));
             }
         }
+        if let Some(linker) = opt
+            .native_linker
+            .as_ref()
+            .filter(|_| super::native_linker::applies(unit))
+        {
+            u_flags.push(format!("MITTS_LINKER:{}", linker.key()));
+        }
         let wrapper_flag = if unit.is_workspace {
             ws_wrapper_flag.as_ref()
         } else {

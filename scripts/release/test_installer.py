@@ -83,7 +83,11 @@ class InstallerTests(unittest.TestCase):
         )
 
     def archive(
-        self, target="x86_64-unknown-linux-gnu", version="0.3.18", check_location=False
+        self,
+        target="x86_64-unknown-linux-gnu",
+        version="0.3.18",
+        check_location=False,
+        sidecar=False,
     ):
         name = f"mitts-{TAG}-{target}.tar.gz"
         path = self.fixtures / name
@@ -96,6 +100,14 @@ class InstallerTests(unittest.TestCase):
             info.size = len(data)
             info.mode = 0o755
             archive.addfile(info, io.BytesIO(data))
+            if sidecar:
+                body = b"#!/bin/sh\necho 'mitts-link 0.1.0'\n"
+                if sidecar == "bad":
+                    body = b"#!/bin/sh\necho 'other 1'\n"
+                link = tarfile.TarInfo("mitts-link")
+                link.size = len(body)
+                link.mode = 0o755
+                archive.addfile(link, io.BytesIO(body))
         self.checksum(path)
         return path
 
@@ -160,6 +172,68 @@ class InstallerTests(unittest.TestCase):
         del self.env["MITTS_INSTALL_ROOT"]
         self.prefix = Path(self.env["HOME"]) / ".cargo"
         self.run_installer()
+
+    def test_old_archive_without_sidecar_still_installs(self):
+        self.platform("Darwin", "arm64")
+        self.archive("aarch64-apple-darwin")
+        self.run_installer()
+        self.assertFalse((self.prefix / "bin/mitts-link").exists())
+
+    def test_macos_archive_installs_sidecar_beside_mitts(self):
+        self.platform("Darwin", "arm64")
+        self.archive("aarch64-apple-darwin", sidecar=True)
+        self.run_installer()
+        link = self.prefix / "bin/mitts-link"
+        self.assertTrue(os.access(link, os.X_OK))
+
+    def test_bad_sidecar_aborts_before_replacing_mitts(self):
+        self.platform("Darwin", "arm64")
+        self.archive("aarch64-apple-darwin", sidecar="bad")
+        old = self.prefix / "bin/mitts"
+        old.parent.mkdir(parents=True)
+        old.write_text("existing binary")
+        self.run_installer(False)
+        self.assertEqual(old.read_text(), "existing binary")
+        self.assertFalse((self.prefix / "bin/mitts-link").exists())
+        self.assertFalse(list(self.prefix.glob("bin/.mitts-link-install.*")))
+
+    def test_sidecar_directory_aborts_before_replacing_mitts(self):
+        self.platform("Darwin", "arm64")
+        self.archive("aarch64-apple-darwin", sidecar=True)
+        old = self.prefix / "bin/mitts"
+        old.parent.mkdir(parents=True)
+        old.write_text("existing binary")
+        (old.parent / "mitts-link").mkdir()
+        self.run_installer(False)
+        self.assertEqual(old.read_text(), "existing binary")
+
+    def test_failed_main_install_restores_the_previous_sidecar(self):
+        self.platform("Darwin", "arm64")
+        self.archive("aarch64-apple-darwin", sidecar=True)
+        old = self.prefix / "bin/mitts"
+        old.parent.mkdir(parents=True)
+        old.write_text("existing binary")
+        sidecar = old.parent / "mitts-link"
+        sidecar.write_text("existing sidecar")
+        self.command(
+            "mv",
+            '#!/bin/sh\ncase "$3" in */mitts) exit 1;; esac\nexec /bin/mv "$@"\n',
+        )
+        self.run_installer(False)
+        self.assertEqual(old.read_text(), "existing binary")
+        self.assertEqual(sidecar.read_text(), "existing sidecar")
+
+    def test_interruption_does_not_leave_two_executables_mismatched(self):
+        self.platform("Darwin", "arm64")
+        self.archive("aarch64-apple-darwin", sidecar=True)
+        self.command(
+            "mv",
+            "#!/bin/sh\n/bin/mv \"$@\" || exit $?\n"
+            'case "$3" in */mitts-link) kill -TERM "$PPID";; esac\n',
+        )
+        self.run_installer()
+        self.assertTrue((self.prefix / "bin/mitts").is_file())
+        self.assertTrue((self.prefix / "bin/mitts-link").is_file())
 
     def test_bad_checksum_preserves_old_binary(self):
         self.archive()

@@ -230,6 +230,8 @@ pub struct RustBuildOptions {
     /// Store the project's own crates in the shared cache instead of the target's store
     /// (`member_store`); `MITTS_SHARE_WORKSPACE_CRATES=1` sets it for every command.
     pub share_workspace_crates: bool,
+    /// The staged experimental linker selected for this build's executables.
+    pub native_linker: Option<std::sync::Arc<super::native_linker::NativeLinker>>,
 }
 
 impl RustBuildOptions {

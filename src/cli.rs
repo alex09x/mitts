@@ -347,6 +347,10 @@ pub struct BuildArgs {
     #[command(flatten)]
     pub flags: build_flags::BuildFlags,
 
+    /// Select the experimental linker for executables on Apple Silicon
+    #[arg(long, value_enum)]
+    pub linker: Option<build_flags::Linker>,
+
     /// Limit concurrent native build units (same as MITTS_JOBS; the flag wins)
     #[arg(short = 'j', long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
     pub jobs: Option<u64>,

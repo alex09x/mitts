@@ -28,12 +28,15 @@ def executable_name(target):
     return "mitts.exe" if "-windows" in target else "mitts"
 
 
+SIDECAR = "mitts-link"
 DARWIN_ARCHES = {
     "aarch64-apple-darwin": "arm64",
 }
 SIGNING_MARKERS = (
     "Signing-Team",
     "Signed-Binary-SHA256",
+    "Signed-Sidecar-SHA256",
+    "Sidecar-CodeDirectory-Hash",
     "CodeDirectory-Hash",
     "Notarization-ID",
     "Notarization-Status",
@@ -70,7 +73,9 @@ def validate(folder, tag, sha):
         with tarfile.open(archive) as content:
             members = content.getmembers()
             required = {executable_name(target), "BUILD.txt", "LICENSE-MIT", "LICENSE-APACHE"}
-            if len(members) != 4 or {m.name for m in members} != required:
+            if target in DARWIN_ARCHES:
+                required.add(SIDECAR)
+            if len(members) != len(required) or {m.name for m in members} != required:
                 raise ValueError("Invalid archive member set: " + name)
             if not all(m.isfile() for m in members):
                 raise ValueError("Release archive must contain regular files only")
@@ -138,13 +143,13 @@ def _parse_signing_markers(metadata, archive_name):
     return found
 
 
-def _matches_target_path(path, target):
+def _matches_target_path(path, target, name="mitts"):
     if not isinstance(path, str) or "\\" in path or path.startswith("/"):
         return False
     parts = path.split("/")
     if any(part in {"", ".", ".."} for part in parts):
         return False
-    return parts[-2:] == [target, "mitts"]
+    return parts[-2:] == [target, name]
 
 
 def _validate_darwin_archive(archive, target, expected_arch, expected_team):
@@ -152,6 +157,7 @@ def _validate_darwin_archive(archive, target, expected_arch, expected_team):
     with tarfile.open(archive) as content:
         metadata = content.extractfile("BUILD.txt").read().decode()
         binary_sha256 = hashlib.sha256(content.extractfile("mitts").read()).hexdigest()
+        sidecar_sha256 = hashlib.sha256(content.extractfile(SIDECAR).read()).hexdigest()
     markers = _parse_signing_markers(metadata, name)
     team = markers["Signing-Team"]
     if not TEAM_RE.fullmatch(team) or team != expected_team:
@@ -159,6 +165,8 @@ def _validate_darwin_archive(archive, target, expected_arch, expected_team):
     signed_sha256 = markers["Signed-Binary-SHA256"]
     if not SHA256_RE.fullmatch(signed_sha256) or signed_sha256 != binary_sha256:
         raise ValueError("Signed-Binary-SHA256 mismatch in " + name)
+    if markers["Signed-Sidecar-SHA256"] != sidecar_sha256:
+        raise ValueError("Signed-Sidecar-SHA256 mismatch in " + name)
     cdhash = markers["CodeDirectory-Hash"]
     if not CDHASH_RE.fullmatch(cdhash):
         raise ValueError("Invalid CodeDirectory-Hash in " + name)
@@ -203,6 +211,19 @@ def _validate_darwin_archive(archive, target, expected_arch, expected_team):
         raise ValueError(f"Receipt ticket arch mismatch for {target} in {name}")
     if ticket.get("cdhash") != cdhash:
         raise ValueError(f"Receipt ticket cdhash mismatch for {target} in {name}")
+    link_hash = markers["Sidecar-CodeDirectory-Hash"]
+    link_tickets = [
+        entry
+        for entry in tickets
+        if _matches_target_path(entry.get("path"), target, SIDECAR)
+    ]
+    if not CDHASH_RE.fullmatch(link_hash) or len(link_tickets) != 1:
+        raise ValueError(f"Receipt must contain one {SIDECAR} ticket in {name}")
+    if (
+        link_tickets[0].get("arch") != expected_arch
+        or link_tickets[0].get("cdhash") != link_hash
+    ):
+        raise ValueError(f"Receipt {SIDECAR} ticket mismatch for {target} in {name}")
 
 
 def validate_notarized(folder, tag, sha):

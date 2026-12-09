@@ -1,0 +1,19 @@
+[package]
+name = "mitts-link"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Native linker for Mitts Build"
+repository = "https://github.com/alex09x/mitts"
+publish = false
+
+[dependencies]
+blake3 = "1.8.9"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[workspace]
+
+[profile.release]
+lto = "thin"

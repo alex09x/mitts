@@ -42,8 +42,19 @@ impl<'a> RustcInvocation<'a> {
     where
         F: FnOnce(&Path),
     {
+        self.execute_pipelined_with_linker(None, on_metadata)
+    }
+
+    pub(super) fn execute_pipelined_with_linker<F>(
+        self,
+        native_linker: Option<&super::native_linker::NativeLinker>,
+        on_metadata: F,
+    ) -> Result<RustcOutput>
+    where
+        F: FnOnce(&Path),
+    {
         let (mut cmd, clean_crate, is_pipelined_lib) =
-            super::compiler_args::build_compiler_command(&self)?;
+            super::compiler_args::build_compiler_command_with_linker(&self, native_linker)?;
 
         let command_line = format!("{:?}", cmd);
         let working_dir = cmd.get_current_dir().map(Path::to_path_buf);

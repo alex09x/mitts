@@ -27,9 +27,12 @@ class SelfhostPackagingTests(unittest.TestCase):
                 "Cargo.toml": '[package]\nname = "mitts"\nversion = "0.3.20"\n',
                 "Cargo.lock": "fixture lock bytes",
                 "LICENSE-MIT": "MIT fixture",
-                "LICENSE-APACHE": "Apache fixture",
+                 "LICENSE-APACHE": "Apache fixture",
             }.items():
                 (source / name).write_text(content)
+            (source / "crates/mitts-link").mkdir(parents=True)
+            (source / "crates/mitts-link/Cargo.toml").write_text("[package]\n")
+            (source / "crates/mitts-link/Cargo.lock").write_text("link lock")
 
             def git(*args):
                 return subprocess.check_output(
@@ -68,6 +71,11 @@ class SelfhostPackagingTests(unittest.TestCase):
                 assert any(flag.startswith("--remap-path-prefix=") for flag in flags)
                 target=pathlib.Path(sys.argv[sys.argv.index("--target-dir")+1])/"release"
                 target.mkdir(parents=True)
+                if "mitts-link" in sys.argv:
+                    assert "--locked" in sys.argv and "crates/mitts-link/Cargo.toml" in sys.argv[sys.argv.index("--manifest-path")+1]
+                    link=target/"mitts-link"
+                    link.write_text("#!/bin/sh\\necho 'mitts-link 0.1.0'\\n"); link.chmod(0o755)
+                    sys.exit(0)
                 payload=("#!/bin/sh\\nprintf 'mitts 0.3.20 ("+os.environ["FIXTURE_SHA"]+")\\\\n'\\n").encode()
                 obj=pathlib.Path(os.environ["FIXTURE_CAS"])
                 obj.write_bytes(payload); obj.chmod(0o555)
@@ -131,6 +139,8 @@ class SelfhostPackagingTests(unittest.TestCase):
                 root / "dist/mitts-v0.3.20-aarch64-apple-darwin.tar.gz"
             ) as archive:
                 packaged = archive.extractfile("mitts").read()
+                self.assertIn(b"mitts-link 0.1.0", archive.extractfile("mitts-link").read())
+                self.assertIn(b"debug map stripped", archive.extractfile("mitts-link").read())
                 self.assertIn(b"signed private copy", packaged)
                 # The debug map is stripped on the private copy, before it is signed, and the
                 # builder's immutable object is left alone.
