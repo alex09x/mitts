@@ -44,7 +44,9 @@ const REL: u32 = 9;
 /// SHT_SYMTAB_SHNDX: the section indices of symbols whose `st_shndx` is SHN_XINDEX.
 const SYMTAB_SHNDX: u32 = 18;
 pub const UNDEF: u32 = 0;
-pub const ABS: u32 = 0xfff1;
+/// SHN_ABS, kept above every real section index: with extended numbering an object can
+/// have a section 0xfff1. Its low 16 bits are the ELF value.
+pub const ABS: u32 = 0xffff_fff1;
 /// SHN_XINDEX: the real value is kept elsewhere (extended section numbering).
 const XINDEX: u16 = 0xffff;
 pub const PROOF_NAME_BYTES: usize = 4 * 1024 * 1024;

@@ -59,6 +59,8 @@ pub(super) fn read_symbols<'a>(
             extended
                 .and_then(|indices| u32_at(indices, 4 * number).ok())
                 .ok_or("missing extended section index")?
+        } else if u32::from(raw) == ABS & 0xffff {
+            ABS
         } else {
             u32::from(raw)
         };

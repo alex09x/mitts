@@ -15,23 +15,24 @@ use std::process::Command;
 
 /// Large Rust test objects have 0xff00 sections or more. Their ELF header then keeps
 /// the section count and name table index in section 0, and a symbol in a section past
-/// 0xfeff carries SHN_XINDEX with its index in `.symtab_shndx`.
+/// 0xfeff carries SHN_XINDEX with its index in `.symtab_shndx`. One of the sections is
+/// number 0xfff1, the value of SHN_ABS: `_start` calls into every section, so a
+/// section mistaken for an absolute one fails the PC-relative call.
 #[test]
 fn links_an_object_with_more_sections_than_st_shndx_can_hold() {
     let dir = Temp::new();
-    let mut source = String::from(
-        r#"
-        .text
-        .globl _start
-    _start:
-        call far
-        mov %eax, %edi
-        mov $60, %eax
-        syscall
-    "#,
-    );
-    for i in 0..0xff10 {
-        writeln!(source, ".section .text.pad{i},\"ax\",@progbits\nnop").unwrap();
+    const PADS: usize = 0x10010;
+    let mut source = String::from(".text\n.globl _start\n_start:\n");
+    for i in 0..PADS {
+        writeln!(source, "call pad{i}").unwrap();
+    }
+    source.push_str("call far\nmov %eax, %edi\nmov $60, %eax\nsyscall\n");
+    for i in 0..PADS {
+        writeln!(
+            source,
+            ".section .text.pad{i},\"ax\",@progbits\npad{i}:\nret"
+        )
+        .unwrap();
     }
     source.push_str(
         r#"
