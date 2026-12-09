@@ -83,7 +83,11 @@ impl SelectedObject {
             }
             Ok(())
         };
-        let table = SectionTable::read(&header, size)?;
+        let table = SectionTable::read_with(&header, size, |start| {
+            let mut first = [0; 64];
+            read_at(start, &mut first)?;
+            Ok(first)
+        })?;
         let mut headers = vec![0; table.range.len()];
         read_at(table.range.start, &mut headers)?;
         let header_bytes = headers.len() + header.len();

@@ -49,7 +49,7 @@ impl Relocations<'_, '_> {
                         continue;
                     };
                     if target_object != wanted.object
-                        || usize::from(objects[target_object].symbols[target_symbol].section)
+                        || objects[target_object].symbols[target_symbol].section as usize
                             != wanted.moved
                     {
                         continue;

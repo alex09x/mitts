@@ -65,7 +65,12 @@ pub fn probe_allocation_sizes(
 ) -> Option<[u8; 32]> {
     let mut header = [0; 64];
     read_at(0, &mut header).ok()?;
-    let table = SectionTable::read(&header, size).ok()?;
+    let table = SectionTable::read_with(&header, size, |start| {
+        let mut first = [0; 64];
+        read_at(start, &mut first).map_err(|error| error.to_string())?;
+        Ok(first)
+    })
+    .ok()?;
     if table.range.len() > MAX_PROBE_BYTES {
         return None;
     }
