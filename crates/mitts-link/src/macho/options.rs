@@ -148,6 +148,12 @@ impl Options {
                     // No debug map or OSO records are emitted.
                     let _ = next(&mut args, "-oso_prefix")?;
                 }
+                Some("-mllvm") => {
+                    // Apple clang 17 passes `-mllvm -enable-linkonceodr-outlining` to every
+                    // arm64 link. The option tunes LTO code generation, and the parser rejects
+                    // bitcode members, so it has no effect here.
+                    let _ = next(&mut args, "-mllvm")?;
+                }
                 Some(
                     "-lazy_framework" | "-lazy_library" | "-lazy-l" | "-load_hidden"
                     | "-ld_classic",
@@ -229,4 +235,29 @@ pub(super) fn version(value: &OsStr) -> Result<u32> {
         parts[i] = value;
     }
     Ok(parts[0] << 16 | parts[1] << 8 | parts[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(words: &[&str]) -> Result<Option<Options>> {
+        Options::parse(words.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn llvm_options_from_apple_clang_are_accepted() {
+        let options = parse(&[
+            "-mllvm",
+            "-enable-linkonceodr-outlining",
+            "-o",
+            "app",
+            "main.o",
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(options.output, PathBuf::from("app"));
+        assert!(options.inputs == [Input::Path("main.o".into())]);
+        assert!(parse(&["main.o", "-mllvm"]).is_err());
+    }
 }
