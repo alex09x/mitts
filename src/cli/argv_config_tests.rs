@@ -26,6 +26,56 @@ fn the_subcommand_comes_after_global_options_and_their_values() {
         Some(4)
     );
     assert_eq!(subcommand_index(&os(&["mitts", "--version"])), None);
+    assert_eq!(
+        subcommand_index(&os(&["mitts", "--config", "a.b=1", "build"])),
+        Some(3)
+    );
+}
+
+#[test]
+fn global_options_before_the_subcommand_are_taken_one_word_each() {
+    let args = os(&[
+        "mitts",
+        "-vq",
+        "--color",
+        "never",
+        "--config",
+        "a.b=1",
+        "--locked",
+        "-Z",
+        "x",
+        "--config=c=2",
+        "build",
+        "-v",
+    ]);
+    let at = subcommand_index(&args).unwrap();
+    let (args, at, taken) = take_leading_globals(args, at);
+    assert_eq!(
+        args,
+        os(&["mitts", "--color", "never", "-Z", "x", "build", "-v"])
+    );
+    assert_eq!(at, 5);
+    assert_eq!(
+        taken,
+        os(&["-v", "-q", "--config", "a.b=1", "--locked", "--config=c=2"])
+    );
+    assert_eq!(all_config_values(&taken, &args, at), ["a.b=1", "c=2"]);
+}
+
+#[test]
+fn leading_flags_go_to_commands_that_take_them_and_only_verbosity_repeats() {
+    let args = os(&["mitts", "build", "-v", "--locked", "-q"]);
+    let leading = os(&["-v", "-v", "--locked", "--frozen", "-q", "--config", "a=1"]);
+    let takes = |id: &str| id != "frozen";
+    assert_eq!(
+        leading_for_command(leading, &args, 1, takes),
+        os(&["-v", "-v", "--config", "a=1"])
+    );
+    let leading = os(&["--offline", "--offline", "--quiet"]);
+    assert_eq!(
+        leading_for_command(leading, &os(&["mitts", "gc"]), 1, |_| true),
+        os(&["--offline", "--quiet"])
+    );
 }
 
 #[test]

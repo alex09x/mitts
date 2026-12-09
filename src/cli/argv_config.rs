@@ -10,6 +10,9 @@
 
 //! Before the command line is parsed, as Cargo does:
 //!
+//! - Cargo's global options written before the subcommand (`-v`, `-q`, `--frozen`,
+//!   `--locked`, `--offline`, `--config`) move behind it, where each Mitts command declares
+//!   them; a command without that option drops it, as an external one does;
 //! - `--config` values on it are installed, so everything below sees them;
 //! - an unknown subcommand is looked up in `[alias]` (or `CARGO_ALIAS_<NAME>`), then in
 //!   Cargo's built-in `b`, `c`, `t`, `r`; aliases may name other aliases, never themselves;
@@ -27,7 +30,102 @@ use std::ffi::OsString;
 const BUILTIN_ALIASES: [(&str, &str); 4] =
     [("b", "build"), ("c", "check"), ("t", "test"), ("r", "run")];
 /// Global options that take their value as the next word.
-const GLOBAL_WITH_VALUE: [&str; 2] = ["--color", "-Z"];
+const GLOBAL_WITH_VALUE: [&str; 3] = ["--color", "-Z", "--config"];
+/// Cargo's global flags that each Mitts command declares itself: the clap id and its
+/// spellings. `--color` and `-Z` are not here; the root command takes them.
+const GLOBAL_FLAGS: [(&str, &[&str]); 5] = [
+    ("verbose", &["-v", "--verbose"]),
+    ("quiet", &["-q", "--quiet"]),
+    ("frozen", &["--frozen"]),
+    ("locked", &["--locked"]),
+    ("offline", &["--offline"]),
+];
+
+fn global_flag(word: &str) -> Option<(&'static str, &'static [&'static str])> {
+    GLOBAL_FLAGS
+        .iter()
+        .find(|(_, spellings)| spellings.contains(&word))
+        .copied()
+}
+
+/// `-v`, `-vv`, `-q`, `-vq`: short verbosity flags, alone or bundled.
+fn is_verbosity_bundle(word: &str) -> bool {
+    word.len() >= 2
+        && word.starts_with('-')
+        && !word.starts_with("--")
+        && word[1..].chars().all(|c| c == 'v' || c == 'q')
+}
+
+/// Cargo's global options before the subcommand at `at` (`mitts -vv build`, `mitts --locked
+/// --config k=v test`), taken out of `args` one word each (`-vq` becomes `-v -q`). Returns
+/// the rest, the subcommand's new index and the taken words; `--color`, `-Z` and anything
+/// else stay where they are.
+fn take_leading_globals(args: Vec<OsString>, at: usize) -> (Vec<OsString>, usize, Vec<OsString>) {
+    let mut kept = vec![args[0].clone()];
+    let mut taken = Vec::new();
+    let mut i = 1;
+    while i < at {
+        let word = args[i].to_str().unwrap_or_default();
+        // `subcommand_index` stepped over these two words, so both are before `at`.
+        let pair = GLOBAL_WITH_VALUE.contains(&word);
+        if word == "--config" {
+            taken.extend_from_slice(&args[i..i + 2]);
+        } else if pair {
+            kept.extend_from_slice(&args[i..i + 2]);
+        } else if word.starts_with("--config=") || global_flag(word).is_some() {
+            taken.push(args[i].clone());
+        } else if is_verbosity_bundle(word) {
+            taken.extend(word[1..].chars().map(|c| OsString::from(format!("-{c}"))));
+        } else {
+            kept.push(args[i].clone());
+        }
+        i += if pair { 2 } else { 1 };
+    }
+    let new_at = kept.len();
+    kept.extend_from_slice(&args[at..]);
+    (kept, new_at, taken)
+}
+
+/// The words of `leading` that `command` takes, to go right behind it. A flag the rest of
+/// the command line already gives is not repeated (clap refuses a repeated `--locked`);
+/// `-v` adds up, as Cargo counts `cargo -v build -v` as `-vv`.
+fn leading_for_command(
+    leading: Vec<OsString>,
+    args: &[OsString],
+    at: usize,
+    has_option: impl Fn(&str) -> bool,
+) -> Vec<OsString> {
+    let mut moved: Vec<OsString> = Vec::new();
+    let mut words = leading.into_iter();
+    while let Some(word) = words.next() {
+        let text = word.to_str().unwrap_or_default().to_string();
+        if text == "--config" || text.starts_with("--config=") {
+            moved.push(word);
+            if text == "--config" {
+                moved.extend(words.next());
+            }
+            continue;
+        }
+        let Some((id, spellings)) = global_flag(&text) else {
+            continue;
+        };
+        let given = has_flag(args, at + 1, spellings)
+            || moved
+                .iter()
+                .any(|m| spellings.contains(&m.to_str().unwrap_or_default()));
+        if has_option(id) && (id == "verbose" || !given) {
+            moved.push(word);
+        }
+    }
+    moved
+}
+
+/// `--config` values of the taken `leading` words, then of `args` after the subcommand.
+fn all_config_values(leading: &[OsString], args: &[OsString], at: usize) -> Vec<String> {
+    let mut values = config_values(leading, 0);
+    values.extend(config_values(args, at + 1));
+    values
+}
 
 /// The index of the subcommand word, after `argv[0]` and global options.
 fn subcommand_index(args: &[OsString]) -> Option<usize> {
@@ -199,12 +297,14 @@ pub fn change_directory(mut args: Vec<OsString>) -> Result<Vec<OsString>> {
 }
 
 /// Rewrites `args` (with `argv[0]`, without a `+toolchain`) as the configuration says.
-pub fn apply(mut args: Vec<OsString>) -> Result<Vec<OsString>> {
+pub fn apply(args: Vec<OsString>) -> Result<Vec<OsString>> {
     let Some(at) = subcommand_index(&args) else {
         return Ok(args);
     };
-    cargo_config_cli::set(&config_values(&args, at + 1))?;
+    let (mut args, at, leading) = take_leading_globals(args, at);
+    cargo_config_cli::set(&all_config_values(&leading, &args, at))?;
     expand_aliases(&mut args, at)?;
+    // An external command does not get Cargo's global options either.
     let Some(name) = args[at].to_str().map(str::to_string) else {
         return Ok(args);
     };
@@ -212,8 +312,10 @@ pub fn apply(mut args: Vec<OsString>) -> Result<Vec<OsString>> {
         return Ok(args);
     };
     // An alias may have added `--config` values of its own.
-    cargo_config_cli::set(&config_values(&args, at + 1))?;
+    cargo_config_cli::set(&all_config_values(&leading, &args, at))?;
     let has_option = |id: &str| command.get_arguments().any(|arg| arg.get_id() == id);
+    let moved = leading_for_command(leading, &args, at, has_option);
+    args.splice(at + 1..at + 1, moved);
     // Every Cargo command takes `--config`; the values are installed above, so a command
     // without its own option just drops them.
     if !has_option("config") {
