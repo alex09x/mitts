@@ -207,6 +207,18 @@ class InstallerTests(unittest.TestCase):
         self.run_installer(False)
         self.assertEqual(old.read_text(), "existing binary")
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX named pipes")
+    def test_sidecar_fifo_aborts_before_replacing_mitts(self):
+        self.platform("Darwin", "arm64")
+        self.archive("aarch64-apple-darwin", sidecar=True)
+        old = self.prefix / "bin/mitts"
+        old.parent.mkdir(parents=True)
+        old.write_text("existing binary")
+        os.mkfifo(old.parent / "mitts-link")
+        result = self.run_installer(False)
+        self.assertIn("Existing sidecar must be a regular file or a symbolic link", result.stderr)
+        self.assertEqual(old.read_text(), "existing binary")
+
     def test_failed_main_install_restores_the_previous_sidecar(self):
         self.platform("Darwin", "arm64")
         self.archive("aarch64-apple-darwin", sidecar=True)

@@ -27,6 +27,9 @@ pub(super) fn apply_linker(
         opt.native_linker = Some(std::sync::Arc::new(
             crate::adapter::rust::native_linker::NativeLinker::prepare().map_err(|error| {
                 anstream::eprintln!("error: {error:#}");
+                if opt.effective_diagnostic_format().is_json() {
+                    super::message_format::emit_build_finished(false);
+                }
                 101
             })?,
         ));

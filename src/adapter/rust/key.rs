@@ -145,6 +145,8 @@ pub fn derive_unit_action_key_context(
     let proj_dir = explanation.manifest_path.parent().unwrap_or(Path::new("."));
     let config_start_dir =
         super::cargo_config::resolve_config_start_dir_with_opt(proj_dir, opt.start_dir.as_deref());
+    // build_native also derives keys directly, without the normal fast-lock preflight.
+    super::native_linker::validate_build(opt, &explanation.toolchain, &config_start_dir)?;
     let config_rustflags = super::cargo_config::load_cargo_config_rustflags(
         &config_start_dir,
         explicit_target.as_deref(),

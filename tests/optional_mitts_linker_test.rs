@@ -46,6 +46,29 @@ fn rustc_rejects_a_linker_choice_for_its_library_target() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("applies to executables"));
 }
 
+#[test]
+fn linker_setup_failure_closes_the_json_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let mitts = dir
+        .path()
+        .join(format!("mitts{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_mitts"), &mitts).unwrap();
+    for action in ["build", "run", "test"] {
+        let output = Command::new(&mitts)
+            .current_dir(dir.path())
+            .env("PATH", dir.path())
+            .args([action, "--linker=mitts", "--message-format=json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(101));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&stdout).unwrap(),
+            serde_json::json!({"reason": "build-finished", "success": false})
+        );
+    }
+}
+
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 #[test]
 fn unsupported_hosts_reject_the_opt_in() {
@@ -205,5 +228,29 @@ mod apple {
             "{stderr}"
         );
         assert!(project.links().is_empty());
+    }
+
+    #[test]
+    fn refuses_indirect_arguments_and_an_unplanned_compiler_target() {
+        let project = Project::new();
+        let response = project.root().join("flags");
+        fs::write(&response, "-C\nlinker=clang\n").unwrap();
+        for (flag, message) in [
+            (format!("@{}", response.display()), "response files"),
+            (
+                "--target=x86_64-apple-darwin".to_owned(),
+                "target selection",
+            ),
+        ] {
+            let output = project
+                .mitts(&["build", "--linker=mitts"])
+                .env("CARGO_ENCODED_RUSTFLAGS", flag)
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(message), "{stderr}");
+            assert!(project.links().is_empty());
+        }
     }
 }

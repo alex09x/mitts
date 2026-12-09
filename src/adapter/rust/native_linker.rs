@@ -174,11 +174,28 @@ pub(super) fn check_conflicts(
     if let Some(configured) = configured {
         bail!("--linker=mitts conflicts with the configured target linker `{configured}`");
     }
+    if flags
+        .iter()
+        .any(|flag| flag == "--target" || flag.starts_with("--target="))
+    {
+        bail!("--linker=mitts requires target selection through Mitts, not rustflags");
+    }
     for flag in flags.iter().chain(extra) {
         let option = flag
             .strip_prefix("--codegen=")
             .or_else(|| flag.strip_prefix("-C"))
             .unwrap_or(flag);
+        let link_args = option
+            .strip_prefix("link-arg=")
+            .or_else(|| option.strip_prefix("link-args="));
+        let reads_response_file = flag.starts_with('@')
+            || link_args.is_some_and(|args| {
+                args.split_whitespace()
+                    .any(|arg| arg.starts_with('@') || arg.starts_with("-Wl,@"))
+            });
+        if reads_response_file {
+            bail!("--linker=mitts does not accept user-supplied response files");
+        }
         if ["linker", "linker-flavor", "linker-features"]
             .iter()
             .any(|&name| {

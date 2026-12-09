@@ -144,6 +144,8 @@ The option applies to application and test executables. Host build scripts,
 procedural macros and library outputs keep their usual linker choices.
 The content of the selected sidecar is part of the executable cache key.
 A separate linker selection in Cargo config or rustc flags is a conflict.
+Select the target through Mitts and pass extra compiler flags directly.
+The experimental option rejects user-supplied response files.
 
 You can also use a custom Clang linker wrapper. Run the first commands from the
 Mitts checkout and then build from your Rust project.

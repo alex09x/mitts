@@ -144,6 +144,8 @@ esac
 if [ -n "$pending_link" ]; then
     link_destination="$destination/mitts-link"
     if [ -e "$link_destination" ] || [ -L "$link_destination" ]; then
+        [ -f "$link_destination" ] || [ -L "$link_destination" ] ||
+            fail 'Existing sidecar must be a regular file or a symbolic link.'
         previous_link=$(mktemp "$destination/.mitts-link-backup.XXXXXX") || fail 'Cannot stage the previous sidecar.'
         rm "$previous_link"
         cp -pP "$link_destination" "$previous_link" || fail 'Cannot back up the previous sidecar.'

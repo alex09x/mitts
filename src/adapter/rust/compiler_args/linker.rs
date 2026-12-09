@@ -59,7 +59,7 @@ pub fn apply(
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        super::super::native_linker::check_conflicts(None, &existing_args, &[])?;
+        super::super::native_linker::check_conflicts(None, &[], &existing_args)?;
         native.apply(cmd);
         return Ok(rustflags.to_vec());
     }
