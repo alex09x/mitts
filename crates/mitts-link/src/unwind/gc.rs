@@ -173,7 +173,7 @@ fn fde_section(
         .definition(object, relocation.symbol)
         .ok_or(diagnose)?;
     let symbol = &symbols.objects[oid].symbols[sid];
-    let section = usize::from(symbol.section);
+    let section = symbol.section as usize;
     let target = symbols.objects[oid]
         .sections
         .get(section)

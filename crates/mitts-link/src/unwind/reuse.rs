@@ -161,11 +161,10 @@ impl FrameAnchor {
             && fde.length > 0
             && object
                 .sections
-                .get(usize::from(symbol.section))
+                .get(symbol.section as usize)
                 .is_some_and(|section| fde.length as u64 == section.size)
         {
-            self.target =
-                Anchor::Local(NonZeroU32::new(u32::from(symbol.section)).expect("nonzero section"));
+            self.target = Anchor::Local(NonZeroU32::new(symbol.section).expect("nonzero section"));
         }
     }
 }

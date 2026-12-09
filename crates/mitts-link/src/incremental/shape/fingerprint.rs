@@ -193,7 +193,7 @@ fn fingerprint_ordered(
     shape.number(object.symbols.len() as u64);
     let mut moving = motions.iter().peekable();
     for (index, symbol) in object.symbols.iter().enumerate() {
-        let section = usize::from(symbol.section);
+        let section = symbol.section as usize;
         shape.name(symbol.name, private_symbol(symbol))?;
         shape
             .hasher

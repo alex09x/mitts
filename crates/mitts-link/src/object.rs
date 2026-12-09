@@ -41,8 +41,14 @@ const SYMTAB: u32 = 2;
 const STRTAB: u32 = 3;
 const RELA: u32 = 4;
 const REL: u32 = 9;
-pub const UNDEF: u16 = 0;
-pub const ABS: u16 = 0xfff1;
+/// SHT_SYMTAB_SHNDX: the section indices of symbols whose `st_shndx` is SHN_XINDEX.
+const SYMTAB_SHNDX: u32 = 18;
+pub const UNDEF: u32 = 0;
+/// SHN_ABS, kept above every real section index: with extended numbering an object can
+/// have a section 0xfff1. Its low 16 bits are the ELF value.
+pub const ABS: u32 = 0xffff_fff1;
+/// SHN_XINDEX: the real value is kept elsewhere (extended section numbering).
+const XINDEX: u16 = 0xffff;
 pub const PROOF_NAME_BYTES: usize = 4 * 1024 * 1024;
 
 pub struct Section<'a> {
@@ -75,7 +81,8 @@ impl Section<'_> {
 
 pub struct Symbol<'a> {
     pub name: &'a [u8],
-    pub section: u16,
+    /// The section index, from `.symtab_shndx` when the object has 0xff00 sections or more.
+    pub section: u32,
     pub value: u64,
     pub size: u64,
     pub binding: u8,
@@ -111,7 +118,20 @@ struct SectionTable {
 }
 
 impl SectionTable {
-    fn read(header: &[u8], object_size: usize) -> Result<Self> {
+    /// The section header table of an object whose bytes are all in `data`.
+    fn read(data: &[u8], object_size: usize) -> Result<Self> {
+        Self::read_with(data, object_size, |start| read::<64>(data, start))
+    }
+
+    /// The section header table described by the ELF header. With 0xff00 sections or
+    /// more (extended section numbering, as in large Rust test objects), the count and
+    /// the name table index live in the first section header, which `first` reads from
+    /// the given file offset.
+    fn read_with(
+        header: &[u8],
+        object_size: usize,
+        first: impl FnOnce(usize) -> Result<[u8; 64]>,
+    ) -> Result<Self> {
         if read::<7>(header, 0)? != *b"\x7fELF\x02\x01\x01"
             || u16_at(header, 16)? != 1
             || u16_at(header, 18)? != 62
@@ -120,13 +140,28 @@ impl SectionTable {
             return Err("expected an ELF64 little-endian x86-64 relocatable object".into());
         }
         let start = index(u64_at(header, 40)?)?;
-        let count = usize::from(u16_at(header, 60)?);
-        let names = usize::from(u16_at(header, 62)?);
-        if start == 0 || count == 0 || names == 0 || u16_at(header, 58)? != 64 {
+        let mut count = usize::from(u16_at(header, 60)?);
+        let mut names = usize::from(u16_at(header, 62)?);
+        if start == 0 || u16_at(header, 58)? != 64 {
             return Err("unsupported ELF section header table".into());
         }
+        if count == 0 || names == usize::from(XINDEX) {
+            let zero = first(start)?;
+            if count == 0 {
+                count = index(u64_at(&zero, 32)?)?;
+            }
+            if names == usize::from(XINDEX) {
+                names = u32_at(&zero, 40)? as usize;
+            }
+        }
+        if count == 0 || names == 0 || names >= count {
+            return Err("unsupported ELF section header table".into());
+        }
+        let bytes = count
+            .checked_mul(64)
+            .ok_or("ELF section header table overflows")?;
         Ok(Self {
-            range: range(start, 64 * count, object_size)?,
+            range: range(start, bytes, object_size)?,
             names,
         })
     }
@@ -194,7 +229,7 @@ impl<'a> Object<'a> {
         !matches!(symbol.section, UNDEF | ABS)
             && self
                 .sections
-                .get(usize::from(symbol.section))
+                .get(symbol.section as usize)
                 .is_some_and(|section| section.discarded)
     }
 
@@ -291,7 +326,13 @@ impl<'a> Object<'a> {
         }
 
         let symbols = symbol_table
-            .map(|index| read_symbols(&sections[index], &sections, &mut strings))
+            .map(|index| {
+                let extended = sections
+                    .iter()
+                    .find(|s| s.kind == SYMTAB_SHNDX && s.link == index)
+                    .map(|s| s.data);
+                read_symbols(&sections[index], &sections, extended, &mut strings)
+            })
             .transpose()?
             .unwrap_or_default();
         let groups = groups::read_groups(&sections, &symbols, symbol_table)?;

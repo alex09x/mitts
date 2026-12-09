@@ -90,7 +90,7 @@ impl Exports {
                 let (oid, sid) = requirements.definition(name).expect("defined symbol");
                 let symbol = &objects[oid].symbols[sid];
                 if symbol.section != ABS {
-                    let section = &objects[oid].sections[usize::from(symbol.section)];
+                    let section = &objects[oid].sections[symbol.section as usize];
                     if !section.allocated() && section.name != b".rustc" {
                         continue;
                     }
@@ -146,7 +146,7 @@ impl Exports {
                 if let Some((oid, sid)) = requirements.definition(name) {
                     let symbol = &objects[oid].symbols[sid];
                     if symbol.section != ABS
-                        && !objects[oid].sections[usize::from(symbol.section)].allocated()
+                        && !objects[oid].sections[symbol.section as usize].allocated()
                     {
                         continue;
                     }
@@ -231,10 +231,11 @@ impl Exports {
             } else {
                 target.address(image, objects)?
             };
-            let output_section = if symbol.section == ABS {
-                ABS
+            // The output keeps few sections, so its indices fit in st_shndx.
+            let output_section: u16 = if symbol.section == ABS {
+                ABS as u16
             } else {
-                let section = usize::from(symbol.section);
+                let section = symbol.section as usize;
                 let input = &objects[oid].sections[section];
                 let placed =
                     image.sections[oid][section].ok_or("missing dynamic export section")?;

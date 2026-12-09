@@ -47,7 +47,7 @@ pub fn read_groups<'a>(
             1 => {
                 let name = if symbol.name.is_empty() && symbol.kind == 3 {
                     sections
-                        .get(usize::from(symbol.section))
+                        .get(symbol.section as usize)
                         .map_or(&[][..], |section| section.name)
                 } else {
                     symbol.name

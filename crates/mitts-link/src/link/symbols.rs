@@ -137,7 +137,7 @@ impl<'a, 'b> LinkSymbols<'a, 'b> {
                 let definition = &self.objects[object].symbols[symbol];
                 if self.objects[object]
                     .sections
-                    .get(usize::from(definition.section))
+                    .get(definition.section as usize)
                     .is_some_and(|section| !section.allocated() && section.name == b".rustc")
                 {
                     return Err("relocation refers to non-loaded Rust metadata".into());

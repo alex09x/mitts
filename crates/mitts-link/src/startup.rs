@@ -132,7 +132,7 @@ impl Startup {
                     let symbol_ref = &objects[object].symbols[symbol];
                     if !objects[object]
                         .sections
-                        .get(usize::from(symbol_ref.section))
+                        .get(symbol_ref.section as usize)
                         .is_some_and(|s| {
                             s.allocated() && s.flags & EXEC != 0 && symbol_ref.value < s.size
                         })
@@ -165,7 +165,7 @@ impl Startup {
             graph.root(entry.object, entry.section);
         }
         for (object, symbol) in self.function_symbols() {
-            graph.root(object, usize::from(objects[object].symbols[symbol].section));
+            graph.root(object, objects[object].symbols[symbol].section as usize);
         }
     }
 

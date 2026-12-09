@@ -10,7 +10,7 @@
 
 use std::ops::Range;
 
-use super::{ALLOC, NOBITS, PROGBITS, REL, RELA, STRTAB, SYMTAB};
+use super::{ALLOC, NOBITS, PROGBITS, REL, RELA, STRTAB, SYMTAB, SYMTAB_SHNDX};
 use crate::bytes::{index, range, u32_at, u64_at, Result};
 use crate::groups;
 
@@ -31,7 +31,7 @@ pub(super) fn section_payload(
         object_size,
     )?;
     let allocated = u64_at(header, 8)? & ALLOC != 0;
-    let metadata = matches!(kind, SYMTAB | STRTAB | groups::GROUP);
+    let metadata = matches!(kind, SYMTAB | SYMTAB_SHNDX | STRTAB | groups::GROUP);
     if allocated || metadata {
         return Ok(payload);
     }

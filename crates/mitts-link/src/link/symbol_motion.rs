@@ -51,7 +51,7 @@ impl Relocations<'_, '_> {
                 relocated[table.section] = true;
             }
             for (index, symbol) in input.symbols.iter().enumerate() {
-                let section = usize::from(symbol.section);
+                let section = symbol.section as usize;
                 let Some(data) = input.sections.get(section) else {
                     continue;
                 };

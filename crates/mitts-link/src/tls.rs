@@ -32,7 +32,7 @@ impl LinkTarget<'_> {
             Self::Defined(object, symbol) => {
                 let object = &objects[object];
                 let index = object.symbols[symbol].section;
-                index != ABS && object.sections[usize::from(index)].thread_local()
+                index != ABS && object.sections[index as usize].thread_local()
             }
             Self::External(binding) => binding.kind(libraries, objects) == SYMBOL,
             _ => false,
@@ -44,7 +44,7 @@ impl LinkTarget<'_> {
             return Err("TLS offset requires a defined executable symbol".into());
         };
         let symbol = &objects[object].symbols[symbol];
-        let section = usize::from(symbol.section);
+        let section = symbol.section as usize;
         if symbol.section == ABS || !objects[object].sections[section].thread_local() {
             return Err("TLS offset requires a TLS input section".into());
         }
