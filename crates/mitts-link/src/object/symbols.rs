@@ -12,6 +12,9 @@ use crate::bytes::{string, u16_at, u32_at, u64_at, Result};
 
 use super::{Section, Symbol, ABS, STRTAB, UNDEF, XINDEX};
 
+/// STB_GNU_UNIQUE.
+const GNU_UNIQUE: u8 = 10;
+
 pub(super) struct Names(pub(super) Option<usize>);
 
 impl Names {
@@ -69,7 +72,13 @@ pub(super) fn read_symbols<'a>(
             section,
             value: u64_at(entry, 8)?,
             size: u64_at(entry, 16)?,
-            binding: info >> 4,
+            // STB_GNU_UNIQUE, which GCC gives C++ inline variables and static members of
+            // templates (`std::piecewise_construct` in libFuzzer), links as STB_GLOBAL, as
+            // in LLD; their COMDAT groups keep one copy.
+            binding: match info >> 4 {
+                GNU_UNIQUE => 1,
+                binding => binding,
+            },
             visibility: entry[5] & 3,
             kind: info & 15,
         };
