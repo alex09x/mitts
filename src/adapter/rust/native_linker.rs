@@ -185,14 +185,14 @@ pub(super) fn check_conflicts(
             .strip_prefix("--codegen=")
             .or_else(|| flag.strip_prefix("-C"))
             .unwrap_or(flag);
-        let link_args = option
-            .strip_prefix("link-arg=")
-            .or_else(|| option.strip_prefix("link-args="));
+        let is_link_response = |arg: &str| arg.starts_with('@') || arg.starts_with("-Wl,@");
         let reads_response_file = flag.starts_with('@')
-            || link_args.is_some_and(|args| {
-                args.split_whitespace()
-                    .any(|arg| arg.starts_with('@') || arg.starts_with("-Wl,@"))
-            });
+            || option
+                .strip_prefix("link-arg=")
+                .is_some_and(is_link_response)
+            || option
+                .strip_prefix("link-args=")
+                .is_some_and(|args| args.split_whitespace().any(is_link_response));
         if reads_response_file {
             bail!("--linker=mitts does not accept user-supplied response files");
         }
@@ -210,4 +210,17 @@ pub(super) fn check_conflicts(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_conflicts;
+
+    #[test]
+    fn link_arg_is_one_argument_even_with_spaces() {
+        let direct = ["link-arg=/tmp/SDK @local/libfoo.a".to_owned()];
+        assert!(check_conflicts(None, &direct, &[]).is_ok());
+        let split = ["link-args=archive.a @flags".to_owned()];
+        assert!(check_conflicts(None, &split, &[]).is_err());
+    }
 }
