@@ -474,6 +474,28 @@ fn term_verbose_and_quiet_act_like_the_flags() {
 }
 
 #[test]
+fn global_options_may_come_before_the_subcommand() {
+    // Issue 247: `cargo -vvv build --release` works, so `mitts -vvv build --release` does.
+    let ws = Ws::new();
+    let all = ok(&run(&mut ws.mitts(&["-vvv", "build", "--release"])));
+    assert!(all.contains("--crate-name app"), "{all}");
+    let ws = Ws::new();
+    let all = ok(&run(&mut ws.mitts(&[
+        "-q",
+        "--offline",
+        "--config",
+        "term.verbose=false",
+        "build",
+        "-q",
+        "--offline",
+    ])));
+    assert!(!all.contains("Mitts Build"), "{all}");
+    // `gc` has no verbosity of its own; Cargo would still take the flag.
+    let ws = Ws::new();
+    ok(&run(&mut ws.mitts(&["-v", "--offline", "gc"])));
+}
+
+#[test]
 fn an_override_metadata_change_reaches_dependents() {
     let ws = Ws::new();
     ws.write(
