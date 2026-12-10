@@ -343,7 +343,7 @@ jobs:
         run: python scripts/release/registry.py publish verified-crate "$TAG" "$SOURCE_SHA" --manifest-path source/Cargo.toml
   # The VS Code extension carries the Mitts version and goes out with every release: once
   # the crate is public, start its workflow on the release tag. That workflow tests the
-  # VSIX on three systems and queues its publish jobs for the owner's approval.
+  # VSIX on three systems and publishes it on Open VSX once the owner has set that up.
   vscode-extension:
     if: ${{ !cancelled() && inputs.mode == 'publish' && github.repository == 'alex09x/mitts' && github.ref == 'refs/heads/main' && needs.registry-publish.result == 'success' }}
     needs: [source, registry-publish]
