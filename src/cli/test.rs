@@ -358,6 +358,8 @@ pub fn handle_test(args: &TestArgs) -> i32 {
             return 1;
         }
     };
+    // The build keeps the target held for the test executables; let go once they have run.
+    let tests_run = crate::adapter::rust::target_versions::TestRun::of(&plan.target_directory);
 
     if args.message_format.is_json() {
         message_format::emit_build_finished(result.success);
@@ -430,7 +432,7 @@ pub fn handle_test(args: &TestArgs) -> i32 {
         }
     }
     // The tests have run: other builds may clean the target again.
-    crate::adapter::rust::target_versions::release(&plan.target_directory);
+    drop(tests_run);
 
     if std::env::var_os("MITTS_TIMINGS").is_some() || args.verbose > 0 {
         crate::core::metrics::print_timings(

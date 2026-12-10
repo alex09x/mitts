@@ -158,6 +158,8 @@ pub fn handle_coverage(args: &CoverageArgs) -> i32 {
             return 1;
         }
     };
+    // The build keeps the target held for the test executables until this returns.
+    let _tests_run = crate::adapter::rust::target_versions::TestRun::of(&plan.target_directory);
 
     if !result.success {
         eprintln!(

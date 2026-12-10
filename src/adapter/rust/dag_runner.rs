@@ -90,7 +90,8 @@ pub fn run_native_dag_build(
     let target_dir = explanation.target_directory.clone();
     fs::create_dir_all(&target_dir)?;
     let _ = fs::write(target_dir.join(".mitts-target"), "mitts-target-v1\n");
-    // Held until the process exits: its test executables must not be removed under it.
+    // Held while it builds (for `mitts test`, until its executables have run): another build
+    // must not remove what this one uses.
     let target_build = super::target_versions::begin(&target_dir, opt.release);
 
     let profile_name = &crate::adapter::rust::profile::profile_dir(opt.release);

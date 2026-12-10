@@ -256,9 +256,76 @@ fn the_hold_lasts_through_the_tests_and_no_longer() {
 
     let test = begin(&target, false);
     test.end(true);
+    let tests_run = TestRun::of(&target);
     assert!(!free(&target), "held while the test executables run");
-    release(&target);
+    drop(tests_run);
     assert!(free(&target), "and let go after them");
     // Nothing of this process stays open in the target (Windows could not remove it).
     fs::remove_dir_all(&target).unwrap();
+}
+
+#[test]
+fn a_test_build_cleans_after_its_executables_have_run_not_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    let deps = super::super::split_debuginfo::deps_dir(&target, false);
+    files(&deps, &[format!("t-{K1}"), format!("t-{K2}")]);
+    let test = begin(&target, false);
+    note(&target, false, &[out(format!("t-{K2}"))]);
+    // Cleaning now would mean letting go of the target first, and another process could
+    // remove this build's executable before it runs.
+    assert_eq!(test.end(true), 0);
+    assert!(
+        !free(&target),
+        "held from the build to the tests without a break"
+    );
+    assert!(deps.join(format!("t-{K1}")).exists());
+
+    assert!(release(&target) > 0, "cleans once the tests have run");
+    assert!(!deps.join(format!("t-{K1}")).exists());
+    assert!(deps.join(format!("t-{K2}")).exists());
+    assert!(free(&target));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_deps_linked_into_another_target_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("a");
+    let other_deps = super::super::split_debuginfo::deps_dir(&dir.path().join("b"), false);
+    files(
+        &other_deps,
+        &[format!("libx-{K1}.rlib"), format!("libx-{K2}.rlib")],
+    );
+    let deps = super::super::split_debuginfo::deps_dir(&target, false);
+    fs::create_dir_all(deps.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&other_deps, &deps).unwrap();
+
+    let build = begin(&target, false);
+    note(&target, false, &[out(format!("libx-{K2}.rlib"))]);
+    assert_eq!(build.end(false), 0);
+    assert!(
+        other_deps.join(format!("libx-{K1}.rlib")).exists(),
+        "the other target's, cleaned under its own lock"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_target_that_is_itself_a_link_is_cleaned() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    let target = dir.path().join("link");
+    let deps = super::super::split_debuginfo::deps_dir(&real, false);
+    files(
+        &deps,
+        &[format!("libz-{K1}.rlib"), format!("libz-{K2}.rlib")],
+    );
+    std::os::unix::fs::symlink(&real, &target).unwrap();
+
+    let build = begin(&target, false);
+    note(&target, false, &[out(format!("libz-{K2}.rlib"))]);
+    assert!(build.end(false) > 0);
+    assert!(!deps.join(format!("libz-{K1}.rlib")).exists());
+    assert!(deps.join(format!("libz-{K2}.rlib")).exists());
 }

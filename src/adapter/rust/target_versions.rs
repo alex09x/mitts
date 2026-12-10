@@ -23,13 +23,14 @@
 //! entry) are left alone. The rustc sessions in `mitts-incremental` follow the same rule
 //! ([`sessions`]).
 //!
-//! A process holds the target shared while it builds into it and, for `mitts test`, until its
-//! test executables have run ([`release`]): another build must not remove one of them in the
-//! meantime. The hold is a lock file in the target directory, so it is not kept longer: on
-//! Windows an open file keeps the directory from being removed. Removal happens only when no
-//! other process holds the target and no other build of the same process is still running; if
-//! one is, the build that ends last removes what is left. A process never removes a file it
-//! used itself.
+//! A process holds the target shared while it builds into it and, for `mitts test` and
+//! `mitts coverage`, until its test executables have run ([`TestRun`]), without letting go in
+//! between: another build must not remove one of them in the meantime. The hold is a lock file
+//! in the target directory, so it is not kept longer: on Windows an open file keeps the
+//! directory from being removed. A process cleans when it lets go, only if no other process
+//! holds the target and no other build of the same process is still running; if one is, the
+//! one that lets go last removes what is left. A process never removes a file it used itself,
+//! nor anything whose real location is outside the target (a `deps` linked elsewhere).
 
 mod sessions;
 
@@ -59,7 +60,8 @@ struct Held {
     active: usize,
     /// Ended builds whose executables this process runs now (`mitts test`), until [`release`].
     runs: usize,
-    /// The rustc sessions directory and its sessions when the first of them began.
+    /// The rustc sessions directory and its sessions when the first of them began; kept until
+    /// the process cleans.
     sessions: Option<(PathBuf, sessions::Snapshot)>,
 }
 
@@ -98,8 +100,25 @@ impl Drop for Build {
             held.active = held.active.saturating_sub(1);
             if held.active == 0 && held.runs == 0 {
                 held.lock = None;
+                held.sessions = None;
             }
         }
+    }
+}
+
+/// The test executables of a `mitts test` or `mitts coverage` running from `target_dir`:
+/// dropped, however the command returns, it lets go of the target ([`release`]).
+pub struct TestRun(PathBuf);
+
+impl TestRun {
+    pub fn of(target_dir: &Path) -> Self {
+        Self(target_dir.to_path_buf())
+    }
+}
+
+impl Drop for TestRun {
+    fn drop(&mut self) {
+        release(&self.0);
     }
 }
 
@@ -119,7 +138,7 @@ fn start(target_dir: &Path, release: bool) {
     if held.lock.is_none() {
         held.lock = shared_hold(target_dir);
     }
-    if held.active == 0 {
+    if held.sessions.is_none() {
         let root = sessions_root(target_dir, release);
         let before = sessions::snapshot(&root);
         held.sessions = Some((root, before));
@@ -127,15 +146,15 @@ fn start(target_dir: &Path, release: bool) {
     held.active += 1;
 }
 
-/// Lets go of `target_dir` once the executables of a `mitts test` have run, unless a build of
-/// this process is still running into it.
-pub fn release(target_dir: &Path) {
-    if let Some(held) = TARGETS.lock().unwrap().get_mut(target_dir) {
-        held.runs = held.runs.saturating_sub(1);
-        if held.active == 0 && held.runs == 0 {
-            held.lock = None;
-        }
-    }
+/// Lets go of `target_dir` once the executables of a `mitts test` have run and cleans it
+/// ([`let_go`]), unless a build of this process is still running into it. The bytes freed.
+fn release(target_dir: &Path) -> u64 {
+    let mut targets = TARGETS.lock().unwrap();
+    let Some(held) = targets.get_mut(target_dir) else {
+        return 0;
+    };
+    held.runs = held.runs.saturating_sub(1);
+    let_go(target_dir, held)
 }
 
 /// Records that this build placed or kept `outputs` (paths as an action cache entry names
@@ -184,9 +203,8 @@ fn key(stem: &str) -> &str {
     stem.rsplit_once('-').map_or("", |(_, key)| key)
 }
 
-/// After a build into `target_dir`: when it is the last build of this process into the
-/// target and no other process holds it, removes the other versions of the files this
-/// process used and the rustc sessions its compiles replaced. The bytes freed.
+/// After a build into `target_dir`: counts it as ended and, unless the process still needs
+/// the target ([`let_go`]), cleans it. The bytes freed.
 fn prune_after_build(target_dir: &Path, keep_hold: bool) -> u64 {
     let mut targets = TARGETS.lock().unwrap();
     let Some(held) = targets.get_mut(target_dir) else {
@@ -196,38 +214,66 @@ fn prune_after_build(target_dir: &Path, keep_hold: bool) -> u64 {
     if keep_hold {
         held.runs += 1;
     }
-    if held.active > 0 {
+    let_go(target_dir, held)
+}
+
+/// When no build of this process runs into the target and none of its test executables run
+/// from it: lets go of it and, if no other process holds it, removes the other versions of the
+/// files this process used and the rustc sessions its compiles replaced. The bytes freed.
+///
+/// While the process still needs the target the hold stays as it is: letting go and taking it
+/// again would leave a moment in which another process could clean away what it built.
+fn let_go(target_dir: &Path, held: &mut Held) -> u64 {
+    if held.active > 0 || held.runs > 0 {
         return 0;
     }
     let sessions = held.sessions.take();
     // Our own hold would make us look busy to ourselves.
     held.lock = None;
-    let alone = FileLock::try_acquire_exclusive(&target_dir.join(RUN_LOCK))
+    let Some(alone) = FileLock::try_acquire_exclusive(&target_dir.join(RUN_LOCK))
         .ok()
-        .flatten();
+        .flatten()
+    else {
+        return 0;
+    };
+    let freed = prune_alone(target_dir, sessions);
+    drop(alone);
+    freed
+}
+
+/// Cleans `target_dir` while this process holds it alone.
+fn prune_alone(target_dir: &Path, sessions: Option<(PathBuf, sessions::Snapshot)>) -> u64 {
+    let Ok(root) = fs::canonicalize(target_dir) else {
+        return 0;
+    };
+    let target_abs = std::path::absolute(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
+    let used: Vec<(PathBuf, BTreeSet<String>)> = PLACED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(dir, _)| dir.starts_with(&target_abs))
+        .map(|(dir, names)| (dir.clone(), names.clone()))
+        .collect();
     let mut freed = 0;
-    if alone.is_some() {
-        let target_abs =
-            std::path::absolute(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
-        let used: Vec<(PathBuf, BTreeSet<String>)> = PLACED
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(dir, _)| dir.starts_with(&target_abs))
-            .map(|(dir, names)| (dir.clone(), names.clone()))
-            .collect();
-        for (dir, names) in &used {
-            freed += prune_dir(dir, names);
-        }
-        if let Some((root, before)) = sessions {
-            freed += sessions::prune(&root, &before);
+    for (dir, names) in &used {
+        if let Some(dir) = inside(&root, dir) {
+            freed += prune_dir(&dir, names);
         }
     }
-    drop(alone);
-    if held.runs > 0 {
-        held.lock = shared_hold(target_dir);
+    if let Some((sessions_root, before)) = sessions {
+        if let Some(sessions_root) = inside(&root, &sessions_root) {
+            freed += sessions::prune(&sessions_root, &before);
+        }
     }
     freed
+}
+
+/// Where `dir` really is, when that is inside the target `root` (resolved): a `deps` linked
+/// into another target is that target's, cleaned under its own lock.
+fn inside(root: &Path, dir: &Path) -> Option<PathBuf> {
+    fs::canonicalize(dir)
+        .ok()
+        .filter(|real| real.starts_with(root))
 }
 
 /// The keys of what Cargo built in this profile directory (`.fingerprint/<name>-<key>`).

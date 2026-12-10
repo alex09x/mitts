@@ -63,10 +63,11 @@ crates, the shared cache for dependencies) as a link, without compiling. The rus
 Files Cargo built into the same target directory (they have an entry in `.fingerprint`) are
 left alone.
 
-A process holds the target directory while it builds into it and, for `mitts test`, until its
-test executables have run, so another build cannot remove one of them meanwhile. Files are
-removed only when no other Mitts process holds the directory; if one does, the next build
-removes them.
+A process holds the target directory while it builds into it and, for `mitts test`, `mitts
+bench` and `mitts coverage`, without a break until its test executables have run, so another
+build cannot remove one of them meanwhile. It cleans when it lets go, and only when no other
+Mitts process holds the directory; if one does, the next build removes the old versions. A
+`deps` or `mitts-incremental` directory that is a link into some other place is left alone.
 
 ## Uncached builds do not use the shared store
 
