@@ -289,7 +289,7 @@ pub fn run_native_dag_build(
     if let Some(store) = member_store {
         store.prune_after_build(&format!("{:?}", opt.mode));
     }
-    super::target_versions::prune_after_build(&target_dir, opt.release, &format!("{:?}", opt.mode));
+    super::target_versions::prune_after_build(&target_dir, opt.release);
 
     explanation.manifest_snapshot.verify_fresh()?;
     let _ = target_index.lock().unwrap().save(&target_dir, profile_name);

@@ -81,7 +81,6 @@ fn a_build_removes_the_other_versions_of_what_it_used() {
         &format!("librand-{K2}.rlib"),
         &format!("librand-{K2}.rmeta"),
     ]);
-    record(&deps, "Build", &used);
     assert!(prune_dir(&deps, &used) > 0);
 
     for (name, stays) in [
@@ -100,7 +99,7 @@ fn a_build_removes_the_other_versions_of_what_it_used() {
 }
 
 #[test]
-fn what_another_commands_last_build_used_stays() {
+fn only_the_last_builds_version_stays_whatever_command_made_the_others() {
     let dir = tempfile::tempdir().unwrap();
     let deps = dir.path().join("debug/deps");
     files(
@@ -109,20 +108,34 @@ fn what_another_commands_last_build_used_stays() {
             format!("libapp-{K1}.rmeta"),
             format!("libapp-{K2}.rlib"),
             format!("libapp-{K3}.rlib"),
+            format!("libapp-{K3}.rmeta"),
         ],
     );
-    // `mitts check` used K1, then `mitts build` uses K3; K2 was an older build.
-    record(&deps, "Check", &names(&[&format!("libapp-{K1}.rmeta")]));
-    let used = names(&[&format!("libapp-{K3}.rlib")]);
-    record(&deps, "Build", &used);
+    // `mitts check` left K1, an older build K2; `mitts build` now uses K3.
+    let used = names(&[&format!("libapp-{K3}.rlib"), &format!("libapp-{K3}.rmeta")]);
     prune_dir(&deps, &used);
 
-    assert!(deps.join(format!("libapp-{K1}.rmeta")).exists(), "check's");
-    assert!(!deps.join(format!("libapp-{K2}.rlib")).exists(), "replaced");
+    assert!(!deps.join(format!("libapp-{K1}.rmeta")).exists(), "check's");
+    assert!(!deps.join(format!("libapp-{K2}.rlib")).exists(), "older");
     assert!(
         deps.join(format!("libapp-{K3}.rlib")).exists(),
         "this build's"
     );
+}
+
+#[test]
+fn versions_one_build_uses_side_by_side_all_stay() {
+    // A crate built for the host and for the target, or two semver versions of it.
+    let dir = tempfile::tempdir().unwrap();
+    let deps = dir.path().join("debug/deps");
+    files(
+        &deps,
+        &[format!("librand-{K1}.rlib"), format!("librand-{K2}.rlib")],
+    );
+    let used = names(&[&format!("librand-{K1}.rlib"), &format!("librand-{K2}.rlib")]);
+    assert_eq!(prune_dir(&deps, &used), 0);
+    assert!(deps.join(format!("librand-{K1}.rlib")).exists());
+    assert!(deps.join(format!("librand-{K2}.rlib")).exists());
 }
 
 #[test]
@@ -159,7 +172,7 @@ fn nothing_is_removed_while_another_process_holds_the_target() {
     let other = FileLock::acquire_shared(&target.join(RUN_LOCK)).unwrap();
     hold(&target);
     note(&target, false, &[out(format!("libx-{K2}.rlib"))]);
-    assert_eq!(prune_after_build(&target, false, "Build"), 0);
+    assert_eq!(prune_after_build(&target, false), 0);
     assert!(
         deps.join(format!("libx-{K1}.rlib")).exists(),
         "kept while held"
@@ -168,7 +181,7 @@ fn nothing_is_removed_while_another_process_holds_the_target() {
     // Once it is gone, the next build removes the old version.
     drop(other);
     note(&target, false, &[out(format!("libx-{K2}.rlib"))]);
-    assert!(prune_after_build(&target, false, "Build") > 0);
+    assert!(prune_after_build(&target, false) > 0);
     assert!(!deps.join(format!("libx-{K1}.rlib")).exists());
     assert!(deps.join(format!("libx-{K2}.rlib")).exists());
     release_all();

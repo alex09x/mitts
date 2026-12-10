@@ -35,27 +35,6 @@ with nothing changed restores everything. `mitts clean` removes the store with t
 worktree or clone of the same commit then reuses them instead of building them again, at the
 cost of one stored version per edit until the size limit prunes it.
 
-## `target/` keeps the current version only
-
-The files Mitts puts in `target/<profile>/deps` and `target/<profile>/examples` carry the
-unit's key in their names (`librand-<key>.rlib`). Cargo's names do not change when the sources
-do, so a rebuild overwrites the same file; with Mitts every new key (an edit, other flags or
-features, another toolchain, an updated dependency, a new Mitts version) made a new file, and
-before 0.5.19 the old ones stayed for good.
-
-After each build Mitts now removes the other versions of the files that build used: two names
-are versions of one file when only the key differs (`librand-<a>.rlib`, `librand-<b>.d`). The
-last build of each command (`build`, `test`, `check`, `clippy`) keeps its own version, as
-under Cargo, where these commands compile with different settings too: switching between them
-does not put every file back. The rustc sessions in `target/<profile>/mitts-incremental` follow
-the same rule, one per crate and command. Files Cargo built into the same target directory
-(they have an entry in `.fingerprint`) are left alone.
-
-A process that builds into a target directory holds it until it exits (`mitts run` lets go
-when the program starts), since it may still run a test executable that another build of other
-settings replaces. Files are removed only when no other Mitts process holds the directory; if
-one does, the next build removes them.
-
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `MITTS_CACHE_MAX_BYTES` | the limit: a number of bytes with an optional `K`, `M`, `G` or `T` suffix (binary multiples, `500M`, `2G`), or `off` / `0` for no limit | 100 GiB |
@@ -65,6 +44,29 @@ A value that is not a size keeps the default limit. When something is pruned, on
 stderr says how much (`[mitts::gc] the cache was over its limit ...`). A pruned object is
 compiled again when needed, which costs time and nothing else. `mitts gc --max-bytes N` still
 prunes on demand.
+
+## `target/` keeps the current version only
+
+The files Mitts puts in `target/<profile>/deps` and `target/<profile>/examples` carry the
+unit's key in their names (`librand-<key>.rlib`). Cargo's names do not change when the sources
+do, so a rebuild overwrites the same file; with Mitts every new key (an edit, other flags or
+features, another toolchain, an updated dependency, a new Mitts version) made a new file, and
+before 0.5.19 the old ones stayed for good.
+
+After each build Mitts now removes every other version of the files that build used: two
+names are versions of one file when only the key differs (`librand-<a>.rlib`,
+`librand-<b>.d`). A unit whose sources and options did not change keeps its key, so its file
+stays and nothing is compiled; when they change, the new version replaces the old one. A
+version another command needs again comes back from the cache (`.mitts-store` for your own
+crates, the shared cache for dependencies) as a link, without compiling. The rustc sessions in
+`target/<profile>/mitts-incremental` follow the same rule: one per crate, the last one written.
+Files Cargo built into the same target directory (they have an entry in `.fingerprint`) are
+left alone.
+
+A process that builds into a target directory holds it until it exits (`mitts run` lets go
+when the program starts), since it may still run a test executable that another build
+replaces. Files are removed only when no other Mitts process holds the directory; if one does,
+the next build removes them.
 
 ## Uncached builds do not use the shared store
 

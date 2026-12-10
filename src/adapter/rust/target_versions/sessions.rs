@@ -8,26 +8,29 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-//! One rustc incremental session per crate and command in `mitts-incremental`.
+//! One rustc incremental session per crate in `mitts-incremental`: the last one written.
 //!
 //! rustc keeps a directory per crate identity (`<crate>-<id>`); a crate gets another one
 //! whenever its features, flags, profile or toolchain change, and the old one was removed
 //! only after a week untouched. A busy checkout kept a week of them (11 GB in one target).
-//! A build records the directories its compiles wrote (new, or changed since the build
-//! began), per command; when it may remove files, the other directories of those crates go
-//! unless another command's last build wrote them (`mitts build` and `mitts test` of one
-//! crate keep a session each, so switching between them still compiles incrementally).
+//! Now, when a build compiles a crate into a session directory (a new one, or one that
+//! changed since the build began), the crate's other session directories are removed.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
 
-/// Per command, the session directories of each crate its last build wrote.
-const STATE_DIR: &str = ".commands";
-
-/// The session directories under `root` and their modification times, before a build.
+/// The session directories under a root and their modification times, before a build.
 pub(super) type Snapshot = BTreeMap<String, Option<SystemTime>>;
+
+/// The crate a session directory belongs to: `vb` for `vb-0jp4m9j6la1j3`.
+fn crate_of(dir_name: &str) -> Option<&str> {
+    dir_name
+        .rsplit_once('-')
+        .map(|(krate, _)| krate)
+        .filter(|k| !k.is_empty() && !dir_name.starts_with('.'))
+}
 
 fn modified(entry: &fs::DirEntry) -> Option<Option<SystemTime>> {
     let meta = entry.metadata().ok().filter(|m| m.is_dir())?;
@@ -48,85 +51,22 @@ pub(super) fn snapshot(root: &Path) -> Snapshot {
         .collect()
 }
 
-/// The crate a session directory belongs to: `vb` for `vb-0jp4m9j6la1j3`.
-fn crate_of(dir_name: &str) -> Option<&str> {
-    dir_name
-        .rsplit_once('-')
-        .map(|(krate, _)| krate)
-        .filter(|k| !k.is_empty() && !dir_name.starts_with('.'))
-}
-
-/// Records, for `mode`, the session directories under `root` that are new or changed since
-/// `before` was taken.
-pub(super) fn record(root: &Path, mode: &str, before: &Snapshot) {
-    let mut written: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(krate) = crate_of(&name) else {
-            continue;
-        };
-        let Some(now) = modified(&entry) else {
-            continue;
-        };
-        if before.get(&name) != Some(&now) {
-            written
-                .entry(krate.to_string())
-                .or_default()
-                .insert(name.clone());
-        }
-    }
-    if written.is_empty() {
-        return;
-    }
-    let file = root.join(STATE_DIR).join(mode);
-    let mut sessions = read_state(&file);
-    sessions.extend(written);
-    let text: String = sessions
+/// Removes the session directories of every crate a build wrote into (compared with
+/// `before`) other than the ones it wrote. The bytes freed.
+pub(super) fn prune(root: &Path, before: &Snapshot) -> u64 {
+    let now = snapshot(root);
+    let written: HashSet<&str> = now
         .iter()
-        .flat_map(|(krate, dirs)| dirs.iter().map(move |d| format!("{krate}\t{d}\n")))
+        .filter(|(name, time)| before.get(name.as_str()) != Some(time))
+        .map(|(name, _)| name.as_str())
         .collect();
-    let _ = fs::create_dir_all(root.join(STATE_DIR));
-    let _ = fs::write(file, text);
-}
-
-fn read_state(file: &Path) -> BTreeMap<String, BTreeSet<String>> {
-    let mut sessions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for line in fs::read_to_string(file).unwrap_or_default().lines() {
-        if let Some((krate, dir)) = line.split_once('\t') {
-            sessions
-                .entry(krate.to_string())
-                .or_default()
-                .insert(dir.to_string());
-        }
-    }
-    sessions
-}
-
-/// Removes the session directories of every recorded crate that no command's last build
-/// wrote. The bytes freed.
-pub(super) fn prune(root: &Path) -> u64 {
-    let mut keep: HashSet<String> = HashSet::new();
-    let mut crates: HashSet<String> = HashSet::new();
-    for entry in fs::read_dir(root.join(STATE_DIR))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        for (krate, dirs) in read_state(&entry.path()) {
-            crates.insert(krate);
-            keep.extend(dirs);
-        }
-    }
+    let crates: HashSet<&str> = written.iter().filter_map(|n| crate_of(n)).collect();
     let mut freed = 0;
-    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(krate) = crate_of(&name) else {
-            continue;
-        };
-        if keep.contains(&name) || !crates.contains(krate) || !entry.path().is_dir() {
-            continue;
+    for name in now.keys() {
+        let replaced = crate_of(name).is_some_and(|k| crates.contains(k));
+        if replaced && !written.contains(name.as_str()) {
+            freed += super::remove(&root.join(name));
         }
-        freed += super::remove(&entry.path());
     }
     freed
 }
@@ -141,33 +81,36 @@ mod tests {
     }
 
     #[test]
-    fn a_compile_replaces_the_crates_other_sessions_but_not_another_commands() {
+    fn a_compile_replaces_the_crates_other_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        // Sessions from before: one of `app` nobody uses now, one of a crate not compiled below.
         session(root, "app-0old");
+        session(root, "app-0older");
         session(root, "other-0x");
-        // `mitts test` compiles `app`.
-        let before_test = snapshot(root);
-        session(root, "app-0test");
-        record(root, "Test", &before_test);
-        // `mitts build` compiles `app`.
-        let before_build = snapshot(root);
+        let before = snapshot(root);
+        // The build compiles `app` into a new session and leaves `other` alone.
         session(root, "app-0new");
-        record(root, "Build", &before_build);
-        let freed = prune(root);
+        let freed = prune(root, &before);
 
         assert!(root.join("app-0new").is_dir(), "this build's session");
-        assert!(
-            root.join("app-0test").is_dir(),
-            "the test command's session"
-        );
         assert!(!root.join("app-0old").exists(), "replaced");
+        assert!(!root.join("app-0older").exists(), "replaced");
         assert!(
             root.join("other-0x").is_dir(),
-            "a crate no command compiled since"
+            "a crate this build did not compile"
         );
-        assert_eq!(freed, 5);
+        assert_eq!(freed, 10);
+    }
+
+    #[test]
+    fn a_build_that_compiles_nothing_removes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        session(root, "app-0a");
+        session(root, "app-0b");
+        let before = snapshot(root);
+        assert_eq!(prune(root, &before), 0);
+        assert!(root.join("app-0a").is_dir() && root.join("app-0b").is_dir());
     }
 
     #[test]

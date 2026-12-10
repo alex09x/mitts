@@ -8,27 +8,25 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-//! `target/` holds the current version of each unit, not every version it ever built.
+//! `target/` holds one version of each file: the one the last build used.
 //!
 //! The files Mitts puts in `<profile>/deps` and `<profile>/examples` carry the unit's key in
 //! their names (`librand-<key>.rlib`), unlike Cargo's, whose names do not change with the
 //! sources. Every new key (an edit, another toolchain or flags, a dependency, a Mitts
 //! release) left one more file beside the old ones and nothing removed them: build hosts
-//! filled their disks with 20 versions of one crate in one target. Older versions are never
-//! needed there; what may be needed again lives in the cache.
+//! filled their disks with 20 versions of one crate in one target. An older version is never
+//! needed there; whatever is needed again comes back from the cache.
 //!
-//! So after a build the other versions of the files it used are removed: two names are
+//! So after a build every other version of the files it used is removed: two names are
 //! versions of one file when they differ only in the key (`librand-<a>.rlib`,
-//! `librand-<b>.d`). What the last build of each command used stays: `check`, `test` and
-//! `build` compile with other settings, as under Cargo, and switching between them must not
-//! put every file back each time. Files Cargo wrote into the same target (they have a
-//! `.fingerprint` entry) are left alone. The rustc sessions in `mitts-incremental` follow
-//! the same rule ([`sessions`]).
+//! `librand-<b>.d`). Files Cargo wrote into the same target (they have a `.fingerprint`
+//! entry) are left alone. The rustc sessions in `mitts-incremental` follow the same rule
+//! ([`sessions`]).
 //!
 //! A process that builds into a target holds it shared until it exits (`mitts run` lets go
-//! when the program starts): it may still run a test executable that another build of other
-//! settings replaces. Removal happens only when no other process holds the target; if one
-//! does, the next build removes what is left.
+//! when the program starts): it may still run a test executable another build replaces.
+//! Removal happens only when no other process holds the target; if one does, the next build
+//! removes what is left.
 
 mod sessions;
 
@@ -40,9 +38,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 /// Held shared by every process that builds into the target, exclusively to remove files.
-const RUN_LOCK: &str = ".mitts-run.lock";
-/// What the last build of each command used, in the profile directory's store.
-const STATE_DIR: &str = "versions";
+pub const RUN_LOCK: &str = ".mitts-run.lock";
 /// The directories of a profile whose files carry the key in their names.
 const VERSIONED_DIRS: [&str; 2] = ["deps", "examples"];
 
@@ -129,11 +125,10 @@ fn key(stem: &str) -> &str {
     stem.rsplit_once('-').map_or("", |(_, key)| key)
 }
 
-/// After a build in `mode` into `target_dir`: records what it used and, when no other
-/// process holds the target, removes the versions of those files it did not use (and the
-/// rustc sessions its compiles replaced). The bytes freed.
-pub fn prune_after_build(target_dir: &Path, release: bool, mode: &str) -> u64 {
-    let mode: String = mode.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+/// After a build into `target_dir`: when no other process holds the target, removes the
+/// other versions of the files the build used and the rustc sessions its compiles replaced.
+/// The bytes freed.
+pub fn prune_after_build(target_dir: &Path, release: bool) -> u64 {
     let target_abs = std::path::absolute(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
     let used: Vec<(PathBuf, BTreeSet<String>)> = {
         let mut placed = PLACED.lock().unwrap();
@@ -146,14 +141,8 @@ pub fn prune_after_build(target_dir: &Path, release: bool, mode: &str) -> u64 {
             .filter_map(|dir| placed.remove_entry(&dir))
             .collect()
     };
-    for (dir, names) in &used {
-        record(dir, &mode, names);
-    }
     let sessions_root = sessions_root(target_dir, release);
     let before = SESSIONS_BEFORE.lock().unwrap().remove(&sessions_root);
-    if let Some(before) = before {
-        sessions::record(&sessions_root, &mode, &before);
-    }
 
     // Our own hold would make us look busy to ourselves.
     HOLDS.lock().unwrap().remove(target_dir);
@@ -165,53 +154,13 @@ pub fn prune_after_build(target_dir: &Path, release: bool, mode: &str) -> u64 {
         for (dir, names) in &used {
             freed += prune_dir(dir, names);
         }
-        freed += sessions::prune(&sessions_root);
+        if let Some(before) = before {
+            freed += sessions::prune(&sessions_root, &before);
+        }
     }
     drop(alone);
     hold(target_dir);
     freed
-}
-
-fn state_file(dir: &Path, mode: &str) -> Option<PathBuf> {
-    let name = dir.file_name()?.to_str()?;
-    Some(state_dir(dir)?.join(format!("{name}-{mode}")))
-}
-
-fn state_dir(dir: &Path) -> Option<PathBuf> {
-    Some(dir.parent()?.join(super::member_store::DIR).join(STATE_DIR))
-}
-
-fn record(dir: &Path, mode: &str, names: &BTreeSet<String>) {
-    let Some(file) = state_file(dir, mode) else {
-        return;
-    };
-    let stems: BTreeSet<&str> = names.iter().filter_map(|n| versioned_stem(n)).collect();
-    let text: String = stems.iter().map(|s| format!("{s}\n")).collect();
-    if let Some(parent) = file.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(file, text);
-}
-
-/// The stems the last build of any command used in `dir`.
-fn kept(dir: &Path) -> HashSet<String> {
-    let Some(name) = dir.file_name().and_then(|n| n.to_str()) else {
-        return HashSet::new();
-    };
-    let prefix = format!("{name}-");
-    fs::read_dir(state_dir(dir).unwrap_or_default())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-        .filter_map(|e| fs::read_to_string(e.path()).ok())
-        .flat_map(|text| {
-            text.lines()
-                .filter(|l| !l.is_empty())
-                .map(String::from)
-                .collect::<Vec<_>>()
-        })
-        .collect()
 }
 
 /// The keys of what Cargo built in this profile directory (`.fingerprint/<name>-<key>`).
@@ -229,16 +178,13 @@ fn cargo_keys(dir: &Path) -> HashSet<String> {
         .collect()
 }
 
-/// Removes from `dir` every version of the files in `used` that no command's last build
-/// used. The bytes freed.
+/// Removes from `dir` every version of the files in `used` other than those. The bytes freed.
 fn prune_dir(dir: &Path, used: &BTreeSet<String>) -> u64 {
-    let used_stems: Vec<&str> = used.iter().filter_map(|n| versioned_stem(n)).collect();
-    let heads: HashSet<&str> = used_stems.iter().map(|s| head(s)).collect();
+    let keep: HashSet<&str> = used.iter().filter_map(|n| versioned_stem(n)).collect();
+    let heads: HashSet<&str> = keep.iter().map(|s| head(s)).collect();
     if heads.is_empty() {
         return 0;
     }
-    let mut keep = kept(dir);
-    keep.extend(used_stems.iter().map(|s| s.to_string()));
     let cargo = cargo_keys(dir);
     let mut freed = 0;
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -255,7 +201,7 @@ fn prune_dir(dir: &Path, used: &BTreeSet<String>) -> u64 {
 }
 
 /// Removes a file or a directory; the bytes it held, 0 when it could not be removed.
-fn remove(path: &Path) -> u64 {
+pub(crate) fn remove(path: &Path) -> u64 {
     let size = size_of(path);
     let gone = match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => {
@@ -282,7 +228,8 @@ fn remove_file(path: &Path) -> bool {
     fs::remove_file(path).is_ok()
 }
 
-fn size_of(path: &Path) -> u64 {
+/// The bytes under `path` (a file, or a directory and everything in it).
+pub(crate) fn size_of(path: &Path) -> u64 {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => fs::read_dir(path)
             .into_iter()

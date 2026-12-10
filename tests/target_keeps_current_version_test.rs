@@ -13,7 +13,7 @@
 //! Files in `target/<profile>/deps` carry the unit's key in their names, so every new key
 //! (here: other RUSTFLAGS) left another `lib<dep>-<key>.rlib` beside the old ones and none
 //! was ever removed; build hosts had 20 versions of one crate in a target. A build now
-//! removes the versions it replaced, and keeps what another command's last build used.
+//! removes every other version of the files it used.
 
 #[path = "support/mock_registry.rs"]
 mod mock_registry;
@@ -82,8 +82,10 @@ fn a_new_version_of_a_dependency_replaces_the_old_one_in_target() {
     )
     .unwrap();
 
-    // Three keys for the dependency, one after another.
-    for flags in ["--cfg mitts_v1", "--cfg mitts_v2", "--cfg mitts_v3"] {
+    // Three option changes in a row (an unused `--cfg` each): every one gives the dependency
+    // a new key, as an edit or a new flag would.
+    let last = "--cfg changed_option_3";
+    for flags in ["--cfg changed_option_1", "--cfg changed_option_2", last] {
         mitts(&root, &cache, &["build"], flags);
     }
     let rlibs = deps_named(&root, "libtdep-", ".rlib");
@@ -91,18 +93,15 @@ fn a_new_version_of_a_dependency_replaces_the_old_one_in_target() {
     let rmetas = deps_named(&root, "libtdep-", ".rmeta");
     assert!(rmetas.len() <= 1, "and its metadata: {rmetas:?}");
 
-    // `mitts check` compiles with other settings; its version and the build's both stay,
-    // so switching between the two does not put every file back each time.
-    mitts(&root, &cache, &["check"], "--cfg mitts_v3");
-    mitts(&root, &cache, &["build"], "--cfg mitts_v3");
+    // Nothing changed for the dependency: `mitts check` uses the very same build of it, and
+    // the file stays where it is, neither rebuilt nor removed.
+    mitts(&root, &cache, &["check"], last);
+    mitts(&root, &cache, &["build"], last);
     assert_eq!(
         deps_named(&root, "libtdep-", ".rlib"),
         rlibs,
-        "the build's version is the same file"
+        "the same file"
     );
-    let after_check = deps_named(&root, "libtdep-", ".rmeta");
-    assert!(
-        !after_check.is_empty() && after_check.len() <= 2,
-        "check's and build's metadata: {after_check:?}"
-    );
+    let rmetas = deps_named(&root, "libtdep-", ".rmeta");
+    assert!(rmetas.len() <= 1, "one metadata file: {rmetas:?}");
 }
