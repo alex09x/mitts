@@ -10,7 +10,7 @@
 
 //! `[env]` of the project's `.cargo/config.toml` reaches the build script of a dependency
 //! that lives outside the project, and a changed value runs it again, as under Cargo.
-//! hitmeup's `[env] LIBSQLITE3_FLAGS` never reached libsqlite3-sys: its directory, in the
+//! A workspace whose `[env]` sets `LIBSQLITE3_FLAGS` never got it to libsqlite3-sys: its directory, in the
 //! shared source store, has none of the project's configs, and the cached run was checked
 //! against Mitts' own environment, where the variable is not set.
 
