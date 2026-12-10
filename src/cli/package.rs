@@ -533,7 +533,7 @@ fn verify_archive(
     }
     reject_symlinks(&root)?;
     let before = crate::core::hash::Sha256::digest_path_recursive(&root)?;
-    let mut command = std::process::Command::new(std::env::current_exe()?);
+    let mut command = std::process::Command::new(crate::core::process::own_executable()?);
     command
         .env_remove("CARGO_REGISTRY_TOKEN")
         .arg("build")

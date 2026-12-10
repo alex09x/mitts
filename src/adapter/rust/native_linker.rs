@@ -99,7 +99,7 @@ impl NativeLinker {
 }
 
 fn find_sidecar() -> Result<PathBuf> {
-    let executable = std::env::current_exe()?;
+    let executable = crate::core::process::own_executable()?;
     let adjacent = executable.with_file_name(SIDECAR);
     if is_executable(&adjacent) {
         return Ok(adjacent);
