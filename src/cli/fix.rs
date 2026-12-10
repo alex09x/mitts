@@ -316,7 +316,7 @@ fn check_vcs(dir: &Path, args: &FixArgs) -> Result<()> {
 }
 
 fn run_check(args: &FixArgs, lint_flags: &[String], json: bool) -> Result<std::process::Output> {
-    let exe = std::env::current_exe().context("locate the mitts executable")?;
+    let exe = crate::core::process::own_executable().context("locate the mitts executable")?;
     let mut cmd = Command::new(exe);
     cmd.arg("check");
     cmd.args(crate::adapter::rust::cargo_config_cli::child_args());

@@ -81,7 +81,7 @@ pub fn wrap(cmd: &mut Command, configured: Option<&str>) -> bool {
     if !is_wrappable_driver(real) {
         return false;
     }
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = crate::core::process::own_executable() else {
         return false;
     };
     // Started as `ld-linux-x86-64.so.2 [--library-path ...] mitts`, the executable is the

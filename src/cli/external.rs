@@ -112,7 +112,7 @@ pub fn run(args: &[OsString]) -> i32 {
     };
     let mut command = std::process::Command::new(&program);
     command.args(args);
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = crate::core::process::own_executable() {
         command.env("CARGO", exe);
     }
     match command.status() {
