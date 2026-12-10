@@ -195,9 +195,9 @@ Cargo設定内の `[env]` は、Cargoの `force` および `relative` ルール�
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.18
+  - uses: alex09x/mitts@v0.5.19
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.18
+  - uses: alex09x/mitts/save@v0.5.19
     if: always()
 ```
 
@@ -420,17 +420,17 @@ MittsはCargoと同じデフォルトの出力パスを使用します。共有�
 
 ## 引用
 
-Mitts を引用するには、アーカイブされたリリースを使用してください。コンセプト DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) は常に最新バージョンを指し、バージョン 0.5.18 のバージョン DOI は [10.5281/zenodo.25034659](https://doi.org/10.5281/zenodo.25034659) です。GitHub の「Cite this repository」は [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff) を読み取ります。
+Mitts を引用するには、アーカイブされたリリースを使用してください。コンセプト DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) は常に最新バージョンを指し、バージョン 0.5.19 のバージョン DOI は [10.5281/zenodo.25056532](https://doi.org/10.5281/zenodo.25056532) です。GitHub の「Cite this repository」は [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff) を読み取ります。
 
 ```bibtex
-@software{panasenko_2026_25034659,
+@software{panasenko_2026_25056532,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.18},
-  doi       = {10.5281/zenodo.25034659},
-  url       = {https://doi.org/10.5281/zenodo.25034659}
+  version   = {0.5.19},
+  doi       = {10.5281/zenodo.25056532},
+  url       = {https://doi.org/10.5281/zenodo.25056532}
 }
 ```
 

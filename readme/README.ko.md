@@ -192,9 +192,9 @@ Cargo 설정의 `[env]`는 rustc, 빌드 스크립트, 그리고 `mitts run` 및
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.18
+  - uses: alex09x/mitts@v0.5.19
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.18
+  - uses: alex09x/mitts/save@v0.5.19
     if: always()
 ```
 
@@ -417,17 +417,17 @@ Mitts는 Cargo와 동일한 기본 출력 경로를 사용합니다. 공유 아�
 
 ## 인용
 
-Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.5.18 버전의 DOI는 [10.5281/zenodo.25034659](https://doi.org/10.5281/zenodo.25034659)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
+Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.5.19 버전의 DOI는 [10.5281/zenodo.25056532](https://doi.org/10.5281/zenodo.25056532)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
 
 ```bibtex
-@software{panasenko_2026_25034659,
+@software{panasenko_2026_25056532,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.18},
-  doi       = {10.5281/zenodo.25034659},
-  url       = {https://doi.org/10.5281/zenodo.25034659}
+  version   = {0.5.19},
+  doi       = {10.5281/zenodo.25056532},
+  url       = {https://doi.org/10.5281/zenodo.25056532}
 }
 ```
 
