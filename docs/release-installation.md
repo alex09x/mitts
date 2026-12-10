@@ -108,7 +108,7 @@ claim of independent publisher authentication.
    checks version/commit, help and installed bytes against the released archive.
    Confirm
    homepage HTML is unchanged during an installer-only deployment. Record these
-   receipts in the Mitts KYB release runbook before closing the incident.
+   receipts in the release runbook before closing the incident.
 
 Rollback an installer-only deployment with a normal revert of its reviewed
 commit followed by a push and another verified Pages receipt. Never force-push,

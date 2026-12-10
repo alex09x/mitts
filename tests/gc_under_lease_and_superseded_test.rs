@@ -8,8 +8,8 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-//! The cache stays under its limit on a host that never stops building (ram11: a test gate
-//! held the cache all day and it grew to three times the limit).
+//! The cache stays under its limit on a host that never stops building (on one build host a
+//! test gate held the cache all day and it grew to three times the limit).
 //!
 //! - While a build holds the cache, objects unused for longer than the grace window are
 //!   pruned; recently used and linked objects are kept.
@@ -127,7 +127,7 @@ fn a_held_cache_still_prunes_what_no_build_used_recently() {
     assert_eq!(report.objects_pruned, 1);
 }
 
-/// hitmeup: builds held the cache without pause and wrote 66 GB within the two-hour grace
+/// One project's builds held the cache without pause and wrote 66 GB within the two-hour grace
 /// window, so the cache stayed far over its limit. Over the limit, the window gives way:
 /// only what a build stored in the last minutes and what a target links to stay.
 #[test]

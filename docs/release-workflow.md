@@ -211,5 +211,4 @@ an existing source-owned release description or change its artifacts.
 
 The website is a separate deployment. Respect any owner preview hold. Workflow
 configuration changes can ship independently without publishing held site
-content. See [installation gates](release-installation.md) and the KYB
-`release-playbook`, `release-installation-gates` and `mitts-release-runbook`.
+content. See [installation gates](release-installation.md).
