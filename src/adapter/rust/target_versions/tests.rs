@@ -152,6 +152,15 @@ fn what_cargo_built_into_the_same_target_stays() {
     assert!(deps.join(format!("librand-{K1}.rlib")).exists());
 }
 
+fn out(name: String) -> CachedOutput {
+    CachedOutput {
+        relative_path: PathBuf::from(name),
+        cas_hash: String::new(),
+        file_size: 0,
+        executable: false,
+    }
+}
+
 #[test]
 fn nothing_is_removed_while_another_process_holds_the_target() {
     let dir = tempfile::tempdir().unwrap();
@@ -161,18 +170,12 @@ fn nothing_is_removed_while_another_process_holds_the_target() {
         &deps,
         &[format!("libx-{K1}.rlib"), format!("libx-{K2}.rlib")],
     );
-    let out = |name: String| CachedOutput {
-        relative_path: PathBuf::from(name),
-        cas_hash: String::new(),
-        file_size: 0,
-        executable: false,
-    };
 
     // Another process (a second open of the lock file) holds the target.
     let other = FileLock::acquire_shared(&target.join(RUN_LOCK)).unwrap();
-    hold(&target);
+    let build = begin(&target, false);
     note(&target, false, &[out(format!("libx-{K2}.rlib"))]);
-    assert_eq!(prune_after_build(&target, false), 0);
+    assert_eq!(build.end(), 0);
     assert!(
         deps.join(format!("libx-{K1}.rlib")).exists(),
         "kept while held"
@@ -180,9 +183,58 @@ fn nothing_is_removed_while_another_process_holds_the_target() {
 
     // Once it is gone, the next build removes the old version.
     drop(other);
+    let build = begin(&target, false);
     note(&target, false, &[out(format!("libx-{K2}.rlib"))]);
-    assert!(prune_after_build(&target, false) > 0);
+    assert!(build.end() > 0);
     assert!(!deps.join(format!("libx-{K1}.rlib")).exists());
     assert!(deps.join(format!("libx-{K2}.rlib")).exists());
+    release_all();
+}
+
+#[test]
+fn builds_of_one_process_leave_each_others_files_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    let deps = super::super::split_debuginfo::deps_dir(&target, false);
+    files(
+        &deps,
+        &[
+            format!("app-{K1}.rmeta"),
+            format!("app-{K2}"),
+            format!("app-{K3}"),
+        ],
+    );
+    // Two builds run at once in one process: `check` uses K1, `test` uses K2 (and runs it
+    // after its build). K3 is an older test executable.
+    let check = begin(&target, false);
+    let test = begin(&target, false);
+    note(&target, false, &[out(format!("app-{K1}.rmeta"))]);
+    assert_eq!(check.end(), 0, "the test build is still running");
+    note(&target, false, &[out(format!("app-{K2}"))]);
+    test.end();
+
+    assert!(deps.join(format!("app-{K1}.rmeta")).exists(), "check's");
+    assert!(
+        deps.join(format!("app-{K2}")).exists(),
+        "the test executable"
+    );
+    assert!(!deps.join(format!("app-{K3}")).exists(), "the older one");
+    release_all();
+}
+
+#[test]
+fn a_build_that_fails_early_does_not_keep_the_next_from_cleaning() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    let deps = super::super::split_debuginfo::deps_dir(&target, false);
+    files(
+        &deps,
+        &[format!("liby-{K1}.rlib"), format!("liby-{K2}.rlib")],
+    );
+    drop(begin(&target, false));
+    let build = begin(&target, false);
+    note(&target, false, &[out(format!("liby-{K2}.rlib"))]);
+    assert!(build.end() > 0);
+    assert!(!deps.join(format!("liby-{K1}.rlib")).exists());
     release_all();
 }
