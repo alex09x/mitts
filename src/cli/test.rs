@@ -429,6 +429,8 @@ pub fn handle_test(args: &TestArgs) -> i32 {
             }
         }
     }
+    // The tests have run: other builds may clean the target again.
+    crate::adapter::rust::target_versions::release(&plan.target_directory);
 
     if std::env::var_os("MITTS_TIMINGS").is_some() || args.verbose > 0 {
         crate::core::metrics::print_timings(

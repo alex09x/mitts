@@ -23,11 +23,13 @@
 //! entry) are left alone. The rustc sessions in `mitts-incremental` follow the same rule
 //! ([`sessions`]).
 //!
-//! A process that builds into a target holds it shared until it exits (`mitts run` lets go
-//! when the program starts): it may still run a test executable another build replaces.
-//! Removal happens only when no other process holds the target and no other build of the same
-//! process is still running; if one is, the build that ends last removes what is left. A
-//! process never removes a file it used itself (its tests run after the build).
+//! A process holds the target shared while it builds into it and, for `mitts test`, until its
+//! test executables have run ([`release`]): another build must not remove one of them in the
+//! meantime. The hold is a lock file in the target directory, so it is not kept longer: on
+//! Windows an open file keeps the directory from being removed. Removal happens only when no
+//! other process holds the target and no other build of the same process is still running; if
+//! one is, the build that ends last removes what is left. A process never removes a file it
+//! used itself.
 
 mod sessions;
 
@@ -55,6 +57,8 @@ struct Held {
     lock: Option<FileLock>,
     /// Builds of this process into the target that have begun and not ended.
     active: usize,
+    /// Ended builds whose executables this process runs now (`mitts test`), until [`release`].
+    runs: usize,
     /// The rustc sessions directory and its sessions when the first of them began.
     sessions: Option<(PathBuf, sessions::Snapshot)>,
 }
@@ -77,10 +81,11 @@ pub struct Build {
 }
 
 impl Build {
-    /// See [`prune_after_build`]. The bytes freed.
-    pub fn end(mut self) -> u64 {
+    /// See [`prune_after_build`]; `keep_hold` when the process runs what it built next
+    /// (`mitts test`), until [`release`]. The bytes freed.
+    pub fn end(mut self, keep_hold: bool) -> u64 {
         self.ended = true;
-        prune_after_build(&self.target_dir)
+        prune_after_build(&self.target_dir, keep_hold)
     }
 }
 
@@ -91,12 +96,15 @@ impl Drop for Build {
         }
         if let Some(held) = TARGETS.lock().unwrap().get_mut(&self.target_dir) {
             held.active = held.active.saturating_sub(1);
+            if held.active == 0 && held.runs == 0 {
+                held.lock = None;
+            }
         }
     }
 }
 
-/// At the start of a build into `target_dir`: holds it until the process exits, and notes
-/// its rustc sessions to tell afterwards which ones the builds wrote.
+/// At the start of a build into `target_dir`: holds it, and notes its rustc sessions to tell
+/// afterwards which ones the builds wrote.
 pub fn begin(target_dir: &Path, release: bool) -> Build {
     start(target_dir, release);
     Build {
@@ -119,10 +127,14 @@ fn start(target_dir: &Path, release: bool) {
     held.active += 1;
 }
 
-/// Lets go of every target this process holds (`mitts run`, before the program starts).
-pub fn release_all() {
-    for held in TARGETS.lock().unwrap().values_mut() {
-        held.lock = None;
+/// Lets go of `target_dir` once the executables of a `mitts test` have run, unless a build of
+/// this process is still running into it.
+pub fn release(target_dir: &Path) {
+    if let Some(held) = TARGETS.lock().unwrap().get_mut(target_dir) {
+        held.runs = held.runs.saturating_sub(1);
+        if held.active == 0 && held.runs == 0 {
+            held.lock = None;
+        }
     }
 }
 
@@ -175,12 +187,15 @@ fn key(stem: &str) -> &str {
 /// After a build into `target_dir`: when it is the last build of this process into the
 /// target and no other process holds it, removes the other versions of the files this
 /// process used and the rustc sessions its compiles replaced. The bytes freed.
-fn prune_after_build(target_dir: &Path) -> u64 {
+fn prune_after_build(target_dir: &Path, keep_hold: bool) -> u64 {
     let mut targets = TARGETS.lock().unwrap();
     let Some(held) = targets.get_mut(target_dir) else {
         return 0;
     };
     held.active = held.active.saturating_sub(1);
+    if keep_hold {
+        held.runs += 1;
+    }
     if held.active > 0 {
         return 0;
     }
@@ -209,7 +224,9 @@ fn prune_after_build(target_dir: &Path) -> u64 {
         }
     }
     drop(alone);
-    held.lock = shared_hold(target_dir);
+    if held.runs > 0 {
+        held.lock = shared_hold(target_dir);
+    }
     freed
 }
 

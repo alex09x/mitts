@@ -175,7 +175,7 @@ fn nothing_is_removed_while_another_process_holds_the_target() {
     let other = FileLock::acquire_shared(&target.join(RUN_LOCK)).unwrap();
     let build = begin(&target, false);
     note(&target, false, &[out(format!("libx-{K2}.rlib"))]);
-    assert_eq!(build.end(), 0);
+    assert_eq!(build.end(false), 0);
     assert!(
         deps.join(format!("libx-{K1}.rlib")).exists(),
         "kept while held"
@@ -185,10 +185,9 @@ fn nothing_is_removed_while_another_process_holds_the_target() {
     drop(other);
     let build = begin(&target, false);
     note(&target, false, &[out(format!("libx-{K2}.rlib"))]);
-    assert!(build.end() > 0);
+    assert!(build.end(false) > 0);
     assert!(!deps.join(format!("libx-{K1}.rlib")).exists());
     assert!(deps.join(format!("libx-{K2}.rlib")).exists());
-    release_all();
 }
 
 #[test]
@@ -209,9 +208,9 @@ fn builds_of_one_process_leave_each_others_files_alone() {
     let check = begin(&target, false);
     let test = begin(&target, false);
     note(&target, false, &[out(format!("app-{K1}.rmeta"))]);
-    assert_eq!(check.end(), 0, "the test build is still running");
+    assert_eq!(check.end(false), 0, "the test build is still running");
     note(&target, false, &[out(format!("app-{K2}"))]);
-    test.end();
+    test.end(false);
 
     assert!(deps.join(format!("app-{K1}.rmeta")).exists(), "check's");
     assert!(
@@ -219,7 +218,6 @@ fn builds_of_one_process_leave_each_others_files_alone() {
         "the test executable"
     );
     assert!(!deps.join(format!("app-{K3}")).exists(), "the older one");
-    release_all();
 }
 
 #[test]
@@ -234,7 +232,33 @@ fn a_build_that_fails_early_does_not_keep_the_next_from_cleaning() {
     drop(begin(&target, false));
     let build = begin(&target, false);
     note(&target, false, &[out(format!("liby-{K2}.rlib"))]);
-    assert!(build.end() > 0);
+    assert!(build.end(false) > 0);
     assert!(!deps.join(format!("liby-{K1}.rlib")).exists());
-    release_all();
+}
+
+/// Whether another process could take the target alone now.
+fn free(target: &Path) -> bool {
+    FileLock::try_acquire_exclusive(&target.join(RUN_LOCK))
+        .unwrap()
+        .is_some()
+}
+
+#[test]
+fn the_hold_lasts_through_the_tests_and_no_longer() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    fs::create_dir_all(&target).unwrap();
+
+    let build = begin(&target, false);
+    assert!(!free(&target), "held while building");
+    build.end(false);
+    assert!(free(&target), "a plain build lets go when it ends");
+
+    let test = begin(&target, false);
+    test.end(true);
+    assert!(!free(&target), "held while the test executables run");
+    release(&target);
+    assert!(free(&target), "and let go after them");
+    // Nothing of this process stays open in the target (Windows could not remove it).
+    fs::remove_dir_all(&target).unwrap();
 }

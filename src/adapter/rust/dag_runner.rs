@@ -289,7 +289,8 @@ pub fn run_native_dag_build(
     if let Some(store) = member_store {
         store.prune_after_build(&format!("{:?}", opt.mode));
     }
-    target_build.end();
+    // `mitts test` runs the executables it built next: it keeps the target held until then.
+    target_build.end(opt.mode == super::types::BuildMode::Test);
 
     explanation.manifest_snapshot.verify_fresh()?;
     let _ = target_index.lock().unwrap().save(&target_dir, profile_name);
