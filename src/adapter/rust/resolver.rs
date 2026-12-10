@@ -387,7 +387,9 @@ impl NativeResolver {
                     }
                 }
             }
-            let local_names: HashSet<String> = path_deps.iter().map(|(n, _)| n.clone()).collect();
+            // The members: a dependency without `path` names one of them only if its version
+            // fits; otherwise it is a published namesake, resolved in its registry.
+            let local_packages: Vec<(String, String)> = path_deps.clone();
             let mut seen_path_dirs: HashSet<PathBuf> = HashSet::new();
             let mut i = 0;
             while i < manifests.len() {
@@ -426,8 +428,20 @@ impl NativeResolver {
                                     path_deps.push((name.clone(), ver));
                                     let canon =
                                         dep_dir.canonicalize().unwrap_or_else(|_| dep_dir.clone());
+                                    // A member's path dependency inside the workspace is
+                                    // a member too, dev-dependencies included (parking_lot's
+                                    // lock_api, which no `members` list names).
+                                    let dep_is_member = is_member
+                                        && toml.workspace.as_ref().is_some_and(|ws| {
+                                            super::workspace_glob::path_dependency_is_member(
+                                                manifest_dir,
+                                                &ws.exclude,
+                                                &ws.members,
+                                                &dep_dir,
+                                            )
+                                        });
                                     if seen_path_dirs.insert(canon) {
-                                        manifests.push((dep_dir, dt, false));
+                                        manifests.push((dep_dir, dt, dep_is_member));
                                     }
                                 }
                             }
@@ -441,14 +455,22 @@ impl NativeResolver {
                         }
                         TomlDependency::Simple(req) => {
                             m_dep_list.push(DepSpec::registry(dep_name.clone(), Some(req.clone())));
-                            if !local_names.contains(dep_name) {
+                            if !member_deps::path_package_takes(
+                                &local_packages,
+                                dep_name,
+                                Some(req),
+                            ) {
                                 remote_deps.push(ManifestDirectDep::crates_io(dep_name, req));
                             }
                         }
                         TomlDependency::Detailed(d) => {
                             let pkg = d.package_name.as_ref().unwrap_or(dep_name).clone();
                             m_dep_list.push(DepSpec::registry(pkg.clone(), d.version.clone()));
-                            if !local_names.contains(&pkg) {
+                            if !member_deps::path_package_takes(
+                                &local_packages,
+                                &pkg,
+                                d.version.as_deref(),
+                            ) {
                                 remote_deps.push(ManifestDirectDep {
                                     name: pkg,
                                     req: d.version.clone().unwrap_or_else(|| "*".to_string()),

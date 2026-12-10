@@ -92,6 +92,7 @@ pub mod registry_config;
 mod registry_copy_manifest;
 pub mod resolve_graph;
 pub mod resolver;
+pub mod runtime_library_path;
 pub mod rust_version;
 pub mod single_flight;
 pub mod source_lookup;
