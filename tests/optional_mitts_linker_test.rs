@@ -21,6 +21,21 @@ fn success(output: Output) -> Output {
     output
 }
 
+/// Runs a program this test has just copied. Another test thread may fork while the copy
+/// is still open for writing; its child holds that descriptor until it execs, and Linux
+/// refuses to run the file meanwhile (ETXTBSY).
+fn output_when_written(command: &mut Command) -> Output {
+    for _ in 0..50 {
+        match command.output() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => return result.unwrap(),
+        }
+    }
+    command.output().unwrap()
+}
+
 #[test]
 fn build_run_and_test_show_the_optional_linker() {
     for action in ["build", "run", "test"] {
@@ -54,12 +69,12 @@ fn linker_setup_failure_closes_the_json_stream() {
         .join(format!("mitts{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(env!("CARGO_BIN_EXE_mitts"), &mitts).unwrap();
     for action in ["build", "run", "test"] {
-        let output = Command::new(&mitts)
-            .current_dir(dir.path())
-            .env("PATH", dir.path())
-            .args([action, "--linker=mitts", "--message-format=json"])
-            .output()
-            .unwrap();
+        let output = output_when_written(
+            Command::new(&mitts)
+                .current_dir(dir.path())
+                .env("PATH", dir.path())
+                .args([action, "--linker=mitts", "--message-format=json"]),
+        );
         assert_eq!(output.status.code(), Some(101));
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert_eq!(

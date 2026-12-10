@@ -585,7 +585,18 @@ impl NativeResolver {
                 Some((idx, list))
             })
             .collect();
+        let mut listed = vec![false; lock.packages.len()];
         for (idx, list) in qualified.into_iter().chain(git_lists) {
+            lock.packages[idx].dependencies = list;
+            listed[idx] = true;
+        }
+        // Registry packages: their entries were written before the path packages joined.
+        for idx in (0..lock.packages.len()).filter(|&i| !listed[i]) {
+            let list: Vec<String> = lock.packages[idx]
+                .dependencies
+                .iter()
+                .map(|entry| member_deps::qualify_remote_entry(entry, &lock.packages))
+                .collect();
             lock.packages[idx].dependencies = list;
         }
         lock.packages.sort_by(|a, b| a.name.cmp(&b.name));

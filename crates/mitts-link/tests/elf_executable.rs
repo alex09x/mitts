@@ -12,6 +12,8 @@
 
 #[path = "support/archive_edges.rs"]
 mod archive_edges;
+#[path = "support/extended_sections.rs"]
+mod extended_sections;
 #[path = "support/got_relocations.rs"]
 mod got_relocations;
 #[path = "support/incremental.rs"]

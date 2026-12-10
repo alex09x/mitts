@@ -151,7 +151,7 @@ pub(super) fn displacements(
         .map(|motion| {
             let symbol = object.symbols.get(motion.symbol)?;
             let section = object.sections.get(motion.section)?;
-            if usize::from(symbol.section) != motion.section || !eligible(symbol, section) {
+            if symbol.section as usize != motion.section || !eligible(symbol, section) {
                 return None;
             }
             i64::try_from(symbol.value)

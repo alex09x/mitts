@@ -10,7 +10,10 @@
 
 use crate::bytes::{string, u16_at, u32_at, u64_at, Result};
 
-use super::{Section, Symbol, ABS, STRTAB, UNDEF};
+use super::{Section, Symbol, ABS, STRTAB, UNDEF, XINDEX};
+
+/// STB_GNU_UNIQUE.
+const GNU_UNIQUE: u8 = 10;
 
 pub(super) struct Names(pub(super) Option<usize>);
 
@@ -28,9 +31,12 @@ impl Names {
     }
 }
 
+/// The symbols of `table`. `extended` is the `.symtab_shndx` section that holds the
+/// section index of each symbol whose `st_shndx` is SHN_XINDEX.
 pub(super) fn read_symbols<'a>(
     table: &Section<'a>,
     sections: &[Section<'a>],
+    extended: Option<&[u8]>,
     strings: &mut Names,
 ) -> Result<Vec<Symbol<'a>>> {
     let (entries, extra) = table.data.as_chunks::<24>();
@@ -49,20 +55,37 @@ pub(super) fn read_symbols<'a>(
     symbols
         .try_reserve_exact(entries.len().min(4096))
         .map_err(|error| error.to_string())?;
-    for entry in entries {
+    for (number, entry) in entries.iter().enumerate() {
         let info = entry[4];
+        let raw = u16_at(entry, 6)?;
+        let section = if raw == XINDEX {
+            extended
+                .and_then(|indices| u32_at(indices, 4 * number).ok())
+                .ok_or("missing extended section index")?
+        } else if u32::from(raw) == ABS & 0xffff {
+            ABS
+        } else {
+            u32::from(raw)
+        };
         let s = Symbol {
             name: strings.get(names, u32_at(entry, 0)?)?,
-            section: u16_at(entry, 6)?,
+            section,
             value: u64_at(entry, 8)?,
             size: u64_at(entry, 16)?,
-            binding: info >> 4,
+            // STB_GNU_UNIQUE, which GCC gives C++ inline variables and static members of
+            // templates (`std::piecewise_construct` in libFuzzer), links as STB_GLOBAL, as
+            // in LLD; their COMDAT groups keep one copy.
+            binding: match info >> 4 {
+                GNU_UNIQUE => 1,
+                binding => binding,
+            },
             visibility: entry[5] & 3,
             kind: info & 15,
         };
+        let reserved = raw != XINDEX && raw >= 0xff00;
         if s.section != UNDEF
             && s.section != ABS
-            && (s.section >= 0xff00 || usize::from(s.section) >= sections.len())
+            && (reserved || s.section as usize >= sections.len())
         {
             return Err(format!(
                 "unsupported section for symbol {}",
@@ -77,7 +100,7 @@ pub(super) fn read_symbols<'a>(
         }
         if s.kind == crate::tls::SYMBOL
             && s.section != UNDEF
-            && (s.section == ABS || !sections[usize::from(s.section)].thread_local())
+            && (s.section == ABS || !sections[s.section as usize].thread_local())
         {
             return Err(format!(
                 "TLS symbol {} is outside a TLS section",

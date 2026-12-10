@@ -164,7 +164,7 @@ impl SectionGraph {
         if symbol.section == ABS {
             return None;
         }
-        let section = usize::from(symbol.section);
+        let section = symbol.section as usize;
         symbols.objects[oid].sections[section]
             .allocated()
             .then(|| self.reference_target(oid, section))

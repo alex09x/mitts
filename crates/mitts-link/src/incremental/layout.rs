@@ -75,7 +75,7 @@ pub fn collect(
         .map(|(object, symbol)| {
             let symbol = &inputs.objects[object].symbols[symbol];
             let minimum = u32::try_from(symbol.value.checked_add(1)?).ok()?;
-            Some((object, usize::from(symbol.section), minimum))
+            Some((object, symbol.section as usize, minimum))
         })
         .collect::<Option<Vec<_>>>()?;
     let exported_sections = if image.padded_sections.is_empty() {
@@ -87,7 +87,7 @@ pub fn collect(
             .map(|&(object, symbol)| {
                 (
                     object,
-                    usize::from(inputs.objects[object].symbols[symbol].section),
+                    inputs.objects[object].symbols[symbol].section as usize,
                 )
             })
             .collect::<BTreeSet<_>>()
@@ -98,7 +98,7 @@ pub fn collect(
                 if object != candidate.object {
                     return false;
                 }
-                let section = usize::from(inputs.objects[object].symbols[symbol].section);
+                let section = inputs.objects[object].symbols[symbol].section as usize;
                 section == candidate.elastic || section == candidate.moved
             })
             && !strict_minimums.iter().any(|&(object, section, _)| {

@@ -13,6 +13,42 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+/// GCC gives a C++ inline variable STB_GNU_UNIQUE in its own COMDAT group, as libFuzzer's
+/// `std::piecewise_construct`; it links as a global defined once.
+#[test]
+fn links_gnu_unique_symbols_from_comdat_groups() {
+    let dir = Temp::new();
+    let start = dir.assemble(
+        "entry",
+        r#"
+        .globl _start
+        _start:
+            mov answer(%rip),%edi
+            mov $60,%eax
+            syscall
+        "#,
+    );
+    let provider = |name| {
+        dir.assemble(
+            name,
+            r#"
+            .weak answer
+            .section .rodata.answer,"aG",@progbits,answer,comdat
+            .type answer,@gnu_unique_object
+            .size answer,4
+            answer: .long 42
+        "#,
+        )
+    };
+    let first = provider("first");
+    let second = provider("second");
+    let symbols = ok(Command::new("readelf").arg("-sW").arg(&first));
+    assert!(String::from_utf8_lossy(&symbols.stdout).contains("UNIQUE"));
+    ok(&mut dir.link(&[start, first, second]));
+    let run = Command::new(dir.0.join("a.out")).output().unwrap();
+    assert_eq!(run.status.code(), Some(42));
+}
+
 #[test]
 fn keeps_one_comdat_group_and_only_indexes_its_unwind_ranges() {
     let dir = Temp::new();

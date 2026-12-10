@@ -98,8 +98,8 @@ pub fn link<'a>(
         }
         for &(object, symbol) in &exports.targets {
             let section = objects[object].symbols[symbol].section;
-            if section != ABS && objects[object].sections[usize::from(section)].allocated() {
-                graph.root_referenced(object, usize::from(section));
+            if section != ABS && objects[object].sections[section as usize].allocated() {
+                graph.root_referenced(object, section as usize);
             }
         }
         let live = graph.reachable(&symbols);
@@ -256,7 +256,7 @@ pub fn link<'a>(
                     let symbol = &objects[oid].symbols[sid];
                     names.observe(symbol.name);
                     let section = symbol.section;
-                    if let Some(section) = objects[oid].sections.get(usize::from(section)) {
+                    if let Some(section) = objects[oid].sections.get(section as usize) {
                         names.observe(section.name);
                     }
                 }
@@ -307,7 +307,7 @@ fn find_entry(
         .definition(name)
         .ok_or_else(|| format!("missing entry symbol {}", label(name)))?;
     let symbol = &objects[object].symbols[index];
-    let section = usize::from(symbol.section);
+    let section = symbol.section as usize;
     objects[object]
         .sections
         .get(section)
@@ -355,7 +355,7 @@ fn address(image: &Image, oid: usize, s: &Symbol<'_>) -> Result<u64> {
     if s.section == ABS {
         return Ok(s.value);
     }
-    let section = usize::from(s.section);
+    let section = s.section as usize;
     let position = image.sections[oid][section]
         .ok_or_else(|| format!("symbol {} is outside the load image", label(s.name)))?;
     if s.value > position.size {
