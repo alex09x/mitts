@@ -744,7 +744,7 @@ fn install_one(args: &InstallArgs, root: &Path, spec: &str) -> Result<()> {
         Some(d) => std::path::absolute(d)?,
         None => scratch("target")?,
     };
-    let exe = std::env::current_exe()?;
+    let exe = crate::core::process::own_executable()?;
     let mut cmd = Command::new(exe);
     cmd.arg("build")
         .args(crate::adapter::rust::cargo_config_cli::child_args())

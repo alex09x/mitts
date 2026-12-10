@@ -67,7 +67,7 @@ fn rerunnable_command(cmd: &Command, args: &[String]) -> String {
         .find(|(key, _)| *key == super::link_timing::REAL_LINKER_ENV)
         .and_then(|(_, value)| value)
         .map(|v| v.to_string_lossy().into_owned());
-    let wrapper = std::env::current_exe()
+    let wrapper = crate::core::process::own_executable()
         .ok()
         .map(|exe| format!("linker={}", exe.display()));
     let quote = crate::core::verbosity::shell_quote;

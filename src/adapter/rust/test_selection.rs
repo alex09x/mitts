@@ -38,6 +38,13 @@ pub fn has_target_selection(opt: &RustBuildOptions) -> bool {
             && (opt.test_all_examples || !opt.example_targets.is_empty()))
 }
 
+/// True when `mitts test` builds the selected packages' examples without running them:
+/// Cargo's default `test` selection compiles examples "to ensure they compile", into
+/// `<profile>/examples`, where tests may start them (once_cell's `reentrant_init` does).
+pub fn builds_examples_by_default(opt: &RustBuildOptions) -> bool {
+    opt.mode == super::types::BuildMode::Test && !opt.doc_only && !has_target_selection(opt)
+}
+
 /// Selects test targets like Cargo: selection options combine as a union and,
 /// without any, every test target is selected. `--doc` selects no test binaries.
 pub fn select_test_targets(targets: &mut Vec<DiscoveredTarget>, opt: &RustBuildOptions) {

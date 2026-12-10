@@ -299,7 +299,8 @@ pub(crate) fn execute_build_script_with_key(
     directives.links = pkg_toml.package.as_ref().and_then(|p| p.links.clone());
 
     // The values the script ran with: `[env]` of the invocation's configs, then the
-    // environment (hitmeup's `[env] LIBSQLITE3_FLAGS`, which libsqlite3-sys watches).
+    // environment (a workspace whose `[env]` sets `LIBSQLITE3_FLAGS`, which libsqlite3-sys
+    // watches).
     for var in &directives.rerun_if_env_changed {
         if let Some(val) = super::cargo_config::config_env_lookup(&env_dir, var) {
             directives.envs.insert(var.clone(), val);

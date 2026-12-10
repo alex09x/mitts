@@ -123,13 +123,14 @@ pub fn prune_plan_root_units(
         let lib_matches = selecting_examples
             || (!only_tests_sel
                 && (is_test_mode || opt.lib_only || (opt.bin_targets.is_empty() && !opt.all_bins)));
-        let example_matches = selecting_examples
-            && u.kind == "example"
-            && (opt.all_examples
-                || opt
-                    .example_targets
-                    .iter()
-                    .any(|name| name == &u.target_name));
+        let example_matches = u.kind == "example"
+            && ((selecting_examples
+                && (opt.all_examples
+                    || opt
+                        .example_targets
+                        .iter()
+                        .any(|name| name == &u.target_name)))
+                || super::test_selection::builds_examples_by_default(opt));
         let kind_matches = ((is_library_kind(&u.kind) || u.kind == "proc-macro") && lib_matches)
             || (u.kind == "bin" && bin_matches)
             || example_matches;

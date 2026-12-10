@@ -9,7 +9,7 @@
  */
 
 //! The project's own crates are built into its target directory, not the shared cache
-//! (hitmeup: 70 GB of its own test executables in the shared store within two hours).
+//! (one project put 70 GB of its own test executables into the shared store within two hours).
 //!
 //! - A workspace's library, binary and tests leave nothing in the shared store.
 //! - A build that changes nothing compiles nothing: it restores from the target's store.

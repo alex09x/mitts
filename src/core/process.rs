@@ -10,7 +10,28 @@
 
 //! Whether a process that left something behind (a staging directory, a lock) is gone.
 //! Only a definite "no such process" counts: anything uncertain (no permission to look)
-//! keeps the process alive, so its files are never removed under it.
+//! keeps the process alive, so its files are never removed under it. Also the path to start
+//! the running Mitts again by.
+
+use std::path::{Path, PathBuf};
+
+/// The running Mitts executable, to start again: as the linker wrapper, a subcommand or
+/// `CARGO`. On Linux `std::env::current_exe` reads `/proc/self/exe`, which ends in
+/// ` (deleted)` once the file was replaced, as an upgrade during a long build does; rustc
+/// then found no linker at that path. The executable now at the original path is used.
+pub fn own_executable() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(live_path)
+}
+
+fn live_path(exe: PathBuf) -> PathBuf {
+    match exe
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+    {
+        Some(live) if Path::new(live).is_file() => PathBuf::from(live),
+        _ => exe,
+    }
+}
 
 /// Whether no process with `pid` exists any more.
 #[cfg(unix)]
@@ -57,6 +78,19 @@ pub fn is_dead(_pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replaced_executable_is_started_from_its_original_path() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let installed = dir.path().join("mitts");
+        std::fs::write(&installed, "").unwrap();
+        let deleted = PathBuf::from(format!("{} (deleted)", installed.display()));
+        assert_eq!(live_path(deleted), installed);
+        // Nothing at the original path: the reported path stays, and fails as before.
+        let gone = PathBuf::from(format!("{} (deleted)", dir.path().join("old").display()));
+        assert_eq!(live_path(gone.clone()), gone);
+        assert_eq!(live_path(installed.clone()), installed);
+    }
 
     #[test]
     fn this_process_is_alive_and_a_finished_child_is_dead() {

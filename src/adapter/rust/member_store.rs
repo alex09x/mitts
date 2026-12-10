@@ -11,8 +11,8 @@
 //! The project's own crates are built into its target directory, not into the shared cache.
 //!
 //! Workspace members and path dependencies change with every edit: each build of them is a
-//! new version that no other build will ask for again (hitmeup: 70 GB of its own test
-//! executables in the shared store within two hours, one version per change and worktree).
+//! new version that no other build will ask for again (one project put 70 GB of its own test
+//! executables into the shared store within two hours, one version per change and worktree).
 //! So their outputs, build-script results and cache entries live in a store of the target
 //! directory (`<target>/<profile>/.mitts-store`), which keeps one version of each: after a
 //! build, the versions it replaced are removed. A build that changes nothing restores from
