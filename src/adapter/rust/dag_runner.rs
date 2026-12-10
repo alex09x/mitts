@@ -90,6 +90,9 @@ pub fn run_native_dag_build(
     let target_dir = explanation.target_directory.clone();
     fs::create_dir_all(&target_dir)?;
     let _ = fs::write(target_dir.join(".mitts-target"), "mitts-target-v1\n");
+    // Held while it builds (for `mitts test`, until its executables have run): another build
+    // must not remove what this one uses.
+    let target_build = super::target_versions::begin(&target_dir, opt.release);
 
     let profile_name = &crate::adapter::rust::profile::profile_dir(opt.release);
     let target_index = Arc::new(Mutex::new(crate::core::TargetArtifactIndex::load(
@@ -287,6 +290,8 @@ pub fn run_native_dag_build(
     if let Some(store) = member_store {
         store.prune_after_build(&format!("{:?}", opt.mode));
     }
+    // `mitts test` runs the executables it built next: it keeps the target held until then.
+    target_build.end(opt.mode == super::types::BuildMode::Test);
 
     explanation.manifest_snapshot.verify_fresh()?;
     let _ = target_index.lock().unwrap().save(&target_dir, profile_name);

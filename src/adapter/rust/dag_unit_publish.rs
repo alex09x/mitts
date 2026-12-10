@@ -236,6 +236,7 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
         }
     }
 
+    super::target_versions::note(ctx.target_dir, ctx.opt.release, &cached_outputs);
     // Dependents key on the bytes they compile against, not on the result key alone.
     if let Some(rk_map) = ctx.resolved_keys {
         let bound = bind_interface_digest(

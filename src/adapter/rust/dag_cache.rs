@@ -287,6 +287,8 @@ pub fn try_restore_from_cache_with_directives_and_purity(
             return refuse("split debug info (.pdb/.dwp/.dSYM) could not be restored");
         }
 
+        super::target_versions::note(ctx.target_dir, ctx.opt.release, &entry.outputs);
+        super::target_versions::note(ctx.target_dir, ctx.opt.release, &debuginfo_outputs);
         // A hit is a use: keeps the objects at the young end of the cache's LRU order.
         for out in entry
             .outputs

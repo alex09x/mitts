@@ -100,6 +100,7 @@ pub mod sparse_index;
 pub(crate) mod split_debuginfo;
 pub mod target_filter;
 mod target_validation;
+pub mod target_versions;
 pub mod test_selection;
 pub mod toolchain_probes;
 pub mod toolchain_select;
