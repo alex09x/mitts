@@ -392,6 +392,8 @@ pub fn handle_run(args: &RunArgs) -> i32 {
                 &plan,
                 opt.release,
             );
+            // A program may run for days; it must not keep other builds from cleaning target/.
+            crate::adapter::rust::target_versions::release_all();
             let status = cmd.status();
 
             match status {
