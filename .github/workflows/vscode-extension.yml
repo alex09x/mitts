@@ -1,5 +1,5 @@
-# Mitts Build — VS Code extension: test and package on every change, publish with each
-# Mitts release.
+# Mitts Build — VS Code extension: test and package on every change; with each Mitts
+# release, publish on Open VSX once that is set up.
 # Copyright (c) 2026 Alexander Panasenko
 # Contact: alex@prod.codes
 # Author: https://prod.codes/about/
@@ -11,10 +11,9 @@
 # is public, starts this workflow on the release tag with `version`; it publishes that
 # version only when the published GitHub release v<version> exists and both manifests name it.
 #
-# Publishing uses the Marketplace's trusted publishing for this repository, this file name
-# and the `vscode-marketplace` environment: no token exists. The environment requires the
-# owner's approval, so a release only queues the publish job until he approves it.
-# The `publish-open-vsx` job puts the same VSIX on Open VSX the same way (`open-vsx` environment).
+# Nothing is published on the Visual Studio Marketplace: every publish there was refused
+# from 2026-11-27 on (HTTP 429, "Concurrency" in namespace "VSID", a block on the account),
+# so the job was removed. The `publish-open-vsx` job puts the VSIX on Open VSX.
 name: VS Code extension
 
 on:
@@ -139,29 +138,6 @@ jobs:
           MITTS_IT_VSIX: ${{ runner.temp }}/vsix/${{ needs.package.outputs.vsix }}
         run: |
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:integration; else npm run test:integration; fi
-
-  publish:
-    if: github.event_name == 'workflow_dispatch'
-    needs: [package, os]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment: vscode-marketplace
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: vscode-extension
-          path: ${{ runner.temp }}/vsix
-      - name: Publish with trusted publishing
-        working-directory: ${{ runner.temp }}/vsix
-        env:
-          VSIX: ${{ needs.package.outputs.vsix }}
-        run: npx --yes @vscode/vsce@4.1.0 publish --oidc --packagePath "$VSIX"
 
   # The same VSIX on Open VSX, the registry of VSCodium, Cursor, Windsurf, Gitpod and
   # Eclipse Theia. Trusted publishing: Open VSX exchanges this workflow's OIDC token for a
