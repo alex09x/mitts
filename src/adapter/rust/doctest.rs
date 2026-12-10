@@ -17,7 +17,7 @@ use super::unit_env::compute_unit_rustc_env;
 use crate::adapter::RustAdapter;
 use crate::core::action::BuildPlan;
 use anyhow::Result;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A fully resolved `rustdoc --test` invocation for one library target.
@@ -70,11 +70,17 @@ pub fn plan_doctests(opt: &RustBuildOptions, plan: &BuildPlan) -> Result<Vec<Doc
         .collect();
 
     let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    // A proc-macro library is built for the host only; Cargo runs its doctests too
+    // (tracing-attributes, tokio-macros). One run per package.
     for lib in explanation.units.iter().filter(|u| {
         u.is_primary
-            && !u.for_host
-            && (super::planner_units::is_library_kind(&u.kind) || u.kind == "proc-macro")
+            && ((!u.for_host && super::planner_units::is_library_kind(&u.kind))
+                || u.kind == "proc-macro")
     }) {
+        if !seen.insert((lib.package_id.clone(), lib.package_name.clone())) {
+            continue;
+        }
         if let Some(inv) = doctest_for_lib(
             lib,
             &explanation.units,
@@ -124,7 +130,7 @@ pub fn doctest_for_lib(
         u.package_id == lib.package_id
             && (u.kind == "test" || u.kind == "custom-test")
             && u.target_name == unit_test_name
-            && !u.for_host
+            && (!u.for_host || is_proc_macro)
     });
     let dev_deps_resolved = unit_test.is_some();
     let deps_unit = unit_test

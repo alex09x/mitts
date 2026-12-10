@@ -53,7 +53,7 @@ pub fn build_planned_units(
                 }
             }
         }
-        if opt.all_examples {
+        if opt.all_examples || super::test_selection::builds_examples_by_default(opt) {
             targets.retain(|target| target.kind != "example" || is_primary || is_target_pkg);
         } else if opt.example_targets.is_empty() {
             targets.retain(|target| target.kind != "example");

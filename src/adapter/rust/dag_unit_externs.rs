@@ -257,7 +257,14 @@ pub fn resolve_extern_crates_with_target(
                 for alias in matched_aliases {
                     add_extern(&alias, &chosen_artifact);
                 }
-                if pkg_toml.has_direct_dep_named(pkg_name_only, dep_version) {
+                // A path dependency under the package's own name names the path package, not
+                // this registry or git one: walkdir-list has `walkdir = { path = ".." }` next to
+                // `walkdir2 = { package = "walkdir", version = "2" }`.
+                let name_is_path_package =
+                    dep_source.is_some() && unaliased_is_path(&pkg_toml, pkg_name_only);
+                if !name_is_path_package
+                    && pkg_toml.has_direct_dep_named(pkg_name_only, dep_version)
+                {
                     add_extern(dep_crate, &chosen_artifact);
                     if dep_crate != norm_pkg {
                         add_extern(&norm_pkg, &chosen_artifact);
@@ -268,4 +275,27 @@ pub fn resolve_extern_crates_with_target(
     }
 
     extern_crates
+}
+
+/// Whether the manifest depends on `name` under that name (not renamed) through `path`.
+fn unaliased_is_path(toml: &CargoToml, name: &str) -> bool {
+    let norm = name.replace('-', "_");
+    let mut tables = vec![
+        &toml.dependencies,
+        &toml.build_dependencies,
+        &toml.dev_dependencies,
+    ];
+    for spec in toml.target.values() {
+        tables.extend([
+            &spec.dependencies,
+            &spec.build_dependencies,
+            &spec.dev_dependencies,
+        ]);
+    }
+    tables.into_iter().flatten().any(|(alias, dep)| {
+        alias.replace('-', "_") == norm
+            && matches!(dep, TomlDependency::Detailed(d)
+                if d.path.is_some()
+                    && d.package_name.as_deref().is_none_or(|p| p.replace('-', "_") == norm))
+    })
 }

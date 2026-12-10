@@ -103,10 +103,37 @@ pub fn excluded(exclude: &[String], members: &[String], rel: &Path) -> bool {
     exclude.iter().any(under) && !members.iter().filter(|m| !is_pattern(m)).any(under)
 }
 
+/// Cargo's `find_path_deps`: in a workspace rooted at `root`, a member's path dependency
+/// whose directory lies under `root` and is not excluded is a member too, listed or not.
+pub fn path_dependency_is_member(
+    root: &Path,
+    exclude: &[String],
+    members: &[String],
+    dir: &Path,
+) -> bool {
+    let root = super::planner_paths::normalize_lexically(root);
+    let dir = super::planner_paths::normalize_lexically(dir);
+    dir.strip_prefix(&root)
+        .is_ok_and(|rel| !excluded(exclude, members, rel))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn path_dependencies_under_the_root_are_members_unless_excluded() {
+        let root = Path::new("/ws");
+        let none: [String; 0] = [];
+        let member = |dir: &str, exclude: &[String]| {
+            path_dependency_is_member(root, exclude, &none, Path::new(dir))
+        };
+        assert!(member("/ws/lock_api", &none));
+        assert!(member("/ws/./core/../core", &none));
+        assert!(!member("/elsewhere/lib", &none));
+        assert!(!member("/ws/benchmark", &["benchmark".to_string()]));
+    }
 
     #[test]
     fn patterns_match_like_cargos_glob() {

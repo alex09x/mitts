@@ -123,9 +123,39 @@ pub(super) fn qualify_remote_entry(entry: &str, packages: &[CargoLockPackage]) -
     }
 }
 
+/// Whether a dependency without `path` on `name` is taken by a path package of the lock
+/// rather than resolved in a registry: only when a path package of that name has a version
+/// the requirement accepts (or there is no usable requirement). walkdir-list depends on
+/// `walkdir = { path = ".." }` (3.1.0) and on `walkdir2 = { package = "walkdir", version = "2" }`;
+/// the second is the published 2.x, which Cargo locks next to the path package.
+pub(super) fn path_package_takes(
+    path_packages: &[(String, String)],
+    name: &str,
+    req: Option<&str>,
+) -> bool {
+    let req = req.and_then(|r| semver::VersionReq::parse(r).ok());
+    path_packages.iter().any(|(n, version)| {
+        n == name
+            && match (&req, semver::Version::parse(version)) {
+                (Some(req), Ok(version)) => req.matches(&version),
+                _ => true,
+            }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_registry_requirement_the_path_package_does_not_meet_goes_to_the_registry() {
+        let local = [("walkdir".to_string(), "3.1.0".to_string())];
+        assert!(!path_package_takes(&local, "walkdir", Some("2")));
+        assert!(path_package_takes(&local, "walkdir", Some("3")));
+        assert!(path_package_takes(&local, "walkdir", None));
+        assert!(path_package_takes(&local, "walkdir", Some("*")));
+        assert!(!path_package_takes(&local, "other", Some("1")));
+    }
 
     #[test]
     fn a_registry_entry_shared_with_a_path_package_gets_its_version() {

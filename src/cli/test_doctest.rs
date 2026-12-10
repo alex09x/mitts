@@ -78,6 +78,10 @@ pub fn doctest_command(rustdoc: &Path, inv: &DoctestInvocation, args: &TestArgs)
     for dir in &inv.search_dirs {
         cmd.arg("-L").arg(format!("dependency={}", dir.display()));
     }
+    // As Cargo does for a proc-macro target, rustc and rustdoc alike.
+    if crate_type == "proc-macro" {
+        cmd.arg("--extern").arg("proc_macro");
+    }
     for (name, path) in &inv.externs {
         cmd.arg("--extern")
             .arg(format!("{}={}", name, path.display()));
@@ -150,7 +154,11 @@ pub fn execute_doctests(
         if !args.quiet {
             println!("   Doc-tests {}", inv.crate_name);
         }
-        let status = match doctest_command(&rustdoc, &inv, args).status() {
+        let mut cmd = doctest_command(&rustdoc, &inv, args);
+        // rustdoc runs each doctest program it builds; like a test binary, it loads the
+        // libraries the build scripts found, through the same search path Cargo gives it.
+        crate::adapter::rust::runtime_library_path::apply(&mut cmd, plan, args.release);
+        let status = match cmd.status() {
             Ok(st) => st,
             Err(err) => {
                 eprintln!(
