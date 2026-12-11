@@ -71,8 +71,7 @@ sidecar_output="$source_root/target/mitts-link/release/mitts-link"
 if [[ "$target" == riscv64gc-unknown-linux-gnu ]]; then
     sidecar_output="$source_root/target/mitts-link/$target/release/mitts-link"
 fi
-if [[ "$target" == aarch64-apple-darwin || "$target" == x86_64-unknown-linux-gnu ||
-      "$target" == riscv64gc-unknown-linux-gnu ]]; then
+if [[ "$target" == aarch64-apple-darwin || "$target" == *-unknown-linux-gnu ]]; then
     # Build the standalone sidecar inside the same release environment and cache.
     link_before=$(lock_digest "$link_lock")
     "$builder" build --locked --release --native --bin mitts-link \

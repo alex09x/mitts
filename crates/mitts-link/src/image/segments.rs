@@ -8,7 +8,42 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use super::Image;
+use crate::bytes::{index, Result};
+use crate::object::{Section, NOBITS};
+
+use super::{align, Image, Placement, MAX_IMAGE_SIZE};
+
+pub(super) struct Segment {
+    pub(super) flags: u32,
+    pub(super) offset: u64,
+    pub(super) file_size: u64,
+    pub(super) mem_size: u64,
+}
+
+pub fn place_section(
+    cursor: u64,
+    base: u64,
+    section: &Section<'_>,
+    placement: &mut Option<Placement>,
+) -> Result<u64> {
+    let offset = align(cursor, section.align)?;
+    let end = offset
+        .checked_add(section.size)
+        .ok_or("ELF image size overflow")?;
+    if end > MAX_IMAGE_SIZE {
+        return Err("ELF memory image exceeds 2 GiB".into());
+    }
+    *placement = Some(Placement {
+        address: base + offset,
+        offset: if section.kind == NOBITS {
+            None
+        } else {
+            Some(index(offset)?)
+        },
+        size: section.size,
+    });
+    Ok(end)
+}
 
 impl Image {
     pub fn loader_writable(&self, offset: usize, size: usize) -> bool {

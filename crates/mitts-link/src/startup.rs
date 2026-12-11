@@ -176,6 +176,7 @@ impl Startup {
         base: u64,
         objects: &[Object<'_>],
         placements: &mut [Vec<Option<Placement>>],
+        fix_a53_843419: bool,
     ) -> Result<u64> {
         let ids: &[usize] = match location {
             Location::Code => &[INIT, FINI],
@@ -201,7 +202,11 @@ impl Startup {
             let start = cursor;
             for entry in &group.entries {
                 let input = &objects[entry.object].sections[entry.section];
-                let offset = align(cursor, input.align)?;
+                let offset = if fix_a53_843419 && input.flags & EXEC != 0 {
+                    crate::image::a53_code_start(cursor, input)?
+                } else {
+                    align(cursor, input.align)?
+                };
                 if is_array(id) && offset != cursor {
                     return Err(
                         "initialization array alignment would insert a null function pointer"

@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+mod aarch64_errata;
 mod padding;
 mod rust_metadata;
 mod section_headers;
@@ -20,11 +21,14 @@ use crate::pie::Pie;
 use crate::startup::{Location, Startup};
 use crate::tls::Tls;
 use crate::unwind::Unwind;
+pub(crate) use aarch64_errata::a53_code_start;
 pub(crate) use padding::{
     resizable, PaddedSection, PaddingBounds, PlacementOptions, ReflowCandidate,
 };
 use rust_metadata::RustMetadata;
 pub use section_headers::SectionHeaders;
+pub use segments::place_section;
+use segments::Segment;
 
 const STATIC_BASE: u64 = 0x400000;
 const MAX_FILE_SIZE: u64 = 512 * 1024 * 1024;
@@ -46,6 +50,7 @@ pub struct Image {
     pub(crate) reflow: Option<ReflowCandidate>,
     segments: Vec<Segment>,
     header: ElfHeader,
+    fix_a53_843419: bool,
     pub base: u64,
     pub got_offset: Option<usize>,
     got_size: u64,
@@ -54,13 +59,6 @@ pub struct Image {
     pub tls: Option<Tls>,
     pub rust_metadata: Option<RustMetadata>,
     pub bytes: Vec<u8>,
-}
-
-struct Segment {
-    flags: u32,
-    offset: u64,
-    file_size: u64,
-    mem_size: u64,
 }
 
 impl Image {
@@ -76,6 +74,7 @@ impl Image {
         let live = options.live;
         let header = options.header;
         let page = header.machine.page_alignment();
+        let fix_a53_843419 = options.fix_a53_843419;
         let mut padding = padding::Padding::new(objects, options);
         let mut placements: Vec<_> = objects
             .iter()
@@ -138,7 +137,14 @@ impl Image {
                         &mut placements[oid][sid],
                     )?;
                 }
-                cursor = startup.place(Location::Relro, cursor, base, objects, &mut placements)?;
+                cursor = startup.place(
+                    Location::Relro,
+                    cursor,
+                    base,
+                    objects,
+                    &mut placements,
+                    false,
+                )?;
                 cursor = align(cursor, page)?;
                 pie.finish_relro(cursor);
                 file_end = cursor;
@@ -146,8 +152,14 @@ impl Image {
             }
             if class == 2 {
                 let before = cursor;
-                cursor =
-                    startup.place(Location::Writable, cursor, base, objects, &mut placements)?;
+                cursor = startup.place(
+                    Location::Writable,
+                    cursor,
+                    base,
+                    objects,
+                    &mut placements,
+                    false,
+                )?;
                 if cursor != before {
                     file_end = cursor;
                     any = true;
@@ -156,9 +168,13 @@ impl Image {
             for (backed, entries) in [true, false].into_iter().zip(order) {
                 for (oid, sid) in entries {
                     any = true;
+                    let section = &objects[oid].sections[sid];
+                    if fix_a53_843419 && section.flags & EXEC != 0 {
+                        cursor = a53_code_start(cursor, section)?;
+                    }
                     cursor = padding.place(
                         (oid, sid),
-                        &objects[oid].sections[sid],
+                        section,
                         &mut placements[oid][sid],
                         base,
                         cursor,
@@ -171,7 +187,14 @@ impl Image {
             }
             padding.finish_segment();
             if class == 0 {
-                cursor = startup.place(Location::Code, cursor, base, objects, &mut placements)?;
+                cursor = startup.place(
+                    Location::Code,
+                    cursor,
+                    base,
+                    objects,
+                    &mut placements,
+                    fix_a53_843419,
+                )?;
                 file_end = cursor;
             }
             if class == 0 && plt_size != 0 {
@@ -245,6 +268,7 @@ impl Image {
             reflow: padding.reflow,
             segments,
             header,
+            fix_a53_843419,
             base,
             got_offset,
             got_size,
@@ -332,33 +356,11 @@ impl Image {
             }
             headers.write(b);
         }
+        if self.fix_a53_843419 {
+            self.verify_a53_layout()?;
+        }
         Ok(self.bytes)
     }
-}
-
-pub fn place_section(
-    cursor: u64,
-    base: u64,
-    section: &Section<'_>,
-    placement: &mut Option<Placement>,
-) -> Result<u64> {
-    let offset = align(cursor, section.align)?;
-    let end = offset
-        .checked_add(section.size)
-        .ok_or("ELF image size overflow")?;
-    if end > MAX_IMAGE_SIZE {
-        return Err("ELF memory image exceeds 2 GiB".into());
-    }
-    *placement = Some(Placement {
-        address: base + offset,
-        offset: if section.kind == NOBITS {
-            None
-        } else {
-            Some(index(offset)?)
-        },
-        size: section.size,
-    });
-    Ok(end)
 }
 
 fn relro_input(section: &Section<'_>) -> bool {

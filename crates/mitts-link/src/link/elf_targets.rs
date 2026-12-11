@@ -119,6 +119,7 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
         PlacementOptions {
             header,
             live: live.as_ref(),
+            fix_a53_843419: options.fix_a53_843419,
             ..PlacementOptions::default()
         },
         targets.got.size()?,

@@ -45,6 +45,7 @@ pub struct Options {
     pub incremental_state: Option<PathBuf>,
     pub incremental_history: bool,
     pub reserve_section_space: bool,
+    pub fix_a53_843419: bool,
 }
 
 pub struct SharedOptions {
@@ -76,6 +77,7 @@ impl Options {
         let mut flags = true;
         let mut machine = Machine::default();
         let mut no_relax = false;
+        let mut fix_a53_843419 = false;
         let mut gc_sections = false;
         let mut pie = false;
         let mut shared = false;
@@ -141,6 +143,8 @@ impl Options {
                 }
                 Some("-m") => machine = Machine::from_emulation(&value(&mut args, "-m")?)?,
                 Some("--no-relax") => no_relax = true,
+                Some("--fix-cortex-a53-843419") => fix_a53_843419 = true,
+                Some("--no-fix-cortex-a53-843419") => fix_a53_843419 = false,
                 Some("-z") => match value(&mut args, "-z")?.to_str() {
                     Some("relro") => relro = true,
                     Some("defs") => require_defined = true,
@@ -195,6 +199,9 @@ impl Options {
         }
         if no_relax && machine != Machine::RiscV64 {
             return Err("--no-relax requires RISC-V ELF emulation".into());
+        }
+        if fix_a53_843419 && machine != Machine::AArch64 {
+            return Err("--fix-cortex-a53-843419 requires AArch64 ELF emulation".into());
         }
         if machine != Machine::X86_64 && (incremental_state.is_some() || reserve_section_space) {
             return Err(format!(
@@ -278,6 +285,7 @@ impl Options {
             incremental_state,
             incremental_history,
             reserve_section_space,
+            fix_a53_843419,
         }))
     }
 }

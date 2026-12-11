@@ -10,6 +10,8 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "elf_static_targets/a53.rs"]
+mod a53;
 #[path = "elf_static_targets/target_pie.rs"]
 mod target_pie;
 

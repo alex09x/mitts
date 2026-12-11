@@ -19,6 +19,7 @@ const MAX_MOVABLE_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Default)]
 pub(crate) struct PlacementOptions<'a> {
     pub(crate) header: ElfHeader,
+    pub(crate) fix_a53_843419: bool,
     pub(crate) live: Option<&'a LiveSections>,
     pub(crate) record_standalone: Option<&'a [Option<usize>]>,
     pub(crate) reserve_standalone: Option<&'a [Option<usize>]>,

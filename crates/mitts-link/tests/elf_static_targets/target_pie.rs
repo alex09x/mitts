@@ -195,11 +195,6 @@ fn gcc_pie(target: Target, program: &str, extra_flags: &[&str]) {
         .arg(&temp.0)
         .args(extra_flags)
         .arg(&source);
-        if target.machine == 183 {
-            // The native test runs on Neoverse. The A53 linker workaround is
-            // outside the supported instruction transformations.
-            gcc.arg("-mno-fix-cortex-a53-843419");
-        }
         gcc
     };
     let version = driver().arg("-Wl,--version").output().unwrap();
