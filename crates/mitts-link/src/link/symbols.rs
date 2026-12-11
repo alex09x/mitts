@@ -117,22 +117,7 @@ impl<'a, 'b> LinkSymbols<'a, 'b> {
             if kind == tls::TPOFF32 {
                 return Err("local-exec TLS relocation is not valid in a shared library".into());
             }
-            if let LinkTarget::Defined(object, symbol) = target {
-                let definition = &self.objects[object].symbols[symbol];
-                if self.objects[object]
-                    .sections
-                    .get(definition.section as usize)
-                    .is_some_and(|section| !section.allocated() && section.name == b".rustc")
-                {
-                    return Err("relocation refers to non-loaded Rust metadata".into());
-                }
-                if definition.visibility == 0
-                    && self.objects[oid].symbols[sid].visibility == 0
-                    && self.exports.is_preemptible(object, symbol)
-                {
-                    target = LinkTarget::External(Binding::Export { object, symbol });
-                }
-            }
+            target = self.preemptible_target(oid, sid, target)?;
         }
         if is_tls && matches!(target, LinkTarget::WeakUndefined(_)) {
             return if kind == tls::GOTTPOFF {
@@ -180,11 +165,43 @@ impl<'a, 'b> LinkSymbols<'a, 'b> {
                 label(self.objects[oid].symbols[sid].name)
             ));
         }
-        Ok(if allow_runtime && !is_tls {
+        let target = if allow_runtime && !is_tls {
             self.runtime_weak_target(oid, sid, target)
         } else {
             target
-        })
+        };
+        if self.shared.is_some() {
+            self.preemptible_target(oid, sid, target)
+        } else {
+            Ok(target)
+        }
+    }
+
+    fn preemptible_target(
+        &self,
+        oid: usize,
+        sid: usize,
+        target: LinkTarget<'a>,
+    ) -> Result<LinkTarget<'a>> {
+        let LinkTarget::Defined(object, symbol) = target else {
+            return Ok(target);
+        };
+        let definition = &self.objects[object].symbols[symbol];
+        if self.objects[object]
+            .sections
+            .get(definition.section as usize)
+            .is_some_and(|section| !section.allocated() && section.name == b".rustc")
+        {
+            return Err("relocation refers to non-loaded Rust metadata".into());
+        }
+        if definition.visibility == 0
+            && self.objects[oid].symbols[sid].visibility == 0
+            && self.exports.is_preemptible(object, symbol)
+        {
+            Ok(LinkTarget::External(Binding::Export { object, symbol }))
+        } else {
+            Ok(target)
+        }
     }
 
     fn runtime_weak_target(

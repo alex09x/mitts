@@ -26,16 +26,18 @@ pub(super) struct Targets<'a> {
     pub loader_writes: usize,
     machine: Machine,
     pie: bool,
+    shared: bool,
 }
 
 impl<'a> Targets<'a> {
-    pub fn new(machine: Machine, pie: bool) -> Self {
+    pub fn new(machine: Machine, pie: bool, shared: bool) -> Self {
         Self {
             got: Got::default(),
             imports: Imports::for_machine(machine),
             loader_writes: 0,
             machine,
             pie,
+            shared,
         }
     }
 
@@ -78,6 +80,9 @@ impl<'a> Targets<'a> {
         rela: &Relocation,
     ) -> Result<LinkTarget<'a>> {
         let slot = got_slot(self.machine, rela.kind);
+        if self.shared && is_local_tls(self.machine, rela.kind) {
+            return Err("local-exec TLS relocation is not valid in a shared library".into());
+        }
         let needs_tls = slot.is_some_and(|kind| kind != SlotKind::Address)
             || is_local_tls(self.machine, rela.kind);
         let runtime = self.pie

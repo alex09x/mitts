@@ -50,7 +50,11 @@ fn riscv64_pie_binds_a_function_and_data_through_the_loader() {
         .globl answer
         .type answer,@function
     answer:
-        li a0, 10
+    .Loutside:
+        auipc t0, %got_pcrel_hi(outside)
+        ld t0, %pcrel_lo(.Loutside)(t0)
+        lw a0, 0(t0)
+        addi a0, a0, -1
         ret
         .data
         .globl outside
@@ -94,7 +98,10 @@ fn aarch64_pie_binds_a_function_and_data_through_the_loader() {
         .globl answer
         .type answer,%function
     answer:
-        mov w0, #10
+        adrp x1, :got:outside
+        ldr x1, [x1, :got_lo12:outside]
+        ldr w0, [x1]
+        sub w0, w0, #1
         ret
         .data
         .globl outside
@@ -216,7 +223,9 @@ fn link_pie(target: Target, loader: &str, entry: &str, library: &str) {
     let main = assemble(&temp.0, &target, "entry", entry);
     let member = assemble(&temp.0, &target, "library", library);
     let lib = temp.0.join("libfixture.so");
-    reference_dso(target.emulation, &member, &lib);
+    let export = temp.0.join("exports.map");
+    fs::write(&export, "{ global: answer; outside; local: *; };\n").unwrap();
+    link_dso(target.emulation, &member, &export, &lib);
     let format = if target.machine == 243 {
         "elf64-littleriscv"
     } else {
@@ -251,25 +260,19 @@ fn link_pie(target: Target, loader: &str, entry: &str, library: &str) {
     assert_eq!(result.status.code(), Some(42), "{result:?}");
 }
 
-fn reference_dso(emulation: &str, object: &Path, output: &Path) {
-    let result = Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "{result:?}");
-    let libdir = String::from_utf8(result.stdout).unwrap();
-    let lld = Path::new(libdir.trim()).join("../bin/rust-lld");
-    ok(Command::new(lld)
+fn link_dso(emulation: &str, object: &Path, export: &Path, output: &Path) {
+    ok(Command::new(env!("CARGO_BIN_EXE_mitts-link"))
         .args([
-            "-flavor",
-            "gnu",
             "-m",
             emulation,
             "-shared",
+            "--gc-sections",
             "-soname",
             "libfixture.so",
-            "-o",
+            "--version-script",
         ])
+        .arg(export)
+        .arg("-o")
         .arg(output)
         .arg(object));
 }

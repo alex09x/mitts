@@ -18,7 +18,7 @@ use crate::gc::{LiveSections, SectionGraph};
 use crate::image::{Image, PlacementOptions};
 use crate::imports::Exports;
 use crate::input::Inputs;
-use crate::object::{Object, Relocation};
+use crate::object::{Object, Relocation, ABS, PREINIT_ARRAY};
 use crate::options::Options;
 use crate::pie::Pie;
 use crate::startup::Startup;
@@ -30,10 +30,11 @@ use riscv::alignment::Alignment;
 
 pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
     let plan = &options.inputs;
-    let entry = options.entry.as_bytes();
+    let shared = options.shared.as_deref();
+    let entry = shared.is_none().then_some(options.entry.as_bytes());
     let interpreter = options.interpreter.as_deref();
-    let dynamic = interpreter.is_some();
-    let input = Inputs::select(plan, Some(entry), dynamic, false, false)?;
+    let dynamic = interpreter.is_some() || shared.is_some();
+    let input = Inputs::select(plan, entry, dynamic, false, shared.is_some())?;
     input.requirements.check_duplicates()?;
     let alignment = if plan.machine == Machine::RiscV64 {
         Alignment::plan(&input.objects, &input.names)?
@@ -43,9 +44,19 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
     let mut input = input;
     alignment.install(&mut input.objects)?;
     let objects = &input.objects;
-    let (oid, sid, section) = find_entry(objects, &input.requirements, entry)?;
+    let start = entry
+        .map(|name| find_entry(objects, &input.requirements, name))
+        .transpose()?;
+    if shared.is_some()
+        && objects
+            .iter()
+            .flat_map(|object| &object.sections)
+            .any(|section| section.allocated() && section.kind == PREINIT_ARRAY)
+    {
+        return Err("ELF preinitialization arrays require an executable".into());
+    }
     let header = objects.iter().zip(&input.names).try_fold(
-        objects[oid].header,
+        objects.first().ok_or("no selected ELF objects")?.header,
         |header, (object, name)| {
             header
                 .merge_flags(object.header)
@@ -53,16 +64,22 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
         },
     )?;
     let libraries = &input.libraries;
-    let exports = Exports::select(libraries, objects, &input.requirements, None)?;
-    let symbols = LinkSymbols::new(objects, libraries, &input.requirements, None, &exports)
-        .bind_weak_at_runtime(dynamic);
+    let exports = Exports::select(libraries, objects, &input.requirements, shared)?;
+    let symbols = LinkSymbols::new(objects, libraries, &input.requirements, shared, &exports)
+        .bind_weak_at_runtime(dynamic && shared.is_none());
     let mut startup = Startup::plan(objects, &input.requirements, dynamic)?;
     let mut unwind = Unwind::collect(objects, None)?;
     let live = if options.gc_sections {
-        let mut graph = SectionGraph::new(objects, Some((oid, section)));
+        let mut graph = SectionGraph::new(objects, start.map(|(oid, _, section)| (oid, section)));
         startup.add_roots(&mut graph, objects);
         if let Some(frames) = unwind.as_mut() {
             frames.add_gc_edges(&mut graph, &symbols)?;
+        }
+        for &(object, sid) in &exports.targets {
+            let section = objects[object].symbols[sid].section;
+            if section != ABS && objects[object].sections[section as usize].allocated() {
+                graph.root_referenced(object, section as usize);
+            }
         }
         let live = graph.reachable(&symbols);
         unwind = unwind.and_then(|frames| frames.retain_live(&live));
@@ -70,7 +87,7 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
     } else {
         None
     };
-    let mut targets = Targets::new(plan.machine, dynamic);
+    let mut targets = Targets::new(plan.machine, dynamic, shared.is_some());
     for (object, relocation) in relocations(objects, live.as_ref(), unwind.as_ref()) {
         targets
             .reserve(&symbols, libraries, object, &relocation)
@@ -78,14 +95,20 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
     }
     let mut pie = dynamic
         .then(|| {
-            let count = targets.loader_writes + targets.got.loader_relocation_count(objects, false);
-            let tables = targets.imports.tables(libraries, objects, &exports, None)?;
+            let count = targets.loader_writes
+                + targets
+                    .got
+                    .loader_relocation_count(objects, shared.is_some());
+            let soname = shared.and_then(|shared| shared.soname.as_deref());
+            let tables = targets
+                .imports
+                .tables(libraries, objects, &exports, soname)?;
             Pie::new(
                 interpreter,
                 count,
                 tables,
                 startup.tag_count(),
-                false,
+                shared.is_some() && targets.got.needs_static_tls(),
                 plan.machine,
             )
         })
@@ -115,7 +138,10 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
         pie.as_mut(),
     )?;
     targets.imports.write_plt(&mut image, &targets.got)?;
-    let entry_address = address(&image, oid, &objects[oid].symbols[sid])?;
+    let entry_address = start
+        .map(|(oid, sid, _)| address(&image, oid, &objects[oid].symbols[sid]))
+        .transpose()?
+        .unwrap_or(0);
     let relocate = Relocator {
         symbols: &symbols,
         targets: &targets,
