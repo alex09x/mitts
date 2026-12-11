@@ -106,14 +106,16 @@ tar -xzf "$temporary/$asset" -C "$temporary" "$exe" || fail "Archive does not co
 [ -f "$temporary/$exe" ] && [ ! -L "$temporary/$exe" ] || fail 'Release executable is not a regular file.'
 # Older releases for these targets can still be installed without the sidecar.
 sidecar=
-if [ "$target" = aarch64-apple-darwin ] || [ "$target" = x86_64-unknown-linux-gnu ]; then
-    members=$(tar -tzf "$temporary/$asset") || fail 'Cannot read the archive member list.'
-    if printf '%s\n' "$members" | grep -qx mitts-link; then
-        tar -xzf "$temporary/$asset" -C "$temporary" mitts-link || fail 'Archive does not contain mitts-link.'
-        [ -f "$temporary/mitts-link" ] && [ ! -L "$temporary/mitts-link" ] || fail 'Release sidecar is not a regular file.'
-        sidecar=mitts-link
-    fi
-fi
+case "$target" in
+    aarch64-apple-darwin|*-unknown-linux-gnu)
+        members=$(tar -tzf "$temporary/$asset") || fail 'Cannot read the archive member list.'
+        if printf '%s\n' "$members" | grep -qx mitts-link; then
+            tar -xzf "$temporary/$asset" -C "$temporary" mitts-link || fail 'Archive does not contain mitts-link.'
+            [ -f "$temporary/mitts-link" ] && [ ! -L "$temporary/mitts-link" ] || fail 'Release sidecar is not a regular file.'
+            sidecar=mitts-link
+        fi
+        ;;
+esac
 mkdir -p "$destination" || fail "Cannot create $destination"
 [ ! -d "$destination/$exe" ] || fail 'Install destination is a directory.'
 pending=$(mktemp "$destination/.mitts-install.XXXXXX") || fail 'Cannot stage the installation.'

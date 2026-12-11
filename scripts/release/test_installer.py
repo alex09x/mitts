@@ -186,10 +186,19 @@ class InstallerTests(unittest.TestCase):
         link = self.prefix / "bin/mitts-link"
         self.assertTrue(os.access(link, os.X_OK))
 
-    def test_linux_amd64_archive_installs_sidecar_beside_mitts(self):
-        self.archive("x86_64-unknown-linux-gnu", sidecar=True)
-        self.run_installer()
-        self.assertTrue(os.access(self.prefix / "bin/mitts-link", os.X_OK))
+    def test_linux_archives_install_sidecar_beside_mitts(self):
+        for arch, target in (
+            ("x86_64", "x86_64-unknown-linux-gnu"),
+            ("aarch64", "aarch64-unknown-linux-gnu"),
+            ("riscv64", "riscv64gc-unknown-linux-gnu"),
+        ):
+            with self.subTest(target=target):
+                self.platform("Linux", arch)
+                self.archive(target, sidecar=True)
+                self.run_installer()
+                link = self.prefix / "bin/mitts-link"
+                self.assertTrue(os.access(link, os.X_OK))
+                link.unlink()
 
     def test_bad_sidecar_aborts_before_replacing_mitts(self):
         self.platform("Darwin", "arm64")
@@ -383,6 +392,7 @@ def native_smoke(archive, tag):
         )
         if cross:
             case.platform("Linux", "riscv64")
+            case.env.setdefault("QEMU_LD_PREFIX", "/usr/riscv64-linux-gnu")
         else:
             (case.bin / "uname").unlink()
         archive = archive.resolve()
@@ -399,13 +409,19 @@ def native_smoke(archive, tag):
                     "Installed sidecar differs from archive"
                 )
                 subprocess.run(
-                    [str(link), "--version"], check=True, stdout=subprocess.DEVNULL
+                    [str(link), "--version"],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    env=case.env,
                 )
         assert installed.read_bytes() == original, (
             "Installed binary differs from archive"
         )
         subprocess.run(
-            [str(installed), "--help"], check=True, stdout=subprocess.DEVNULL
+            [str(installed), "--help"],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            env=case.env,
         )
         print(f"Native archive install passed: {archive.name}")
     finally:
