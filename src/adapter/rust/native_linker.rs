@@ -26,7 +26,8 @@ exec "${0%/*}/mitts-link-bin" --macho-arm64 "$@"
 #[derive(Clone, Copy, Debug)]
 enum Backend {
     MachO,
-    Elf,
+    ElfX86_64,
+    ElfRiscv64,
 }
 
 impl Backend {
@@ -34,16 +35,27 @@ impl Backend {
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             Ok(Self::MachO)
         } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            Ok(Self::Elf)
+            Ok(Self::ElfX86_64)
+        } else if cfg!(all(
+            target_os = "linux",
+            target_arch = "riscv64",
+            target_env = "gnu"
+        )) {
+            Ok(Self::ElfRiscv64)
         } else {
-            bail!("--linker=mitts supports only native Linux x86-64 GNU and Apple Silicon macOS builds")
+            bail!(
+                "--linker=mitts supports only native Linux x86-64 and RISC-V GNU or Apple Silicon macOS builds (host: {} {})",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            )
         }
     }
 
     fn target(self) -> &'static str {
         match self {
             Self::MachO => "aarch64-apple-darwin",
-            Self::Elf => "x86_64-unknown-linux-gnu",
+            Self::ElfX86_64 => "x86_64-unknown-linux-gnu",
+            Self::ElfRiscv64 => "riscv64gc-unknown-linux-gnu",
         }
     }
 }
@@ -93,7 +105,7 @@ impl NativeLinker {
         let source = find_sidecar()?;
         let driver = match backend {
             Backend::MachO => "/usr/bin/clang".to_owned(),
-            Backend::Elf => find_on_path("gcc")
+            Backend::ElfX86_64 | Backend::ElfRiscv64 => find_on_path("gcc")
                 .context("--linker=mitts requires GCC on PATH on Linux")?
                 .into_os_string()
                 .into_string()
@@ -102,7 +114,8 @@ impl NativeLinker {
         let directory = private_directory()?;
         let (binary, protocol) = match backend {
             Backend::MachO => ("mitts-link-bin", "macho-arm64-v1"),
-            Backend::Elf => ("ld.bfd", "elf-x86-64-v1"),
+            Backend::ElfX86_64 => ("ld.bfd", "elf-x86-64-v1"),
+            Backend::ElfRiscv64 => ("ld.bfd", "elf-riscv64-v1"),
         };
         let binary = directory.0.join(binary);
         // The file that rustc will actually run is the one hashed into the keys.
@@ -118,7 +131,7 @@ impl NativeLinker {
             }
         }
         let mut key = format!("{protocol}:{}", Sha256::digest_file(&binary)?);
-        if matches!(backend, Backend::Elf) {
+        if matches!(backend, Backend::ElfX86_64 | Backend::ElfRiscv64) {
             key.push_str(&format!(
                 ":gcc={driver:?}:{}",
                 Sha256::digest_file(Path::new(&driver))?
@@ -147,7 +160,7 @@ impl NativeLinker {
                 arg.push(self.directory.0.join(SIDECAR));
                 cmd.arg(arg);
             }
-            Backend::Elf => {
+            Backend::ElfX86_64 | Backend::ElfRiscv64 => {
                 // GCC searches -B for ld.bfd. Pick BFD explicitly to override
                 // rustc's default choice on toolchains bundled with rust-lld.
                 let mut prefix = OsString::from("-Clink-arg=-B");

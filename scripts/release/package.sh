@@ -67,12 +67,18 @@ sidecar=
 "$builder" build --release --native --bin mitts --manifest-path "$source_root/Cargo.toml" \
     --cache-dir "$cache" --target-dir "$source_root/target" ${target_args[@]+"${target_args[@]}"}
 [[ "$(lock_digest)" == "$lock_before" ]]
-if [[ "$target" == aarch64-apple-darwin || "$target" == x86_64-unknown-linux-gnu ]]; then
+sidecar_output="$source_root/target/mitts-link/release/mitts-link"
+if [[ "$target" == riscv64gc-unknown-linux-gnu ]]; then
+    sidecar_output="$source_root/target/mitts-link/$target/release/mitts-link"
+fi
+if [[ "$target" == aarch64-apple-darwin || "$target" == x86_64-unknown-linux-gnu ||
+      "$target" == riscv64gc-unknown-linux-gnu ]]; then
     # Build the standalone sidecar inside the same release environment and cache.
     link_before=$(lock_digest "$link_lock")
     "$builder" build --locked --release --native --bin mitts-link \
         --manifest-path "$source_root/crates/mitts-link/Cargo.toml" \
-        --cache-dir "$cache" --target-dir "$source_root/target/mitts-link"
+        --cache-dir "$cache" --target-dir "$source_root/target/mitts-link" \
+        ${target_args[@]+"${target_args[@]}"}
     [[ "$(lock_digest "$link_lock")" == "$link_before" ]]
     sidecar=mitts-link
 fi
@@ -83,7 +89,7 @@ cp "$built" "$stage/$exe"
 chmod u+w "$stage/$exe"
 binary="$stage/$exe"
 if [[ -n "$sidecar" ]]; then
-    cp "$source_root/target/mitts-link/release/$sidecar" "$stage/$sidecar"
+    cp "$sidecar_output" "$stage/$sidecar"
     chmod u+w "$stage/$sidecar"
 fi
 if [[ "$target" == *-windows-* ]]; then
@@ -107,7 +113,7 @@ version=$(${run[@]+"${run[@]}"} "$binary" --version)
 [[ "$version" == "mitts $package_version ($commit)" ]]
 link_version=
 if [[ -n "$sidecar" ]]; then
-    link_version=$("$stage/mitts-link" --version)
+    link_version=$(${run[@]+"${run[@]}"} "$stage/mitts-link" --version)
     [[ "$link_version" == mitts-link\ * ]]
 fi
 # Reject either checkout/home spelling, including canonical aliases on macOS.

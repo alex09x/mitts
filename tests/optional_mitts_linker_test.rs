@@ -86,6 +86,7 @@ fn linker_setup_failure_closes_the_json_stream() {
 
 #[cfg(not(any(
     all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "riscv64", target_env = "gnu"),
     all(target_os = "linux", target_arch = "x86_64")
 )))]
 #[test]
@@ -102,6 +103,7 @@ fn unsupported_hosts_reject_the_opt_in() {
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "riscv64", target_env = "gnu"),
     all(target_os = "linux", target_arch = "x86_64")
 ))]
 mod native {
@@ -179,6 +181,7 @@ mod native {
                 .env_remove("RUSTFLAGS")
                 .env_remove("CARGO_BUILD_TARGET")
                 .env_remove("CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER")
+                .env_remove("CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_LINKER")
                 .env_remove("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER");
             command
         }
