@@ -73,7 +73,7 @@ impl<'a> Targets<'a> {
         Ok(())
     }
 
-    fn symbol(
+    pub(super) fn symbol(
         &self,
         symbols: &LinkSymbols<'a, '_>,
         object: usize,

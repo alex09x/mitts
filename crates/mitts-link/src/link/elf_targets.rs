@@ -148,6 +148,13 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
         targets: &targets,
         alignment: &alignment,
     };
+    if dynamic && plan.machine == Machine::RiscV64 {
+        riscv::arithmetic::validate(
+            &relocate,
+            || relocations(objects, live.as_ref(), unwind.as_ref()),
+            &input.names,
+        )?;
+    }
     let mut high_parts = riscv::HighParts::default();
     if plan.machine == Machine::RiscV64 {
         for (object, rela) in relocations(objects, live.as_ref(), unwind.as_ref())

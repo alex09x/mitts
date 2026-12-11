@@ -9,6 +9,7 @@
  */
 
 pub(super) mod alignment;
+pub(super) mod arithmetic;
 
 use std::collections::HashMap;
 
