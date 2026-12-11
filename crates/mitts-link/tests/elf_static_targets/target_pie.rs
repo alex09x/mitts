@@ -107,22 +107,61 @@ fn aarch64_pie_binds_a_function_and_data_through_the_loader() {
 
 #[test]
 fn gcc_links_a_riscv64_pie_with_the_system_startup() {
-    gcc_pie(RISCV64);
+    gcc_pie(RISCV64, "int main(void) { return 42; }\n", &[]);
 }
 
 #[test]
 fn gcc_links_an_aarch64_pie_with_the_system_startup() {
-    gcc_pie(ARM64);
+    gcc_pie(ARM64, "int main(void) { return 42; }\n", &[]);
 }
 
-fn gcc_pie(target: Target) {
+const TLS_PROGRAM: &str = r#"
+#include <pthread.h>
+#include <stdint.h>
+
+__thread int number = 21;
+
+static void *worker(void *unused) {
+    (void)unused;
+    number += 21;
+    return (void *)(intptr_t)number;
+}
+
+int main(void) {
+    pthread_t thread;
+    void *result = 0;
+    if (pthread_create(&thread, 0, worker, 0) || pthread_join(thread, &result))
+        return 1;
+    return number == 21 ? (int)(intptr_t)result : 2;
+}
+"#;
+
+#[test]
+fn gcc_riscv64_general_dynamic_tls_is_independent_per_thread() {
+    gcc_pie(
+        RISCV64,
+        TLS_PROGRAM,
+        &["-fPIC", "-ftls-model=global-dynamic", "-pthread"],
+    );
+}
+
+#[test]
+fn gcc_aarch64_tls_descriptors_are_independent_per_thread() {
+    gcc_pie(
+        ARM64,
+        TLS_PROGRAM,
+        &["-fPIC", "-ftls-model=global-dynamic", "-pthread"],
+    );
+}
+
+fn gcc_pie(target: Target, program: &str, extra_flags: &[&str]) {
     if !target.native {
         return;
     }
     let temp = Temp::new();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_mitts-link"), temp.0.join("ld.bfd")).unwrap();
     let source = temp.0.join("fixture.c");
-    fs::write(&source, "int main(void) { return 42; }\n").unwrap();
+    fs::write(&source, program).unwrap();
     let driver = || {
         let mut gcc = Command::new("gcc");
         gcc.args([
@@ -133,6 +172,7 @@ fn gcc_pie(target: Target) {
             "-B",
         ])
         .arg(&temp.0)
+        .args(extra_flags)
         .arg(&source);
         if target.machine == 183 {
             // The native test runs on Neoverse. The A53 linker workaround is

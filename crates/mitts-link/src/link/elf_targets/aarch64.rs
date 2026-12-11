@@ -34,9 +34,27 @@ const LDST64_ABS_LO12_NC: u32 = 286;
 const LDST128_ABS_LO12_NC: u32 = 299;
 const ADR_GOT_PAGE: u32 = 311;
 const LD64_GOT_LO12_NC: u32 = 312;
+const TLSDESC_ADR_PAGE21: u32 = 562;
+const TLSDESC_LD64_LO12: u32 = 563;
+const TLSDESC_ADD_LO12: u32 = 564;
+pub(super) const TLSDESC_CALL: u32 = 569;
 
 pub(super) fn uses_got(kind: u32) -> bool {
     matches!(kind, ADR_GOT_PAGE | LD64_GOT_LO12_NC)
+}
+
+pub(super) fn uses_tls_descriptor(kind: u32) -> bool {
+    matches!(
+        kind,
+        TLSDESC_ADR_PAGE21 | TLSDESC_LD64_LO12 | TLSDESC_ADD_LO12
+    )
+}
+
+pub(super) fn check_tls_call(bytes: &[u8]) -> Result<()> {
+    if crate::bytes::u32_at(bytes, 0)? & 0xffff_fc1f != 0xd63f_0000 {
+        return Err("R_AARCH64_TLSDESC_CALL requires BLR".into());
+    }
+    Ok(())
 }
 
 pub(super) fn is_call(kind: u32) -> bool {
@@ -71,7 +89,8 @@ pub(super) fn width(kind: u32) -> Result<usize> {
         ABS32 | PREL32 | LD_PREL_LO19 | ADR_PREL_LO21 | ADR_PREL_PG_HI21 | ADR_PREL_PG_HI21_NC
         | ADD_ABS_LO12_NC | LDST8_ABS_LO12_NC | TSTBR14 | CONDBR19 | JUMP26 | CALL26
         | LDST16_ABS_LO12_NC | LDST32_ABS_LO12_NC | LDST64_ABS_LO12_NC | LDST128_ABS_LO12_NC
-        | ADR_GOT_PAGE | LD64_GOT_LO12_NC => Ok(4),
+        | ADR_GOT_PAGE | LD64_GOT_LO12_NC | TLSDESC_ADR_PAGE21 | TLSDESC_LD64_LO12
+        | TLSDESC_ADD_LO12 | TLSDESC_CALL => Ok(4),
         _ => Err("unsupported AArch64 relocation".into()),
     }
 }
@@ -85,7 +104,7 @@ pub(super) fn apply(kind: u32, bytes: &mut [u8], target: i128, pc: i128) -> Resu
         CONDBR19 | LD_PREL_LO19 => branch(bytes, delta, 19, 5),
         TSTBR14 => branch(bytes, delta, 14, 5),
         ADR_PREL_LO21 => adr(bytes, signed(delta, 21)?),
-        ADR_PREL_PG_HI21 | ADR_PREL_PG_HI21_NC | ADR_GOT_PAGE => {
+        ADR_PREL_PG_HI21 | ADR_PREL_PG_HI21_NC | ADR_GOT_PAGE | TLSDESC_ADR_PAGE21 => {
             // ADRP uses 4 KiB pages even when the Linux loader uses 64 KiB.
             let pages = (target >> 12) - (pc >> 12);
             let value = if kind == ADR_PREL_PG_HI21_NC {
@@ -95,10 +114,10 @@ pub(super) fn apply(kind: u32, bytes: &mut [u8], target: i128, pc: i128) -> Resu
             };
             adr(bytes, value)
         }
-        ADD_ABS_LO12_NC | LDST8_ABS_LO12_NC => page_offset(bytes, target, 0),
+        ADD_ABS_LO12_NC | LDST8_ABS_LO12_NC | TLSDESC_ADD_LO12 => page_offset(bytes, target, 0),
         LDST16_ABS_LO12_NC => page_offset(bytes, target, 1),
         LDST32_ABS_LO12_NC => page_offset(bytes, target, 2),
-        LDST64_ABS_LO12_NC | LD64_GOT_LO12_NC => page_offset(bytes, target, 3),
+        LDST64_ABS_LO12_NC | LD64_GOT_LO12_NC | TLSDESC_LD64_LO12 => page_offset(bytes, target, 3),
         LDST128_ABS_LO12_NC => page_offset(bytes, target, 4),
         _ => Err("unsupported AArch64 relocation".into()),
     }

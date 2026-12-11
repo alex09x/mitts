@@ -46,10 +46,10 @@ impl<'a> Targets<'a> {
         oid: usize,
         rela: &Relocation,
     ) -> Result<()> {
-        let got = uses_got(self.machine, rela.kind);
+        let got = got_slot(self.machine, rela.kind);
         let call = self.pie && is_call(self.machine, rela.kind);
         let pointer = self.pie && rela.kind == self.machine.absolute_64();
-        if !(got || call || pointer) {
+        if !(got.is_some() || call || pointer) {
             return Ok(());
         }
         let target = self.symbol(symbols, oid, rela)?;
@@ -61,8 +61,8 @@ impl<'a> Targets<'a> {
                 self.got.reserve(SlotKind::Address, target, oid);
             }
         }
-        if got {
-            self.got.reserve(SlotKind::Address, target, oid);
+        if let Some(kind) = got {
+            self.got.reserve(kind, target, oid);
         } else if pointer
             && (matches!(target, LinkTarget::External(_)) || target.image_relative(symbols.objects))
         {
@@ -77,11 +77,13 @@ impl<'a> Targets<'a> {
         object: usize,
         rela: &Relocation,
     ) -> Result<LinkTarget<'a>> {
+        let slot = got_slot(self.machine, rela.kind);
+        let needs_tls = slot.is_some_and(|kind| kind != SlotKind::Address);
         let runtime = self.pie
-            && (uses_got(self.machine, rela.kind)
+            && (slot.is_some()
                 || is_call(self.machine, rela.kind)
                 || rela.kind == self.machine.absolute_64());
-        symbols.elf_target(object, rela.symbol, runtime)
+        symbols.elf_target(object, rela.symbol, runtime, needs_tls)
     }
 }
 
@@ -104,11 +106,8 @@ impl Relocator<'_, '_, '_> {
             return Ok(i128::from(gp) + i128::from(rela.addend));
         }
         let target = self.targets.symbol(self.symbols, object, rela)?;
-        if uses_got(self.targets.machine, rela.kind) {
-            let slot = self
-                .targets
-                .got
-                .slot_address(image, SlotKind::Address, target)?;
+        if let Some(kind) = got_slot(self.targets.machine, rela.kind) {
+            let slot = self.targets.got.slot_address(image, kind, target)?;
             return Ok(i128::from(slot) + i128::from(rela.addend));
         }
         if let LinkTarget::External(binding) = target {
@@ -160,6 +159,9 @@ impl Relocator<'_, '_, '_> {
             .and_then(|offset| offset.checked_add(start))
             .ok_or("relocation in a section without file bytes")?;
         let dest = range(file_start, width, image.bytes.len())?;
+        if machine == Machine::AArch64 && rela.kind == aarch64::TLSDESC_CALL {
+            return aarch64::check_tls_call(&image.bytes[dest]);
+        }
         if let Some(pie) = pie {
             if rela.kind == machine.absolute_64() {
                 let target = self.targets.symbol(self.symbols, object, rela)?;
@@ -217,11 +219,13 @@ pub(super) fn place(section_address: u64, rela: &Relocation) -> Result<i128> {
         .ok_or_else(|| "relocation place overflows".into())
 }
 
-fn uses_got(machine: Machine, kind: u32) -> bool {
+fn got_slot(machine: Machine, kind: u32) -> Option<SlotKind> {
     match machine {
-        Machine::RiscV64 => kind == riscv::GOT_HI20,
-        Machine::AArch64 => aarch64::uses_got(kind),
-        Machine::X86_64 => false,
+        Machine::RiscV64 if kind == riscv::GOT_HI20 => Some(SlotKind::Address),
+        Machine::RiscV64 if kind == riscv::TLS_GD_HI20 => Some(SlotKind::DynamicIndex),
+        Machine::AArch64 if aarch64::uses_got(kind) => Some(SlotKind::Address),
+        Machine::AArch64 if aarch64::uses_tls_descriptor(kind) => Some(SlotKind::TlsDescriptor),
+        _ => None,
     }
 }
 

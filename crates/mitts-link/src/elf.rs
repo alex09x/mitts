@@ -12,6 +12,8 @@ use std::ffi::OsStr;
 
 use crate::bytes::{u16_at, u32_at, Result};
 
+pub(crate) const AARCH64_TLSDESC: u32 = 1031;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u16)]
 pub enum Machine {
@@ -94,6 +96,39 @@ impl Machine {
             Self::X86_64 => 1,
             Self::AArch64 => 257,
             Self::RiscV64 => 2,
+        }
+    }
+
+    pub fn tls_module(self) -> u32 {
+        match self {
+            Self::X86_64 => crate::tls::DTPMOD64,
+            Self::AArch64 => 1028,
+            Self::RiscV64 => 7,
+        }
+    }
+
+    pub fn tls_dynamic_offset(self) -> u32 {
+        match self {
+            Self::X86_64 => crate::tls::DTPOFF64,
+            Self::AArch64 => 1029,
+            Self::RiscV64 => 9,
+        }
+    }
+
+    pub fn adjust_tls_dynamic_offset(self, offset: u64) -> u64 {
+        if self == Self::RiscV64 {
+            // RISC-V's DTV addresses point 0x800 bytes into each TLS block.
+            offset.wrapping_sub(0x800)
+        } else {
+            offset
+        }
+    }
+
+    pub fn loader_write_size(self, kind: u32) -> u64 {
+        if self == Self::AArch64 && kind == AARCH64_TLSDESC {
+            16
+        } else {
+            8
         }
     }
 

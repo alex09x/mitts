@@ -171,12 +171,16 @@ impl<'a, 'b> LinkSymbols<'a, 'b> {
         oid: usize,
         sid: usize,
         allow_runtime: bool,
+        needs_tls: bool,
     ) -> Result<LinkTarget<'a>> {
         let (target, is_tls) = self.resolve_for_relocation(oid, sid)?;
-        if is_tls {
-            return Err("TLS symbols are unsupported in this static link".into());
+        if is_tls != needs_tls {
+            return Err(format!(
+                "relocation has an incompatible TLS symbol type for {}",
+                label(self.objects[oid].symbols[sid].name)
+            ));
         }
-        Ok(if allow_runtime {
+        Ok(if allow_runtime && !is_tls {
             self.runtime_weak_target(oid, sid, target)
         } else {
             target

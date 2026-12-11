@@ -190,9 +190,9 @@ impl<'a> Pie<'a> {
         let Some((first, last)) = self.relocs.first().zip(self.relocs.last()) else {
             return Ok(());
         };
-        // Loader writes are eight bytes and are already sorted by address.
+        // Loader writes are sorted by address. A TLS descriptor is two words.
         let start = first.target;
-        let end = last.target + 8;
+        let end = last.target + self.machine.loader_write_size(last.kind);
         self.fixed_writes
             .retain(|&(fixed_start, fixed_end)| fixed_start < end && fixed_end > start);
         self.fixed_writes.sort_unstable_by_key(|&(start, _)| start);
@@ -200,14 +200,15 @@ impl<'a> Pie<'a> {
         let mut preceding_end = 0;
         for entry in &self.relocs {
             let start = entry.target;
-            while fixed.peek().is_some_and(|&&(offset, _)| offset < start + 8) {
+            let end = start + self.machine.loader_write_size(entry.kind);
+            while fixed.peek().is_some_and(|&&(offset, _)| offset < end) {
                 let &(_, end) = fixed.next().expect("peeked a pending write");
                 preceding_end = preceding_end.max(end);
             }
             if preceding_end > start {
                 return Err("relocation overlaps a PIE loader fixup".into());
             }
-            preceding_end = start + 8;
+            preceding_end = end;
         }
         Ok(())
     }
