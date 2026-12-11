@@ -13,6 +13,7 @@ mod rust_metadata;
 mod section_headers;
 
 use crate::bytes::{index, range, Result};
+use crate::elf::ElfHeader;
 use crate::object::{Object, Section, EXEC, NOBITS, WRITE};
 use crate::pie::Pie;
 use crate::startup::{Location, Startup};
@@ -25,7 +26,6 @@ use rust_metadata::RustMetadata;
 pub use section_headers::SectionHeaders;
 
 const STATIC_BASE: u64 = 0x400000;
-const PAGE: u64 = 4096;
 const MAX_FILE_SIZE: u64 = 512 * 1024 * 1024;
 const MAX_IMAGE_SIZE: u64 = 1 << 31;
 pub const EHDR: usize = 64;
@@ -44,6 +44,7 @@ pub struct Image {
     pub(crate) padded_sections: Vec<PaddedSection>,
     pub(crate) reflow: Option<ReflowCandidate>,
     segments: Vec<Segment>,
+    header: ElfHeader,
     pub base: u64,
     pub got_offset: Option<usize>,
     got_size: u64,
@@ -81,6 +82,8 @@ impl Image {
         startup: &mut Startup,
     ) -> Result<Self> {
         let live = options.live;
+        let header = options.header;
+        let page = header.machine.page_alignment();
         let mut padding = padding::Padding::new(objects, options);
         let mut placements: Vec<_> = objects
             .iter()
@@ -119,7 +122,7 @@ impl Image {
             + pie.as_deref().map_or(0, Pie::extra_headers);
         let mut end = (EHDR + PHDR * header_slots) as u64;
         for (class, (flags, order)) in [5, 4, 6].into_iter().zip(section_order).enumerate() {
-            let offset = if class == 0 { 0 } else { align(end, PAGE)? };
+            let offset = if class == 0 { 0 } else { align(end, page)? };
             let mut cursor = if class == 0 { end } else { offset };
             let mut file_end = cursor;
             let mut any = false;
@@ -144,7 +147,7 @@ impl Image {
                     )?;
                 }
                 cursor = startup.place(Location::Relro, cursor, base, objects, &mut placements)?;
-                cursor = align(cursor, PAGE)?;
+                cursor = align(cursor, page)?;
                 pie.finish_relro(cursor);
                 file_end = cursor;
                 any = true;
@@ -249,6 +252,7 @@ impl Image {
             padded_sections: padding.sections,
             reflow: padding.reflow,
             segments,
+            header,
             base,
             got_offset,
             got_size,
@@ -278,10 +282,11 @@ impl Image {
         b[..16].copy_from_slice(b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0");
         let kind = if is_pie { 3u16 } else { 2u16 }; // ET_DYN / ET_EXEC
         put(b, 16, kind.to_le_bytes());
-        put(b, 18, 62u16.to_le_bytes()); // EM_X86_64
+        put(b, 18, (self.header.machine as u16).to_le_bytes());
         put(b, 20, 1u32.to_le_bytes());
         put(b, 24, entry.to_le_bytes());
         put(b, 32, (EHDR as u64).to_le_bytes());
+        put(b, 48, self.header.flags.to_le_bytes());
         put(b, 52, (EHDR as u16).to_le_bytes());
         put(b, 54, (PHDR as u16).to_le_bytes());
         put(b, 56, (segment_count as u16).to_le_bytes());
@@ -294,7 +299,11 @@ impl Image {
             put(b, h + 24, (self.base + s.offset).to_le_bytes());
             put(b, h + 32, s.file_size.to_le_bytes());
             put(b, h + 40, s.mem_size.to_le_bytes());
-            put(b, h + 48, PAGE.to_le_bytes());
+            put(
+                b,
+                h + 48,
+                self.header.machine.page_alignment().to_le_bytes(),
+            );
         }
         let h = EHDR + stack * PHDR;
         put(b, h, STACK.to_le_bytes());

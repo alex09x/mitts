@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use self::libraries::LibraryPaths;
 pub use self::version_script::ExportScript;
 use crate::bytes::Result;
+use crate::elf::Machine;
 use crate::input::InputPlan;
 
 pub const HELP: &str =
@@ -25,6 +26,7 @@ pub const HELP: &str =
 [-pie --dynamic-linker PATH | -shared [--soname NAME] [--version-script FILE]] \
 [-L DIR] [-l NAME] [OBJECT | ARCHIVE]...\n\
 Links x86-64 ELF objects and GNU archives into a Linux executable or shared library.\n\
+Use -m elf64lriscv or -m aarch64linux for freestanding static Linux executables.\n\
 Use mitts-link --macho-arm64 --help for the macOS linker.";
 
 pub enum Command {
@@ -72,6 +74,8 @@ impl Options {
         let mut mode = LibraryMode::default();
         let mut saved_modes = Vec::new();
         let mut flags = true;
+        let mut machine = Machine::default();
+        let mut no_relax = false;
         let mut gc_sections = false;
         let mut pie = false;
         let mut shared = false;
@@ -134,11 +138,8 @@ impl Options {
                 Some("-dynamic-linker" | "--dynamic-linker") => {
                     interpreter = Some(value(&mut args, "--dynamic-linker")?.into_encoded_bytes());
                 }
-                Some("-m") => {
-                    if value(&mut args, "-m")? != "elf_x86_64" {
-                        return Err("only ELF emulation elf_x86_64 is supported".into());
-                    }
-                }
+                Some("-m") => machine = Machine::from_emulation(&value(&mut args, "-m")?)?,
+                Some("--no-relax") => no_relax = true,
                 Some("-z") => match value(&mut args, "-z")?.to_str() {
                     Some("relro") => relro = true,
                     Some("defs") => require_defined = true,
@@ -189,6 +190,21 @@ impl Options {
         if inputs.is_empty() {
             return Err("no input objects (see --help)".into());
         }
+        if no_relax && machine != Machine::RiscV64 {
+            return Err("--no-relax requires RISC-V ELF emulation".into());
+        }
+        if machine != Machine::X86_64
+            && (pie
+                || shared
+                || interpreter.is_some()
+                || incremental_state.is_some()
+                || reserve_section_space)
+        {
+            return Err(format!(
+                "{} ELF supports freestanding static executables only",
+                machine.name()
+            ));
+        }
         if incremental_history && incremental_state.is_none() {
             return Err("--incremental-history requires --incremental-state".into());
         }
@@ -236,8 +252,13 @@ impl Options {
         } else {
             None
         };
-        let mut plan = InputPlan::default();
-        for (name, mode) in inputs {
+        library_paths.machine = machine;
+        let mut plan = InputPlan {
+            machine,
+            ..InputPlan::default()
+        };
+        for (name, mut mode) in inputs {
+            mode.static_only |= machine != Machine::X86_64;
             let path = match name {
                 InputName::Path(path) => path,
                 InputName::Library(name) => library_paths.find(&name, mode.static_only)?,

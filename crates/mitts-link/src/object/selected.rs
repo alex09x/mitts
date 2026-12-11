@@ -169,7 +169,7 @@ impl SelectedObject {
     fn parse_with_mode(&self, mode: ParseMode) -> Result<Object<'_>> {
         Object::parse_sections(
             &self.headers,
-            self.table.names,
+            &self.table,
             self.size,
             mode,
             self.keep_rustc,

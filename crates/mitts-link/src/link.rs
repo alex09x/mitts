@@ -10,6 +10,7 @@
 
 mod reflow;
 mod relocate;
+mod static_elf;
 mod symbol_motion;
 mod symbols;
 
@@ -27,6 +28,7 @@ use crate::startup::Startup;
 use crate::unwind::{FrameRelocations, Unwind};
 pub use relocate::relocation_width;
 use relocate::Relocations;
+pub use static_elf::link_static;
 pub use symbols::LinkSymbols;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
@@ -177,6 +179,7 @@ pub fn link<'a>(
             live: live.as_ref(),
             record_standalone,
             reserve_standalone: reserve_section_space.then_some(input.standalone.as_slice()),
+            ..PlacementOptions::default()
         },
         got.size()?,
         imports.plt_size()?,

@@ -235,6 +235,7 @@ mod tests {
                 blocked.recv().unwrap();
                 job.reply
                     .send(Some(Object {
+                        header: Default::default(),
                         sections: Vec::new(),
                         symbols: Vec::new(),
                         relocations: Default::default(),

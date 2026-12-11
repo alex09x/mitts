@@ -17,7 +17,7 @@ mod symbols;
 pub use allocation_sizes::{
     probe_allocation_sizes, saved_allocation_sizes, PaddingMask, PADDING_MASK_BYTES,
 };
-use payload::{section_name_range, section_payload};
+use payload::{section_name_range, section_payload, validate_section};
 pub use relocations::{RelocationTable, RelocationTables};
 use std::ops::Range;
 
@@ -25,6 +25,7 @@ pub use selected::{ObjectRead, SelectedObject};
 use symbols::{read_symbols, Names};
 
 use crate::bytes::{index, range, read, u16_at, u32_at, u64_at, Result};
+use crate::elf::{ElfHeader, Machine};
 use crate::groups::{self, Group};
 
 pub const WRITE: u64 = 1;
@@ -99,6 +100,7 @@ pub struct Relocation {
 }
 
 pub struct Object<'a> {
+    pub header: ElfHeader,
     pub sections: Vec<Section<'a>>,
     pub symbols: Vec<Symbol<'a>>,
     pub relocations: RelocationTables<'a>,
@@ -115,6 +117,7 @@ enum ParseMode {
 struct SectionTable {
     range: Range<usize>,
     names: usize,
+    header: ElfHeader,
 }
 
 impl SectionTable {
@@ -134,10 +137,9 @@ impl SectionTable {
     ) -> Result<Self> {
         if read::<7>(header, 0)? != *b"\x7fELF\x02\x01\x01"
             || u16_at(header, 16)? != 1
-            || u16_at(header, 18)? != 62
             || u32_at(header, 20)? != 1
         {
-            return Err("expected an ELF64 little-endian x86-64 relocatable object".into());
+            return Err("expected an ELF64 little-endian relocatable object".into());
         }
         let start = index(u64_at(header, 40)?)?;
         let mut count = usize::from(u16_at(header, 60)?);
@@ -163,6 +165,7 @@ impl SectionTable {
         Ok(Self {
             range: range(start, bytes, object_size)?,
             names,
+            header: ElfHeader::read(header)?,
         })
     }
 }
@@ -267,8 +270,8 @@ impl<'a> Object<'a> {
     fn parse_with_mode(data: &'a [u8], mode: ParseMode, keep_rustc: bool) -> Result<Self> {
         let table = SectionTable::read(data, data.len())?;
         Self::parse_sections(
-            &data[table.range],
-            table.names,
+            &data[table.range.clone()],
+            &table,
             data.len(),
             mode,
             keep_rustc,
@@ -278,15 +281,22 @@ impl<'a> Object<'a> {
 
     fn parse_sections(
         table: &[u8],
-        names: usize,
+        section_table: &SectionTable,
         object_size: usize,
         mode: ParseMode,
         keep_rustc: bool,
         payload: impl Fn(Range<usize>) -> Option<&'a [u8]>,
     ) -> Result<Self> {
+        if matches!(mode, ParseMode::Proof) && section_table.header.machine != Machine::X86_64 {
+            return Err("incremental object proof requires x86-64".into());
+        }
         let (headers, _) = table.as_chunks::<64>();
-        let section_names = payload(section_name_range(headers, names, object_size)?)
-            .ok_or("missing section name string table")?;
+        let section_names = payload(section_name_range(
+            headers,
+            section_table.names,
+            object_size,
+        )?)
+        .ok_or("missing section name string table")?;
         let preserved_names = if keep_rustc { section_names } else { &[] };
         let mut sections = Vec::new();
         sections
@@ -340,6 +350,7 @@ impl<'a> Object<'a> {
         let relocations =
             RelocationTables::read(&mut sections, symbol_table, symbols.len(), keep_rustc)?;
         Ok(Self {
+            header: section_table.header,
             sections,
             symbols,
             relocations,
@@ -362,52 +373,4 @@ impl<'a> Object<'a> {
             entsize: u64_at(header, 56)?,
         })
     }
-}
-
-fn validate_section(s: &Section<'_>) -> Result<()> {
-    if s.name == b".note.GNU-stack" && s.flags & EXEC != 0 {
-        return Err("executable stack requests are unsupported".into());
-    }
-    if !s.allocated() {
-        if s.thread_local() {
-            return Err(format!(
-                "TLS section {} must be allocated",
-                String::from_utf8_lossy(s.name)
-            ));
-        }
-        return Ok(());
-    }
-    let optional = RETAIN | groups::MEMBER;
-    let supported_flags = ALLOC | WRITE | EXEC | optional | 0x10 | 0x20 | crate::tls::FLAG;
-    let unwind = s.name == b".eh_frame";
-    let note = s.kind == NOTE
-        && match s.name {
-            crate::startup::notes::PROPERTY => s.align == 8,
-            crate::startup::notes::ABI_TAG => s.align == 4,
-            _ => false,
-        }
-        && s.flags & !optional == ALLOC;
-    let array = matches!(s.kind, PREINIT_ARRAY | INIT_ARRAY | FINI_ARRAY)
-        && s.flags & !optional == (ALLOC | WRITE)
-        && s.size.is_multiple_of(8)
-        && matches!(s.entsize, 0 | 8);
-    let known =
-        matches!(s.kind, PROGBITS | NOBITS) || (unwind && s.kind == 0x7000_0001) || note || array;
-    if !known
-        || s.flags & !supported_flags != 0
-        || s.flags & (WRITE | EXEC) == (WRITE | EXEC)
-        || (s.thread_local()
-            && (!matches!(s.kind, PROGBITS | NOBITS) || s.flags & (WRITE | EXEC) != WRITE))
-        || s.kind == NOBITS && s.flags & WRITE == 0
-        || (s.name.starts_with(b".eh_frame")
-            && (!unwind || s.flags & !(ALLOC | optional) != 0 || s.kind == NOBITS))
-        || !s.align.is_power_of_two()
-        || s.align > 4096
-    {
-        return Err(format!(
-            "unsupported allocated section {}",
-            String::from_utf8_lossy(s.name)
-        ));
-    }
-    Ok(())
 }

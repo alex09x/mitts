@@ -17,6 +17,7 @@ pub use requirements::SymbolRequirements;
 
 use crate::archive::Archive;
 use crate::bytes::Result;
+use crate::elf::Machine;
 use crate::groups;
 use crate::incremental::ProtectedNames;
 use crate::input_file::{ArchiveSource, InputFile, MemberPool, PreparedMember};
@@ -34,11 +35,13 @@ pub struct Inputs<'a> {
     pub protected_names: Option<ProtectedNames>,
     keep_rustc: bool,
     allow_shared: bool,
+    machine: Machine,
     chosen_groups: HashSet<&'a [u8]>,
 }
 
 #[derive(Default)]
 pub struct InputPlan {
+    pub machine: Machine,
     pub files: Vec<InputFile>,
     pub entries: Vec<InputEntry>,
 }
@@ -238,6 +241,13 @@ impl<'a> Inputs<'a> {
         standalone: Option<usize>,
         archive_definitions: Option<&[(usize, usize)]>,
     ) -> Result<Vec<SymbolName<'a>>> {
+        if object.header.machine != self.machine {
+            return Err(format!(
+                "expected {} ELF input, found {}",
+                self.machine.name(),
+                object.header.machine.name()
+            ));
+        }
         if let Some(names) = &mut self.protected_names {
             names.observe_object(&object, standalone.is_some());
         }

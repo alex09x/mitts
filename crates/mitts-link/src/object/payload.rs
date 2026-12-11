@@ -10,7 +10,10 @@
 
 use std::ops::Range;
 
-use super::{ALLOC, NOBITS, PROGBITS, REL, RELA, STRTAB, SYMTAB, SYMTAB_SHNDX};
+use super::{
+    Section, ALLOC, EXEC, FINI_ARRAY, INIT_ARRAY, NOBITS, NOTE, PREINIT_ARRAY, PROGBITS, REL, RELA,
+    RETAIN, STRTAB, SYMTAB, SYMTAB_SHNDX, WRITE,
+};
 use crate::bytes::{index, range, u32_at, u64_at, Result};
 use crate::groups;
 
@@ -65,4 +68,52 @@ pub(super) fn section_name_range(
         return Err("expected a section name string table".into());
     }
     section_payload(header, headers, size, &[])
+}
+
+pub(super) fn validate_section(s: &Section<'_>) -> Result<()> {
+    if s.name == b".note.GNU-stack" && s.flags & EXEC != 0 {
+        return Err("executable stack requests are unsupported".into());
+    }
+    if !s.allocated() {
+        if s.thread_local() {
+            return Err(format!(
+                "TLS section {} must be allocated",
+                String::from_utf8_lossy(s.name)
+            ));
+        }
+        return Ok(());
+    }
+    let optional = RETAIN | groups::MEMBER;
+    let supported_flags = ALLOC | WRITE | EXEC | optional | 0x10 | 0x20 | crate::tls::FLAG;
+    let unwind = s.name == b".eh_frame";
+    let note = s.kind == NOTE
+        && match s.name {
+            crate::startup::notes::PROPERTY => s.align == 8,
+            crate::startup::notes::ABI_TAG => s.align == 4,
+            _ => false,
+        }
+        && s.flags & !optional == ALLOC;
+    let array = matches!(s.kind, PREINIT_ARRAY | INIT_ARRAY | FINI_ARRAY)
+        && s.flags & !optional == (ALLOC | WRITE)
+        && s.size.is_multiple_of(8)
+        && matches!(s.entsize, 0 | 8);
+    let known =
+        matches!(s.kind, PROGBITS | NOBITS) || (unwind && s.kind == 0x7000_0001) || note || array;
+    if !known
+        || s.flags & !supported_flags != 0
+        || s.flags & (WRITE | EXEC) == (WRITE | EXEC)
+        || (s.thread_local()
+            && (!matches!(s.kind, PROGBITS | NOBITS) || s.flags & (WRITE | EXEC) != WRITE))
+        || s.kind == NOBITS && s.flags & WRITE == 0
+        || (s.name.starts_with(b".eh_frame")
+            && (!unwind || s.flags & !(ALLOC | optional) != 0 || s.kind == NOBITS))
+        || !s.align.is_power_of_two()
+        || s.align > 4096
+    {
+        return Err(format!(
+            "unsupported allocated section {}",
+            String::from_utf8_lossy(s.name)
+        ));
+    }
+    Ok(())
 }

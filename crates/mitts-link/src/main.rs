@@ -10,6 +10,7 @@
 
 mod archive;
 mod bytes;
+mod elf;
 mod gc;
 mod got;
 mod groups;
@@ -68,6 +69,14 @@ fn link_output(options: &options::Options) -> Result<()> {
         publish(&options.output, &[image], 0o755, true)
             .map_err(|error| format!("{}: {error}", options.output.display()))
     };
+    if options.inputs.machine != elf::Machine::X86_64 {
+        let image = link::link_static(
+            &options.inputs,
+            options.entry.as_bytes(),
+            options.gc_sections,
+        )?;
+        return write_image(&image);
+    }
     if let Some(path) = path {
         incremental::validate_path(options, path)?;
     }

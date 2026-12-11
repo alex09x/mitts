@@ -68,6 +68,7 @@ impl<'a> Inputs<'a> {
             protected_names: record_names.then(Default::default),
             keep_rustc,
             allow_shared,
+            machine: plan.machine,
             chosen_groups: HashSet::new(),
         };
         let mut prepared = prepare_objects(&plan.files, keep_rustc, &mut pool.budget);

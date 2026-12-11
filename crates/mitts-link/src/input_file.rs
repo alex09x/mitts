@@ -70,7 +70,7 @@ pub enum ArchiveSource<'a> {
     File(ArchiveFile<'a>),
 }
 
-pub fn compatible_library(path: &Path) -> Result<bool> {
+pub fn compatible_library(path: &Path, machine: crate::elf::Machine) -> Result<bool> {
     let mut file = File::open(path).map_err(io_error)?;
     let metadata = file.metadata().map_err(io_error)?;
     let size = index(metadata.len())?;
@@ -83,13 +83,9 @@ pub fn compatible_library(path: &Path) -> Result<bool> {
         let mut source = ArchiveSource::File(ArchiveFile::new(file, path, &metadata, size, None));
         let member = archive::first_elf_header(&mut source)?;
         source.verify()?;
-        return Ok(member.is_none_or(|header| x86_64_elf(&header)));
+        return Ok(member.is_none_or(|header| machine.matches(&header)));
     }
-    Ok(!header.starts_with(b"\x7fELF") || x86_64_elf(&header))
-}
-
-fn x86_64_elf(header: &[u8; 20]) -> bool {
-    header[4] == 2 && header[5] == 1 && header[18..20] == [62, 0]
+    Ok(!header.starts_with(b"\x7fELF") || machine.matches(&header))
 }
 
 impl InputFile {

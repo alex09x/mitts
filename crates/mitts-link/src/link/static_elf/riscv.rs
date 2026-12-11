@@ -1,0 +1,198 @@
+/*
+ * Mitts Build — RISC-V ELF relocation encoding
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/mitts
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+use std::collections::HashMap;
+
+use crate::bytes::Result;
+use crate::object::{Relocation, Symbol};
+
+use super::{field, integer, signed};
+
+const ABS32: u32 = 1;
+const ABS64: u32 = 2;
+const BRANCH: u32 = 16;
+const JAL: u32 = 17;
+const CALL: u32 = 18;
+const CALL_PLT: u32 = 19;
+pub(super) const GOT_HI20: u32 = 20;
+const PCREL_HI20: u32 = 23;
+const PCREL_LO12_I: u32 = 24;
+const PCREL_LO12_S: u32 = 25;
+const HI20: u32 = 26;
+const LO12_I: u32 = 27;
+const LO12_S: u32 = 28;
+const ADD8: u32 = 33;
+const ADD64: u32 = 36;
+const SUB8: u32 = 37;
+const SUB64: u32 = 40;
+const ALIGN: u32 = 43;
+const RVC_BRANCH: u32 = 44;
+const RVC_JUMP: u32 = 45;
+pub(super) const RELAX: u32 = 51;
+const PCREL32: u32 = 57;
+
+#[derive(Default)]
+pub(super) struct HighParts(HashMap<(usize, usize, u64), i128>);
+
+impl HighParts {
+    pub(super) fn insert(
+        &mut self,
+        object: usize,
+        relocation: &Relocation,
+        delta: i128,
+    ) -> Result<()> {
+        let key = (object, relocation.section, relocation.offset);
+        if self.0.insert(key, delta).is_some() {
+            return Err("multiple RISC-V high relocations at the same instruction".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn for_low(
+        &self,
+        object: usize,
+        anchor: &Symbol<'_>,
+        relocation: &Relocation,
+    ) -> Result<i128> {
+        // The low instruction names the high instruction's label. Its own PC
+        // is not the origin of the pair, and the label is not the target.
+        if anchor.section as usize != relocation.section || relocation.addend != 0 {
+            return Err(
+                "RISC-V PCREL_LO12 requires a label in the same section and zero addend".into(),
+            );
+        }
+        self.0
+            .get(&(object, relocation.section, anchor.value))
+            .copied()
+            .ok_or_else(|| "RISC-V PCREL_LO12 has no matching high relocation".into())
+    }
+}
+
+pub(super) fn is_paired_high(kind: u32) -> bool {
+    matches!(kind, GOT_HI20 | PCREL_HI20)
+}
+
+pub(super) fn is_paired_low(kind: u32) -> bool {
+    matches!(kind, PCREL_LO12_I | PCREL_LO12_S)
+}
+
+pub(super) fn width(kind: u32) -> Result<usize> {
+    match kind {
+        ABS64 | CALL | CALL_PLT => Ok(8),
+        ABS32 | BRANCH | JAL | GOT_HI20 | PCREL_HI20 | PCREL_LO12_I | PCREL_LO12_S | HI20
+        | LO12_I | LO12_S | PCREL32 => Ok(4),
+        RVC_BRANCH | RVC_JUMP => Ok(2),
+        ADD8..=ADD64 => Ok(1 << (kind - ADD8)),
+        SUB8..=SUB64 => Ok(1 << (kind - SUB8)),
+        ALIGN => Err("R_RISCV_ALIGN requires relaxation; assemble with -mno-relax".into()),
+        _ => Err("unsupported RISC-V relocation".into()),
+    }
+}
+
+pub(super) fn apply(kind: u32, bytes: &mut [u8], target: i128, pc: i128) -> Result<()> {
+    let delta = target - pc;
+    match kind {
+        ABS32 | ABS64 => integer(bytes, target, true),
+        PCREL32 => integer(bytes, delta, false),
+        CALL | CALL_PLT => {
+            aligned(delta)?;
+            high(&mut bytes[..4], delta)?;
+            low_i(&mut bytes[4..], delta)
+        }
+        GOT_HI20 | PCREL_HI20 => high(bytes, delta),
+        HI20 => high(bytes, target),
+        PCREL_LO12_I | LO12_I => low_i(bytes, target),
+        PCREL_LO12_S | LO12_S => {
+            let low = target as u32 & 0xfff;
+            field(
+                bytes,
+                0xfe00_0f80,
+                ((low & 0xfe0) << 20) | ((low & 0x1f) << 7),
+            )
+        }
+        JAL => {
+            let imm = branch_immediate(delta, 21)?;
+            let value = ((imm & 0x10_0000) << 11)
+                | ((imm & 0x7fe) << 20)
+                | ((imm & 0x800) << 9)
+                | (imm & 0xff000);
+            field(bytes, 0xffff_f000, value)
+        }
+        BRANCH => {
+            let imm = branch_immediate(delta, 13)?;
+            let value = ((imm & 0x1000) << 19)
+                | ((imm & 0x7e0) << 20)
+                | ((imm & 0x1e) << 7)
+                | ((imm & 0x800) >> 4);
+            field(bytes, 0xfe00_0f80, value)
+        }
+        RVC_BRANCH => {
+            let imm = branch_immediate(delta, 9)? as u16;
+            let value = ((imm & 0x100) << 4)
+                | ((imm & 0x18) << 7)
+                | ((imm & 0xc0) >> 1)
+                | ((imm & 0x06) << 2)
+                | ((imm & 0x20) >> 3);
+            compressed(bytes, 0x1c7c, value)
+        }
+        RVC_JUMP => {
+            let imm = branch_immediate(delta, 12)? as u16;
+            let value = ((imm & 0x800) << 1)
+                | ((imm & 0x10) << 7)
+                | ((imm & 0x300) << 1)
+                | ((imm & 0x400) >> 2)
+                | ((imm & 0x40) << 1)
+                | ((imm & 0x80) >> 1)
+                | ((imm & 0x0e) << 2)
+                | ((imm & 0x20) >> 3);
+            compressed(bytes, 0x1ffc, value)
+        }
+        ADD8..=ADD64 | SUB8..=SUB64 => {
+            let mut old = [0; 8];
+            old[..bytes.len()].copy_from_slice(bytes);
+            let old = u64::from_le_bytes(old);
+            let value = if kind <= ADD64 {
+                old.wrapping_add(target as u64)
+            } else {
+                old.wrapping_sub(target as u64)
+            };
+            bytes.copy_from_slice(&value.to_le_bytes()[..bytes.len()]);
+            Ok(())
+        }
+        _ => Err("unsupported RISC-V relocation".into()),
+    }
+}
+
+fn high(instruction: &mut [u8], value: i128) -> Result<()> {
+    let rounded = signed((value + 0x800) >> 12, 20)?;
+    field(instruction, 0xffff_f000, rounded << 12)
+}
+
+fn low_i(instruction: &mut [u8], value: i128) -> Result<()> {
+    field(instruction, 0xfff0_0000, (value as u32 & 0xfff) << 20)
+}
+
+fn aligned(value: i128) -> Result<()> {
+    if value & 1 != 0 {
+        return Err("RISC-V branch target is not instruction-aligned".into());
+    }
+    Ok(())
+}
+
+fn branch_immediate(delta: i128, bits: u32) -> Result<u32> {
+    aligned(delta)?;
+    signed(delta, bits)
+}
+
+fn compressed(bytes: &mut [u8], mask: u16, value: u16) -> Result<()> {
+    let old = crate::bytes::u16_at(bytes, 0)?;
+    bytes.copy_from_slice(&((old & !mask) | value).to_le_bytes());
+    Ok(())
+}

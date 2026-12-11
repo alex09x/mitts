@@ -104,12 +104,7 @@ impl<'a, 'b> LinkSymbols<'a, 'b> {
         if kind == tls::TLSLD && sid == 0 {
             return Ok(LinkTarget::Null);
         }
-        let Cached::Resolved(mut target, is_tls) = self.resolve(oid, sid) else {
-            return Err(format!(
-                "undefined symbol {}",
-                label(self.objects[oid].symbols[sid].name)
-            ));
-        };
+        let (mut target, is_tls) = self.resolve_for_relocation(oid, sid)?;
         // Runtime imports need an indirect slot or a writable pointer site.
         if let LinkTarget::WeakUndefined(name) = target {
             if self.runtime_weak
@@ -179,6 +174,24 @@ impl<'a, 'b> LinkSymbols<'a, 'b> {
             Ok(LinkTarget::Null)
         } else {
             Ok(target)
+        }
+    }
+
+    pub(super) fn static_target(&self, oid: usize, sid: usize) -> Result<LinkTarget<'a>> {
+        let (target, is_tls) = self.resolve_for_relocation(oid, sid)?;
+        if is_tls {
+            return Err("TLS symbols are unsupported in this static link".into());
+        }
+        Ok(target)
+    }
+
+    fn resolve_for_relocation(&self, oid: usize, sid: usize) -> Result<(LinkTarget<'a>, bool)> {
+        match self.resolve(oid, sid) {
+            Cached::Resolved(target, is_tls) => Ok((target, is_tls)),
+            Cached::Missing => Err(format!(
+                "undefined symbol {}",
+                label(self.objects[oid].symbols[sid].name)
+            )),
         }
     }
 
@@ -293,6 +306,7 @@ mod tests {
             kind: 0,
         };
         let objects = [Object {
+            header: Default::default(),
             sections: Vec::new(),
             symbols: vec![
                 Symbol {
