@@ -15,8 +15,6 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const TARGET: &str = "aarch64-apple-darwin";
-const DRIVER: &str = "/usr/bin/clang";
 const SIDECAR: &str = "mitts-link";
 const LAUNCHER: &str = r#"#!/bin/sh
 if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
@@ -25,8 +23,35 @@ fi
 exec "${0%/*}/mitts-link-bin" --macho-arm64 "$@"
 "#;
 
+#[derive(Clone, Copy, Debug)]
+enum Backend {
+    MachO,
+    Elf,
+}
+
+impl Backend {
+    fn host() -> Result<Self> {
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            Ok(Self::MachO)
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            Ok(Self::Elf)
+        } else {
+            bail!("--linker=mitts supports only native Linux x86-64 GNU and Apple Silicon macOS builds")
+        }
+    }
+
+    fn target(self) -> &'static str {
+        match self {
+            Self::MachO => "aarch64-apple-darwin",
+            Self::Elf => "x86_64-unknown-linux-gnu",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct NativeLinker {
+    backend: Backend,
+    driver: String,
     key: String,
     directory: LinkerFiles,
 }
@@ -64,24 +89,47 @@ fn private_directory() -> Result<LinkerFiles> {
 impl NativeLinker {
     /// Resolves the executable once and retains a private snapshot for this build.
     pub fn prepare() -> Result<Self> {
-        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            bail!("--linker=mitts requires a native Apple Silicon macOS build");
-        }
+        let backend = Backend::host()?;
         let source = find_sidecar()?;
+        let driver = match backend {
+            Backend::MachO => "/usr/bin/clang".to_owned(),
+            Backend::Elf => find_on_path("gcc")
+                .context("--linker=mitts requires GCC on PATH on Linux")?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("GCC's path is not valid UTF-8"))?,
+        };
         let directory = private_directory()?;
-        let binary = directory.0.join("mitts-link-bin");
-        let launcher = directory.0.join(SIDECAR);
+        let (binary, protocol) = match backend {
+            Backend::MachO => ("mitts-link-bin", "macho-arm64-v1"),
+            Backend::Elf => ("ld.bfd", "elf-x86-64-v1"),
+        };
+        let binary = directory.0.join(binary);
         // The file that rustc will actually run is the one hashed into the keys.
         std::fs::copy(&source, &binary)
             .with_context(|| format!("cannot stage Mitts Link from {}", source.display()))?;
-        std::fs::write(&launcher, LAUNCHER)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700))?;
+        if matches!(backend, Backend::MachO) {
+            let launcher = directory.0.join(SIDECAR);
+            std::fs::write(&launcher, LAUNCHER)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700))?;
+            }
         }
-        let key = format!("macho-arm64-v1:{}", Sha256::digest_file(&binary)?);
-        Ok(Self { key, directory })
+        let mut key = format!("{protocol}:{}", Sha256::digest_file(&binary)?);
+        if matches!(backend, Backend::Elf) {
+            key.push_str(&format!(
+                ":gcc={driver:?}:{}",
+                Sha256::digest_file(Path::new(&driver))?
+            ));
+        }
+        Ok(Self {
+            backend,
+            driver,
+            key,
+            directory,
+        })
     }
 
     pub(super) fn key(&self) -> &str {
@@ -89,12 +137,30 @@ impl NativeLinker {
     }
 
     pub(super) fn apply(&self, cmd: &mut Command) {
-        if !super::link_timing::wrap(cmd, Some(DRIVER)) {
-            cmd.arg("-C").arg(format!("linker={DRIVER}"));
+        let driver = &self.driver;
+        if !super::link_timing::wrap(cmd, Some(driver)) {
+            cmd.arg("-C").arg(format!("linker={driver}"));
         }
-        let mut arg = OsString::from("-Clink-arg=-fuse-ld=");
-        arg.push(self.directory.0.join(SIDECAR));
-        cmd.arg(arg);
+        match self.backend {
+            Backend::MachO => {
+                let mut arg = OsString::from("-Clink-arg=-fuse-ld=");
+                arg.push(self.directory.0.join(SIDECAR));
+                cmd.arg(arg);
+            }
+            Backend::Elf => {
+                // GCC searches -B for ld.bfd. Pick BFD explicitly to override
+                // rustc's default choice on toolchains bundled with rust-lld.
+                let mut prefix = OsString::from("-Clink-arg=-B");
+                prefix.push(&self.directory.0);
+                prefix.push("/");
+                cmd.arg(prefix).args([
+                    "-Clink-arg=-fuse-ld=bfd",
+                    "-Clink-arg=-fno-use-linker-plugin",
+                    "-Clink-arg=-Wl,--hash-style=sysv",
+                    "-Clink-arg=-Wl,--build-id=none",
+                ]);
+            }
+        }
     }
 }
 
@@ -104,15 +170,16 @@ fn find_sidecar() -> Result<PathBuf> {
     if is_executable(&adjacent) {
         return Ok(adjacent);
     }
-    if let Some(path) = std::env::var_os("PATH") {
-        if let Some(found) = std::env::split_paths(&path)
-            .map(|entry| entry.join(SIDECAR))
+    find_on_path(SIDECAR)
+        .context("--linker=mitts requires an executable mitts-link beside Mitts or on PATH")
+}
+
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH").as_ref().and_then(|path| {
+        std::env::split_paths(path)
+            .filter_map(|entry| std::path::absolute(entry.join(name)).ok())
             .find(|path| is_executable(path))
-        {
-            return Ok(found);
-        }
-    }
-    bail!("--linker=mitts requires an executable mitts-link beside Mitts or on PATH")
+    })
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -143,12 +210,13 @@ pub(super) fn validate_build(
     toolchain: &ToolchainInfo,
     config_dir: &Path,
 ) -> Result<()> {
-    if opt.native_linker.is_none() {
+    let Some(linker) = &opt.native_linker else {
         return Ok(());
-    }
+    };
+    let expected = linker.backend.target();
     let target = super::key_flags::resolve_effective_target_triple(opt, toolchain);
-    if target != TARGET || super::compiler_resolve::try_resolve_host_triple()? != TARGET {
-        bail!("--linker=mitts supports only native {TARGET} executables (target: {target})");
+    if target != expected || super::compiler_resolve::try_resolve_host_triple()? != expected {
+        bail!("--linker=mitts supports only native {expected} executables on this host (target: {target})");
     }
     if opt.cargo {
         bail!("--linker=mitts requires the native Mitts build engine");
@@ -186,13 +254,20 @@ pub(super) fn check_conflicts(
             .or_else(|| flag.strip_prefix("-C"))
             .unwrap_or(flag);
         let is_link_response = |arg: &str| arg.starts_with('@') || arg.starts_with("-Wl,@");
-        let reads_response_file = flag.starts_with('@')
-            || option
-                .strip_prefix("link-arg=")
-                .is_some_and(is_link_response)
-            || option
-                .strip_prefix("link-args=")
-                .is_some_and(|args| args.split_whitespace().any(is_link_response));
+        let is_driver_override = |arg: &str| {
+            cfg!(target_os = "linux")
+                && (arg.starts_with("-B")
+                    || arg.starts_with("-specs")
+                    || arg.starts_with("--specs")
+                    || arg.starts_with("-wrapper"))
+        };
+        let has_link_arg = |predicate: &dyn Fn(&str) -> bool| {
+            option.strip_prefix("link-arg=").is_some_and(predicate)
+                || option
+                    .strip_prefix("link-args=")
+                    .is_some_and(|args| args.split_whitespace().any(predicate))
+        };
+        let reads_response_file = flag.starts_with('@') || has_link_arg(&is_link_response);
         if reads_response_file {
             bail!("--linker=mitts does not accept user-supplied response files");
         }
@@ -203,6 +278,7 @@ pub(super) fn check_conflicts(
                     .strip_prefix(name)
                     .is_some_and(|end| end.is_empty() || end.starts_with('='))
             })
+            || has_link_arg(&is_driver_override)
             || (flag.contains("link-arg")
                 && (flag.contains("-fuse-ld") || flag.contains("--ld-path")))
         {

@@ -27,7 +27,7 @@ pub struct TestArgs {
     #[command(flatten)]
     pub flags: super::build_flags::BuildFlags,
 
-    /// Select the experimental linker for test executables on Apple Silicon
+    /// Select the experimental linker for native Linux x86-64 or Apple Silicon test executables
     #[arg(long, value_enum)]
     pub linker: Option<super::build_flags::Linker>,
 

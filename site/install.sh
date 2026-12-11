@@ -104,10 +104,10 @@ fi
 [ "$actual" = "$expected" ] || fail 'Archive checksum mismatch; existing installation was preserved.'
 tar -xzf "$temporary/$asset" -C "$temporary" "$exe" || fail "Archive does not contain $exe."
 [ -f "$temporary/$exe" ] && [ ! -L "$temporary/$exe" ] || fail 'Release executable is not a regular file.'
-# macOS archives carry the sidecar linker; older archives do not and stay installable.
+# Older releases for these targets can still be installed without the sidecar.
 sidecar=
-if [ "$system" = apple-darwin ]; then
-    members=$(tar -tzf "$temporary/$asset") || fail 'Cannot read the macOS archive member list.'
+if [ "$target" = aarch64-apple-darwin ] || [ "$target" = x86_64-unknown-linux-gnu ]; then
+    members=$(tar -tzf "$temporary/$asset") || fail 'Cannot read the archive member list.'
     if printf '%s\n' "$members" | grep -qx mitts-link; then
         tar -xzf "$temporary/$asset" -C "$temporary" mitts-link || fail 'Archive does not contain mitts-link.'
         [ -f "$temporary/mitts-link" ] && [ ! -L "$temporary/mitts-link" ] || fail 'Release sidecar is not a regular file.'

@@ -40,6 +40,21 @@ system library scripts such as glibc's `libc.so`.
 
 ## Using the GCC driver
 
+On native Linux x86-64 with a GNU Rust toolchain, use the experimental linker
+with GCC installed and `mitts-link` beside `mitts` or on `PATH`:
+
+```sh
+mitts build --release --linker=mitts
+```
+
+The Linux x86-64 release archive includes `mitts-link`. The option also
+works on `run` and `test`, and selects the linker for native executables.
+Mitts uses GCC with the SysV hash format and disables build IDs and the GCC
+linker plugin for this option. Linux ARM64 and RISC-V use their usual linker
+by default and report an unsupported target when the option is requested.
+
+### Using a custom linker wrapper
+
 On Linux x86-64, build Mitts Link and give GCC a directory containing an
 `ld.bfd` symlink to it. From the Mitts checkout, set up the symlink with:
 

@@ -97,6 +97,27 @@ jobs:
           binary="$RUNNER_TEMP/mitts-candidate/debug/mitts"
           "$binary" --version
           printf 'MITTS_CI_BIN=%s\n' "$binary" >> "$GITHUB_ENV"
+      - name: Link and run a Rust executable with Mitts Link
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        working-directory: source
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/mitts-link-smoke.XXXXXX")
+          mkdir "$root/bin"
+          export MITTS_CACHE_DIR="$root/cache"
+          "$MITTS_CI_BIN" build --release --locked --bin mitts-link \
+            --manifest-path crates/mitts-link/Cargo.toml --target-dir "$root/build"
+          cp "$MITTS_CI_BIN" "$root/bin/mitts"
+          cp "$root/build/release/mitts-link" "$root/bin/mitts-link"
+          cp -R fixtures/hello-rust "$root/project"
+          cd "$root/project"
+          "$root/bin/mitts" build --locked --release --linker=mitts >"$root/build.log" 2>&1 || {
+            cat "$root/build.log"
+            exit 1
+          }
+          test "$(target/release/hello-rust)" = 'Hello from Mitts fixture: 42'
+          grep -E 'linker:.*mitts-link' "$root/build.log"
+          readelf -d target/release/hello-rust | grep '(HASH)'
       - name: Formatting
         working-directory: source
         run: python3 "$GITHUB_WORKSPACE/scripts/release/check_format.py" --source . --mitts "$MITTS_CI_BIN"

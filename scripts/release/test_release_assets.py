@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from assets import (
     DARWIN_ARCHES,
+    SIDECAR_TARGETS,
     SIGNING_MARKERS,
     TARGETS,
     digest,
@@ -61,7 +62,7 @@ class ReleaseAssetTests(unittest.TestCase):
                 f"Source: https://github.com/alex09x/mitts/tree/{sha}\n"
             ).encode(),
         }
-        if target in DARWIN_ARCHES:
+        if target in SIDECAR_TARGETS:
             contents["mitts-link"] = b"fixture sidecar"
         with tarfile.open(archive, "w:gz") as tar:
             for entry, data in contents.items():
@@ -181,7 +182,7 @@ class NotarizedReleaseAssetTests(unittest.TestCase):
             "LICENSE-APACHE": b"fixture license",
             "BUILD.txt": metadata.encode(),
         }
-        if target in DARWIN_ARCHES:
+        if target in SIDECAR_TARGETS:
             contents["mitts-link"] = f"sidecar-{target}".encode()
         with tarfile.open(archive, "w:gz") as tar:
             for entry, data in contents.items():
@@ -305,7 +306,7 @@ class NotarizedReleaseAssetTests(unittest.TestCase):
                 self.assertEqual(
                     {m.name for m in tar.getmembers()},
                     {executable_name(target), "BUILD.txt", "LICENSE-MIT", "LICENSE-APACHE"}
-                    | ({"mitts-link"} if target in DARWIN_ARCHES else set()),
+                    | ({"mitts-link"} if target in SIDECAR_TARGETS else set()),
                 )
                 body = tar.extractfile("BUILD.txt").read().decode()
                 if target not in DARWIN_ARCHES:

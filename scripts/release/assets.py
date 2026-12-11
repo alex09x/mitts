@@ -32,6 +32,7 @@ SIDECAR = "mitts-link"
 DARWIN_ARCHES = {
     "aarch64-apple-darwin": "arm64",
 }
+SIDECAR_TARGETS = {*DARWIN_ARCHES, "x86_64-unknown-linux-gnu"}
 SIGNING_MARKERS = (
     "Signing-Team",
     "Signed-Binary-SHA256",
@@ -73,7 +74,7 @@ def validate(folder, tag, sha):
         with tarfile.open(archive) as content:
             members = content.getmembers()
             required = {executable_name(target), "BUILD.txt", "LICENSE-MIT", "LICENSE-APACHE"}
-            if target in DARWIN_ARCHES:
+            if target in SIDECAR_TARGETS:
                 required.add(SIDECAR)
             if len(members) != len(required) or {m.name for m in members} != required:
                 raise ValueError("Invalid archive member set: " + name)

@@ -186,6 +186,11 @@ class InstallerTests(unittest.TestCase):
         link = self.prefix / "bin/mitts-link"
         self.assertTrue(os.access(link, os.X_OK))
 
+    def test_linux_amd64_archive_installs_sidecar_beside_mitts(self):
+        self.archive("x86_64-unknown-linux-gnu", sidecar=True)
+        self.run_installer()
+        self.assertTrue(os.access(self.prefix / "bin/mitts-link", os.X_OK))
+
     def test_bad_sidecar_aborts_before_replacing_mitts(self):
         self.platform("Darwin", "arm64")
         self.archive("aarch64-apple-darwin", sidecar="bad")
@@ -388,6 +393,14 @@ def native_smoke(archive, tag):
         installed = case.prefix / "bin/mitts"
         with tarfile.open(archive) as content:
             original = content.extractfile("mitts").read()
+            if "mitts-link" in content.getnames():
+                link = case.prefix / "bin/mitts-link"
+                assert link.read_bytes() == content.extractfile("mitts-link").read(), (
+                    "Installed sidecar differs from archive"
+                )
+                subprocess.run(
+                    [str(link), "--version"], check=True, stdout=subprocess.DEVNULL
+                )
         assert installed.read_bytes() == original, (
             "Installed binary differs from archive"
         )

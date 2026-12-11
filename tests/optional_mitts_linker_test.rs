@@ -84,7 +84,10 @@ fn linker_setup_failure_closes_the_json_stream() {
     }
 }
 
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(not(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+)))]
 #[test]
 fn unsupported_hosts_reject_the_opt_in() {
     let dir = tempfile::tempdir().unwrap();
@@ -94,11 +97,14 @@ fn unsupported_hosts_reject_the_opt_in() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(101));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("native Apple Silicon macOS"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("supports only native"));
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-mod apple {
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "linux", target_arch = "x86_64")
+))]
+mod native {
     use super::{success, Command};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -137,11 +143,16 @@ mod apple {
 
         fn sidecar(&self, version: &str) {
             let path = self.root().join("mitts-link");
+            let arguments = if cfg!(target_os = "macos") {
+                "[ \"$1\" = --macho-arm64 ] || exit 91\nshift\n"
+            } else {
+                "[ \"$1\" != --macho-arm64 ] || exit 91\n"
+            };
             fs::write(
                 &path,
                 format!(
                     "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'test linker'; exit; fi\n\
-                     [ \"$1\" = --macho-arm64 ] || exit 91\nshift\n\
+                     {arguments}\
                      printf '%s\\n' '{version}' >> \"$TEST_LINKER_LOG\"\nexec /usr/bin/ld \"$@\"\n"
                 ),
             )
@@ -167,7 +178,8 @@ mod apple {
                 .env_remove("CARGO_ENCODED_RUSTFLAGS")
                 .env_remove("RUSTFLAGS")
                 .env_remove("CARGO_BUILD_TARGET")
-                .env_remove("CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER");
+                .env_remove("CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER")
+                .env_remove("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER");
             command
         }
 

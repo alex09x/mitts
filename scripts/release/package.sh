@@ -58,7 +58,7 @@ else
     [[ "$host" == "$target" ]]
 fi
 lock_digest() {
-    if command -v sha256sum >/dev/null; then sha256sum Cargo.lock; else shasum -a 256 Cargo.lock; fi
+    if command -v sha256sum >/dev/null; then sha256sum "${1:-Cargo.lock}"; else shasum -a 256 "${1:-Cargo.lock}"; fi
 }
 lock_before=$(lock_digest)
 link_lock=crates/mitts-link/Cargo.lock
@@ -67,14 +67,13 @@ sidecar=
 "$builder" build --release --native --bin mitts --manifest-path "$source_root/Cargo.toml" \
     --cache-dir "$cache" --target-dir "$source_root/target" ${target_args[@]+"${target_args[@]}"}
 [[ "$(lock_digest)" == "$lock_before" ]]
-if [[ "$target" == *apple-darwin ]]; then
-    # The sidecar linker ships beside mitts on macOS ARM64, built from the same source
-    # with the same driver, in its own target directory and the same isolated cache.
-    link_before=$(shasum -a 256 "$link_lock")
+if [[ "$target" == aarch64-apple-darwin || "$target" == x86_64-unknown-linux-gnu ]]; then
+    # Build the standalone sidecar inside the same release environment and cache.
+    link_before=$(lock_digest "$link_lock")
     "$builder" build --locked --release --native --bin mitts-link \
         --manifest-path "$source_root/crates/mitts-link/Cargo.toml" \
         --cache-dir "$cache" --target-dir "$source_root/target/mitts-link"
-    [[ "$(shasum -a 256 "$link_lock")" == "$link_before" ]]
+    [[ "$(lock_digest "$link_lock")" == "$link_before" ]]
     sidecar=mitts-link
 fi
 # Mitts outputs may share immutable CAS inodes. Sign only an owned private copy.
@@ -83,6 +82,10 @@ trap 'rm -rf "$stage"' EXIT
 cp "$built" "$stage/$exe"
 chmod u+w "$stage/$exe"
 binary="$stage/$exe"
+if [[ -n "$sidecar" ]]; then
+    cp "$source_root/target/mitts-link/release/$sidecar" "$stage/$sidecar"
+    chmod u+w "$stage/$sidecar"
+fi
 if [[ "$target" == *-windows-* ]]; then
     : # No glibc floor and no codesign step for the MSVC build.
 elif [[ "$target" == *apple-darwin ]]; then
@@ -92,12 +95,13 @@ elif [[ "$target" == *apple-darwin ]]; then
     # the debug map whatever rustc did; the signature is made afterwards.
     strip -S "$binary"
     codesign --force --sign - "$binary"
-    cp "$source_root/target/mitts-link/release/mitts-link" "$stage/mitts-link"
-    chmod u+w "$stage/mitts-link"
     strip -S "$stage/mitts-link"
     codesign --force --sign - "$stage/mitts-link"
 else
     bash "$source_root/scripts/release/check-glibc.sh" "$binary"
+    if [[ -n "$sidecar" ]]; then
+        bash "$source_root/scripts/release/check-glibc.sh" "$stage/$sidecar"
+    fi
 fi
 version=$(${run[@]+"${run[@]}"} "$binary" --version)
 [[ "$version" == "mitts $package_version ($commit)" ]]
@@ -121,6 +125,9 @@ cp LICENSE-MIT LICENSE-APACHE "$stage/"
     printf 'Mitts Build %s\nSource: https://github.com/alex09x/mitts/tree/%s\nTarget: %s\n' "$tag" "$commit" "$target"
     rustc -vV
     printf 'Builder: %s\n' "$("$builder" --version)"
+    if [[ -n "$sidecar" ]]; then
+        printf 'Linker: %s\n' "$link_version"
+    fi
     if [[ "$target" == *linux* ]]; then
         printf 'Required GLIBC symbols:\n'
         readelf --version-info "$binary" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu
@@ -130,7 +137,6 @@ cp LICENSE-MIT LICENSE-APACHE "$stage/"
         sw_vers
         codesign --verify "$binary"
         codesign --verify "$stage/mitts-link"
-        printf 'Linker: %s\n' "$link_version"
     fi
 } > "$stage/BUILD.txt"
 ${run[@]+"${run[@]}"} "$binary" --help > /dev/null
