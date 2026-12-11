@@ -13,7 +13,8 @@ pub(super) mod alignment;
 use std::collections::HashMap;
 
 use crate::bytes::Result;
-use crate::object::{Relocation, Symbol};
+use crate::image::Image;
+use crate::object::{Object, Relocation, Symbol, NOBITS, WRITE};
 
 use super::{field, integer, signed};
 
@@ -80,6 +81,49 @@ impl HighParts {
 
 pub(super) fn is_paired_high(kind: u32) -> bool {
     matches!(kind, GOT_HI20 | PCREL_HI20)
+}
+
+pub(super) fn global_pointer(image: &Image, objects: &[Object<'_>]) -> Result<u64> {
+    let writable = image
+        .writable_start()
+        .ok_or("RISC-V startup needs a writable segment")?;
+    let mut data = None;
+    let mut small_data = None;
+    let mut bss_end = writable;
+    for (sections, placements) in objects
+        .iter()
+        .map(|object| &object.sections)
+        .zip(&image.sections)
+    {
+        for (section, placement) in sections.iter().zip(placements) {
+            let Some(place) = *placement else { continue };
+            if section.flags & WRITE == 0 {
+                continue;
+            }
+            if section.name == b".data" || section.name.starts_with(b".data.") {
+                data = Some(data.map_or(place.address, |old: u64| old.min(place.address)));
+            }
+            if matches!(section.name, b".sdata" | b".sbss")
+                || section.name.starts_with(b".sdata.")
+                || section.name.starts_with(b".sbss.")
+            {
+                small_data =
+                    Some(small_data.map_or(place.address, |old: u64| old.min(place.address)));
+            }
+            if section.kind == NOBITS {
+                bss_end = bss_end.max(place.address + place.size);
+            }
+        }
+    }
+    let data = data.unwrap_or(writable);
+    let small_data = small_data.unwrap_or(data);
+    Ok((small_data + 0x800).min((data + 0x800).max(bss_end.saturating_sub(0x800))))
+}
+
+pub(super) fn refers_to_global_pointer(kind: u32, symbol: &Symbol<'_>) -> bool {
+    kind == PCREL_HI20
+        && symbol.section == crate::object::UNDEF
+        && symbol.name == b"__global_pointer$"
 }
 
 pub(super) fn is_paired_low(kind: u32) -> bool {

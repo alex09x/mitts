@@ -53,6 +53,14 @@ impl Machine {
         header[4] == 2 && header[5] == 1 && header[18..20] == (self as u16).to_le_bytes()
     }
 
+    pub fn output_format(self) -> &'static str {
+        match self {
+            Self::X86_64 => "elf64-x86-64",
+            Self::AArch64 => "elf64-littleaarch64",
+            Self::RiscV64 => "elf64-littleriscv",
+        }
+    }
+
     pub fn pc_relative_word(self) -> u32 {
         match self {
             Self::X86_64 => 2,

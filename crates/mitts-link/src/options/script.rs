@@ -75,7 +75,10 @@ pub(super) struct Operand<'a> {
     pub quoted: bool,
 }
 
-pub(super) fn parse(text: &str) -> Result<Option<Vec<Directive<'_>>>> {
+pub(super) fn parse(
+    text: &str,
+    machine: crate::elf::Machine,
+) -> Result<Option<Vec<Directive<'_>>>> {
     let mut lexer = Lexer { rest: text };
     let mut directives = Vec::new();
     while let Some(command) = lexer.next()? {
@@ -89,7 +92,7 @@ pub(super) fn parse(text: &str) -> Result<Option<Vec<Directive<'_>>>> {
                 {
                     return Err("invalid linker script OUTPUT_FORMAT".into());
                 }
-                if formats[0].name != "elf64-x86-64" {
+                if formats[0].name != machine.output_format() {
                     return Ok(None);
                 }
                 continue;

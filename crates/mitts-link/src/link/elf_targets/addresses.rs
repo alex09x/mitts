@@ -52,7 +52,7 @@ impl<'a> Targets<'a> {
         if !(got || call || pointer) {
             return Ok(());
         }
-        let target = symbols.static_target(oid, rela.symbol)?;
+        let target = self.symbol(symbols, oid, rela)?;
         if let LinkTarget::External(binding) = target {
             let weak = symbols.objects[oid].symbols[rela.symbol].binding == 2;
             self.imports
@@ -70,6 +70,19 @@ impl<'a> Targets<'a> {
         }
         Ok(())
     }
+
+    fn symbol(
+        &self,
+        symbols: &LinkSymbols<'a, '_>,
+        object: usize,
+        rela: &Relocation,
+    ) -> Result<LinkTarget<'a>> {
+        let runtime = self.pie
+            && (uses_got(self.machine, rela.kind)
+                || is_call(self.machine, rela.kind)
+                || rela.kind == self.machine.absolute_64());
+        symbols.elf_target(object, rela.symbol, runtime)
+    }
 }
 
 pub(super) struct Relocator<'r, 'o, 'a> {
@@ -80,7 +93,17 @@ pub(super) struct Relocator<'r, 'o, 'a> {
 
 impl Relocator<'_, '_, '_> {
     pub fn value(&self, image: &Image, object: usize, rela: &Relocation) -> Result<i128> {
-        let target = self.symbols.static_target(object, rela.symbol)?;
+        if self.targets.machine == Machine::RiscV64
+            && riscv::refers_to_global_pointer(
+                rela.kind,
+                &self.symbols.objects[object].symbols[rela.symbol],
+            )
+            && self.symbols.definition(object, rela.symbol).is_none()
+        {
+            let gp = riscv::global_pointer(image, self.symbols.objects)?;
+            return Ok(i128::from(gp) + i128::from(rela.addend));
+        }
+        let target = self.targets.symbol(self.symbols, object, rela)?;
         if uses_got(self.targets.machine, rela.kind) {
             let slot = self
                 .targets
@@ -137,28 +160,34 @@ impl Relocator<'_, '_, '_> {
             .and_then(|offset| offset.checked_add(start))
             .ok_or("relocation in a section without file bytes")?;
         let dest = range(file_start, width, image.bytes.len())?;
-        let target = self.symbols.static_target(object, rela.symbol)?;
         if let Some(pie) = pie {
-            if rela.kind == machine.absolute_64()
-                && (matches!(target, LinkTarget::External(_))
-                    || target.image_relative(self.symbols.objects))
-            {
-                if !image.loader_writable(file_start, width) {
-                    return Err("PIE loader relocation requires a writable pointer".into());
+            if rela.kind == machine.absolute_64() {
+                let target = self.targets.symbol(self.symbols, object, rela)?;
+                if matches!(target, LinkTarget::External(_))
+                    || target.image_relative(self.symbols.objects)
+                {
+                    if !image.loader_writable(file_start, width) {
+                        return Err("PIE loader relocation requires a writable pointer".into());
+                    }
+                    return match target {
+                        LinkTarget::External(binding) => {
+                            let symbol = self.targets.imports.symbol_index(binding)?;
+                            pie.import(pc as u64, symbol, machine.absolute_64(), rela.addend as u64)
+                        }
+                        _ => {
+                            let value = self.address(image, target, rela.addend)?;
+                            let value =
+                                u64::try_from(value).map_err(|_| "PIE pointer overflows")?;
+                            pie.relative(pc as u64, value)
+                        }
+                    };
                 }
-                return match target {
-                    LinkTarget::External(binding) => {
-                        let symbol = self.targets.imports.symbol_index(binding)?;
-                        pie.import(pc as u64, symbol, machine.absolute_64(), rela.addend as u64)
-                    }
-                    _ => {
-                        let value = self.address(image, target, rela.addend)?;
-                        let value = u64::try_from(value).map_err(|_| "PIE pointer overflows")?;
-                        pie.relative(pc as u64, value)
-                    }
-                };
             }
-            if target.image_relative(self.symbols.objects) && is_narrow_absolute(machine, rela.kind)
+            if is_narrow_absolute(machine, rela.kind)
+                && self
+                    .targets
+                    .symbol(self.symbols, object, rela)?
+                    .image_relative(self.symbols.objects)
             {
                 return Err("PIE cannot use a narrow absolute address of an image symbol".into());
             }

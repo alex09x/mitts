@@ -54,18 +54,8 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
     )?;
     let libraries = &input.libraries;
     let exports = Exports::select(libraries, objects, &input.requirements, None)?;
-    let symbols = LinkSymbols::new(objects, libraries, &input.requirements, None, &exports);
-    for (object, name) in objects.iter().zip(&input.names) {
-        for section in object.sections.iter().filter(|section| section.allocated()) {
-            if section.name == b".note.gnu.property" && section.size != 0 {
-                return Err(format!(
-                    "{name}: {} is unsupported in {} ELF",
-                    super::label(section.name),
-                    plan.machine.name()
-                ));
-            }
-        }
-    }
+    let symbols = LinkSymbols::new(objects, libraries, &input.requirements, None, &exports)
+        .bind_weak_at_runtime(dynamic);
     let mut startup = Startup::plan(objects, &input.requirements, dynamic)?;
     let mut unwind = Unwind::collect(objects, None)?;
     let live = if options.gc_sections {

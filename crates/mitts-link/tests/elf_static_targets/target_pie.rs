@@ -105,6 +105,54 @@ fn aarch64_pie_binds_a_function_and_data_through_the_loader() {
     link_pie(ARM64, "/lib/ld-linux-aarch64.so.1", entry, library);
 }
 
+#[test]
+fn gcc_links_a_riscv64_pie_with_the_system_startup() {
+    gcc_pie(RISCV64);
+}
+
+#[test]
+fn gcc_links_an_aarch64_pie_with_the_system_startup() {
+    gcc_pie(ARM64);
+}
+
+fn gcc_pie(target: Target) {
+    if !target.native {
+        return;
+    }
+    let temp = Temp::new();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_mitts-link"), temp.0.join("ld.bfd")).unwrap();
+    let source = temp.0.join("fixture.c");
+    fs::write(&source, "int main(void) { return 42; }\n").unwrap();
+    let driver = || {
+        let mut gcc = Command::new("gcc");
+        gcc.args([
+            "-fPIE",
+            "-pie",
+            "-fuse-ld=bfd",
+            "-fno-use-linker-plugin",
+            "-B",
+        ])
+        .arg(&temp.0)
+        .arg(&source);
+        if target.machine == 183 {
+            // The native test runs on Neoverse. The A53 linker workaround is
+            // outside the supported instruction transformations.
+            gcc.arg("-mno-fix-cortex-a53-843419");
+        }
+        gcc
+    };
+    let version = driver().arg("-Wl,--version").output().unwrap();
+    assert!(version.status.success(), "{version:?}");
+    assert!(String::from_utf8_lossy(&version.stdout).contains("mitts-link"));
+    let executable = temp.0.join("fixture");
+    ok(driver()
+        .arg("-Wl,--build-id=none,--hash-style=sysv")
+        .arg("-o")
+        .arg(&executable));
+    let result = execute(None, &executable);
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+}
+
 fn link_pie(target: Target, loader: &str, entry: &str, library: &str) {
     let runner = std::env::var_os(target.runner);
     if !target.native && runner.is_none() {
@@ -115,12 +163,23 @@ fn link_pie(target: Target, loader: &str, entry: &str, library: &str) {
     let member = assemble(&temp.0, &target, "library", library);
     let lib = temp.0.join("libfixture.so");
     reference_dso(target.emulation, &member, &lib);
+    let format = if target.machine == 243 {
+        "elf64-littleriscv"
+    } else {
+        "elf64-littleaarch64"
+    };
+    fs::write(
+        temp.0.join("libfixture_link.so"),
+        format!("OUTPUT_FORMAT({format})\nGROUP(libfixture.so)\n"),
+    )
+    .unwrap();
 
     let executable = temp.0.join("fixture");
     ok(Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .arg(format!("-m{}", target.emulation))
         .args([
-            "-m",
-            target.emulation,
+            "-X",
+            "--no-add-needed",
             "-pie",
             "--dynamic-linker",
             loader,
@@ -130,7 +189,7 @@ fn link_pie(target: Target, loader: &str, entry: &str, library: &str) {
         .arg(main)
         .arg("-L")
         .arg(&temp.0)
-        .arg("-lfixture"));
+        .arg("-lfixture_link"));
     let image = fs::read(&executable).unwrap();
     assert_eq!(&image[16..18], &3u16.to_le_bytes());
     assert_eq!(&image[18..20], &target.machine.to_le_bytes());

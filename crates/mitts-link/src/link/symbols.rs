@@ -106,23 +106,12 @@ impl<'a, 'b> LinkSymbols<'a, 'b> {
         }
         let (mut target, is_tls) = self.resolve_for_relocation(oid, sid)?;
         // Runtime imports need an indirect slot or a writable pointer site.
-        if let LinkTarget::WeakUndefined(name) = target {
-            if self.runtime_weak
-                && !is_tls
-                && (kind == 4
-                    || SlotKind::for_relocation(kind) == Some(SlotKind::Address)
-                    || (kind == 1 && self.objects[oid].sections[section].flags & WRITE != 0))
-                && self.objects[oid].symbols[sid].visibility == 0
-                && !name.contains(&b'@')
-                && !self
-                    .requirements
-                    .requires_local(self.requirements.hashes().key(name))
-            {
-                target = LinkTarget::External(Binding::Runtime {
-                    object: oid,
-                    symbol: sid,
-                });
-            }
+        if !is_tls
+            && (kind == 4
+                || SlotKind::for_relocation(kind) == Some(SlotKind::Address)
+                || (kind == 1 && self.objects[oid].sections[section].flags & WRITE != 0))
+        {
+            target = self.runtime_weak_target(oid, sid, target);
         }
         if self.shared.is_some() {
             if kind == tls::TPOFF32 {
@@ -177,12 +166,46 @@ impl<'a, 'b> LinkSymbols<'a, 'b> {
         }
     }
 
-    pub(super) fn static_target(&self, oid: usize, sid: usize) -> Result<LinkTarget<'a>> {
+    pub(super) fn elf_target(
+        &self,
+        oid: usize,
+        sid: usize,
+        allow_runtime: bool,
+    ) -> Result<LinkTarget<'a>> {
         let (target, is_tls) = self.resolve_for_relocation(oid, sid)?;
         if is_tls {
             return Err("TLS symbols are unsupported in this static link".into());
         }
-        Ok(target)
+        Ok(if allow_runtime {
+            self.runtime_weak_target(oid, sid, target)
+        } else {
+            target
+        })
+    }
+
+    fn runtime_weak_target(
+        &self,
+        oid: usize,
+        sid: usize,
+        target: LinkTarget<'a>,
+    ) -> LinkTarget<'a> {
+        let LinkTarget::WeakUndefined(name) = target else {
+            return target;
+        };
+        if self.runtime_weak
+            && self.objects[oid].symbols[sid].visibility == 0
+            && !name.contains(&b'@')
+            && !self
+                .requirements
+                .requires_local(self.requirements.hashes().key(name))
+        {
+            LinkTarget::External(Binding::Runtime {
+                object: oid,
+                symbol: sid,
+            })
+        } else {
+            target
+        }
     }
 
     fn resolve_for_relocation(&self, oid: usize, sid: usize) -> Result<(LinkTarget<'a>, bool)> {

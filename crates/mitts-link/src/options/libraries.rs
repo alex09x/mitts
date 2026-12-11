@@ -151,7 +151,7 @@ impl LibraryPaths {
             return Err(context("recursive or deeply nested linker script".into()));
         }
         scripts.push(identity);
-        let directives = script::parse(&source)
+        let directives = script::parse(&source, self.machine)
             .map_err(context)?
             .ok_or_else(|| context("unsupported linker script output format".into()))?;
         for directive in directives {
@@ -221,7 +221,7 @@ impl LibraryPaths {
 
 fn compatible(file: &Path, machine: Machine) -> Result<bool> {
     if let Some(source) = script::source(file)? {
-        return Ok(script::parse(&source)?.is_some());
+        return Ok(script::parse(&source, machine)?.is_some());
     }
     compatible_library(file, machine)
 }

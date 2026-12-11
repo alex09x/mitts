@@ -116,6 +116,7 @@ impl Options {
                 Some("-Bdynamic" | "-dy" | "-call_shared") => mode.static_only = false,
                 Some("--as-needed") => mode.as_needed = true,
                 Some("--no-as-needed") => mode.as_needed = false,
+                Some("--no-add-needed" | "--no-copy-dt-needed-entries") => {}
                 Some("--push-state") => saved_modes.push(mode),
                 Some("--pop-state") => {
                     mode = saved_modes
@@ -148,8 +149,8 @@ impl Options {
                     _ => return Err("unsupported -z option".into()),
                 },
                 // The output already omits static symbols and debug sections.
-                Some("--strip-all" | "-s" | "--strip-debug" | "-S") => {}
-                Some("--eh-frame-hdr" | "-O0" | "-O1" | "-O2") => {}
+                Some("--strip-all" | "-s" | "--strip-debug" | "-S" | "-X") => {}
+                Some("--eh-frame-hdr" | "-O0" | "-O1" | "-O2" | "-EL") => {}
                 Some("--hash-style") => hash_style = value(&mut args, "--hash-style")?,
                 Some("--build-id") => build_id = "default".into(),
                 Some("--incremental-state") => {
@@ -172,6 +173,8 @@ impl Options {
                         export_script = Some(PathBuf::from(path));
                     } else if let Some(path) = suffix(&arg, "--incremental-state=") {
                         incremental_state = Some(PathBuf::from(path));
+                    } else if let Some(emulation) = suffix(&arg, "-m") {
+                        machine = Machine::from_emulation(&emulation)?;
                     } else if let Some(path) =
                         suffix(&arg, "--library-path=").or_else(|| suffix(&arg, "-L"))
                     {

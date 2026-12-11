@@ -11,12 +11,14 @@
 use std::ops::Range;
 
 use crate::bytes::{index, range, u32_at, Result};
+use crate::elf::Machine;
 use crate::image::{align, put, Placement, SectionHeaders, EHDR, PHDR};
 use crate::object::{Object, Section};
 
 pub const PROPERTY: &[u8] = b".note.gnu.property";
 pub const ABI_TAG: &[u8] = b".note.ABI-tag";
 const FEATURE_1_AND: u32 = 0xc000_0002;
+const AARCH64_FEATURE_1_AND: u32 = 0xc000_0000;
 const ISA_1_NEEDED: u32 = 0xc000_8002;
 const FEATURE_2_USED: u32 = 0xc001_0001;
 const ISA_1_USED: u32 = 0xc001_0002;
@@ -43,6 +45,14 @@ struct Properties {
 
 impl Notes {
     pub fn collect(objects: &[Object<'_>]) -> Result<Self> {
+        let machine = objects
+            .first()
+            .map_or(Machine::default(), |object| object.header.machine);
+        let feature_type = if machine == Machine::AArch64 {
+            AARCH64_FEATURE_1_AND
+        } else {
+            FEATURE_1_AND
+        };
         let mut result = Self {
             features: u32::MAX,
             ..Self::default()
@@ -59,7 +69,7 @@ impl Notes {
                         if properties_seen.is_some() {
                             return Err("object has multiple .note.gnu.property sections".into());
                         }
-                        properties_seen = Some(properties(section.data)?);
+                        properties_seen = Some(properties(section.data, machine)?);
                     }
                     ABI_TAG => {
                         let (records, tail) = section.data.as_chunks::<32>();
@@ -88,7 +98,7 @@ impl Notes {
         }
         let merged = [
             (
-                FEATURE_1_AND,
+                feature_type,
                 (result.features != 0).then_some(result.features),
             ),
             (ISA_1_NEEDED, (result.isa != 0).then_some(result.isa)),
@@ -208,7 +218,7 @@ fn gnu_descriptor(bytes: &[u8], kind: u32) -> Result<&[u8]> {
     Ok(&bytes[16..])
 }
 
-fn properties(bytes: &[u8]) -> Result<Properties> {
+fn properties(bytes: &[u8], machine: Machine) -> Result<Properties> {
     let desc = gnu_descriptor(bytes, 5)?;
     let mut properties = Properties::default();
     let mut cursor = 0;
@@ -219,11 +229,12 @@ fn properties(bytes: &[u8]) -> Result<Properties> {
             return Err(format!("unsupported GNU property size for {kind:#x}"));
         }
         let value = u32_at(entry, 8)?;
-        let slot = match kind {
-            FEATURE_1_AND => &mut properties.and,
-            ISA_1_NEEDED => &mut properties.needed,
-            FEATURE_2_USED => &mut properties.feature_used,
-            ISA_1_USED => &mut properties.isa_used,
+        let slot = match (machine, kind) {
+            (Machine::X86_64, FEATURE_1_AND) => &mut properties.and,
+            (Machine::X86_64, ISA_1_NEEDED) => &mut properties.needed,
+            (Machine::X86_64, FEATURE_2_USED) => &mut properties.feature_used,
+            (Machine::X86_64, ISA_1_USED) => &mut properties.isa_used,
+            (Machine::AArch64, AARCH64_FEATURE_1_AND) if value & !3 == 0 => &mut properties.and,
             _ => return Err(format!("unsupported GNU property {kind:#x}")),
         };
         if slot.replace(value).is_some() {

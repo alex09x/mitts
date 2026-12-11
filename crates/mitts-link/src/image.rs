@@ -11,6 +11,7 @@
 mod padding;
 mod rust_metadata;
 mod section_headers;
+mod segments;
 
 use crate::bytes::{index, range, Result};
 use crate::elf::ElfHeader;
@@ -63,15 +64,6 @@ struct Segment {
 }
 
 impl Image {
-    pub fn loader_writable(&self, offset: usize, size: usize) -> bool {
-        let offset = offset as u64;
-        self.segments.last().is_some_and(|segment| {
-            segment.flags & 2 != 0
-                && offset >= segment.offset
-                && offset + size as u64 <= segment.offset + segment.file_size
-        })
-    }
-
     pub fn place(
         objects: &[Object<'_>],
         mut unwind: Option<&mut Unwind>,
@@ -243,7 +235,7 @@ impl Image {
                 }
             }
         }
-        startup.write_code_padding(&mut bytes);
+        startup.write_code_padding(&mut bytes, header)?;
         padding
             .sections
             .sort_unstable_by_key(|slot| (slot.object, slot.section));
