@@ -1,5 +1,5 @@
 /*
- * Mitts Build — freestanding Linux ELF linking for RISC-V and AArch64
+ * Mitts Build — Linux ELF linking for RISC-V and AArch64
  * Copyright (c) 2026 Alexander Panasenko
  *
  * Contact: alex@prod.codes
@@ -9,24 +9,31 @@
  */
 
 mod aarch64;
+mod addresses;
 mod riscv;
 
-use crate::bytes::{index, range, Result};
+use crate::bytes::Result;
 use crate::elf::Machine;
 use crate::gc::{LiveSections, SectionGraph};
-use crate::got::{Got, SlotKind};
 use crate::image::{Image, PlacementOptions};
-use crate::imports::{Exports, Imports};
-use crate::input::{InputPlan, Inputs};
+use crate::imports::Exports;
+use crate::input::Inputs;
 use crate::object::{Object, Relocation};
+use crate::options::Options;
+use crate::pie::Pie;
 use crate::startup::Startup;
 use crate::unwind::Unwind;
 
-use super::{address, find_entry, relocation_section, LinkSymbols, LinkTarget};
+use super::{address, find_entry, relocation_section, LinkSymbols};
+use addresses::{place, Relocator, Targets};
 use riscv::alignment::Alignment;
 
-pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<Vec<u8>> {
-    let input = Inputs::select(plan, Some(entry), false, false, false)?;
+pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
+    let plan = &options.inputs;
+    let entry = options.entry.as_bytes();
+    let interpreter = options.interpreter.as_deref();
+    let dynamic = interpreter.is_some();
+    let input = Inputs::select(plan, Some(entry), dynamic, false, false)?;
     input.requirements.check_duplicates()?;
     let alignment = if plan.machine == Machine::RiscV64 {
         Alignment::plan(&input.objects, &input.names)?
@@ -45,22 +52,23 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
                 .map_err(|error| format!("{name}: {error}"))
         },
     )?;
-    let exports = Exports::select(&[], objects, &input.requirements, None)?;
-    let symbols = LinkSymbols::new(objects, &[], &input.requirements, None, &exports);
+    let libraries = &input.libraries;
+    let exports = Exports::select(libraries, objects, &input.requirements, None)?;
+    let symbols = LinkSymbols::new(objects, libraries, &input.requirements, None, &exports);
     for (object, name) in objects.iter().zip(&input.names) {
         for section in object.sections.iter().filter(|section| section.allocated()) {
             if section.name == b".note.gnu.property" && section.size != 0 {
                 return Err(format!(
-                    "{name}: {} is unsupported in freestanding {} ELF",
+                    "{name}: {} is unsupported in {} ELF",
                     super::label(section.name),
                     plan.machine.name()
                 ));
             }
         }
     }
-    let mut startup = Startup::plan(objects, &input.requirements, false)?;
+    let mut startup = Startup::plan(objects, &input.requirements, dynamic)?;
     let mut unwind = Unwind::collect(objects, None)?;
-    let live = if gc_sections {
+    let live = if options.gc_sections {
         let mut graph = SectionGraph::new(objects, Some((oid, section)));
         startup.add_roots(&mut graph, objects);
         if let Some(frames) = unwind.as_mut() {
@@ -72,15 +80,26 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
     } else {
         None
     };
-    let mut got = Got::default();
+    let mut targets = Targets::new(plan.machine, dynamic);
     for (object, relocation) in relocations(objects, live.as_ref(), unwind.as_ref()) {
-        if uses_got(plan.machine, relocation.kind) {
-            let target = symbols
-                .static_target(object, relocation.symbol)
-                .map_err(|error| format!("{}: {error}", input.names[object]))?;
-            got.reserve(SlotKind::Address, target, object);
-        }
+        targets
+            .reserve(&symbols, libraries, object, &relocation)
+            .map_err(|error| format!("{}: {error}", input.names[object]))?;
     }
+    let mut pie = dynamic
+        .then(|| {
+            let count = targets.loader_writes + targets.got.loader_relocation_count(objects, false);
+            let tables = targets.imports.tables(libraries, objects, &exports, None)?;
+            Pie::new(
+                interpreter,
+                count,
+                tables,
+                startup.tag_count(),
+                false,
+                plan.machine,
+            )
+        })
+        .transpose()?;
     let mut image = Image::place(
         objects,
         unwind.as_mut(),
@@ -89,19 +108,29 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
             live: live.as_ref(),
             ..PlacementOptions::default()
         },
-        got.size()?,
-        0,
-        None,
+        targets.got.size()?,
+        targets.imports.plt_size()?,
+        pie.as_mut(),
         &mut startup,
     )?;
-    got.write(
+    if let Some(pie) = &mut pie {
+        pie.bind_exports(&exports, objects, &image, unwind.is_some(), &startup)?;
+        pie.set_startup_tags(startup.tags(&image, objects)?)?;
+    }
+    targets.got.write(
         &mut image,
         objects,
         &input.names,
-        &Imports::new(false),
-        None,
+        &targets.imports,
+        pie.as_mut(),
     )?;
+    targets.imports.write_plt(&mut image, &targets.got)?;
     let entry_address = address(&image, oid, &objects[oid].symbols[sid])?;
+    let relocate = Relocator {
+        symbols: &symbols,
+        targets: &targets,
+        alignment: &alignment,
+    };
     let mut high_parts = riscv::HighParts::default();
     if plan.machine == Machine::RiscV64 {
         for (object, rela) in relocations(objects, live.as_ref(), unwind.as_ref())
@@ -111,7 +140,7 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
                 offset: alignment.offset(object, &rela)?,
                 ..rela
             };
-            let target = value_for(&image, &symbols, &got, &alignment, object, &rela)?;
+            let target = relocate.value(&image, object, &rela)?;
             let position =
                 image.sections[object][rela.section].ok_or("missing relocation section")?;
             high_parts.insert(object, &rela, target - place(position.address, &rela)?)?;
@@ -127,26 +156,19 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
             offset: alignment.offset(object, &rela)?,
             ..rela
         };
-        relocate(
-            &mut image,
-            &symbols,
-            &got,
-            &high_parts,
-            &alignment,
-            object,
-            &rela,
-        )
-        .map_err(|error| {
-            format!(
-                "{}: {} relocation {} at {:#x}: {error}",
-                input.names[object],
-                plan.machine.name(),
-                rela.kind,
-                rela.offset
-            )
-        })?;
+        relocate
+            .apply(&mut image, pie.as_mut(), &high_parts, object, &rela)
+            .map_err(|error| {
+                format!(
+                    "{}: {} relocation {} at {:#x}: {error}",
+                    input.names[object],
+                    plan.machine.name(),
+                    rela.kind,
+                    rela.offset
+                )
+            })?;
     }
-    image.finish(entry_address, unwind.as_ref(), None, &startup)
+    image.finish(entry_address, unwind.as_ref(), pie.as_mut(), &startup)
 }
 
 fn relocations<'a>(
@@ -180,74 +202,16 @@ pub(super) fn relocation_width(machine: Machine, kind: u32) -> Result<usize> {
     }
 }
 
-fn relocate(
-    image: &mut Image,
-    symbols: &LinkSymbols<'_, '_>,
-    got: &Got<'_>,
-    high_parts: &riscv::HighParts,
-    alignment: &Alignment,
-    object: usize,
-    rela: &Relocation,
+pub(crate) fn write_indirect_jump(
+    machine: Machine,
+    bytes: &mut [u8],
+    slot: u64,
+    pc: u64,
 ) -> Result<()> {
-    let machine = symbols.objects[object].header.machine;
-    let position = image.sections[object][rela.section].ok_or("missing relocation section")?;
-    let pc = place(position.address, rela)?;
-    let start = index(rela.offset)?;
-    let width = relocation_width(machine, rela.kind)?;
-    range(start, width, index(position.size)?)?;
-    let file_start = position
-        .offset
-        .and_then(|offset| offset.checked_add(start))
-        .ok_or("relocation in a section without file bytes")?;
-    let target = if machine == Machine::RiscV64 && riscv::is_paired_low(rela.kind) {
-        high_parts.for_low(object, &symbols.objects[object].symbols[rela.symbol], rela)?
-    } else {
-        value_for(image, symbols, got, alignment, object, rela)?
-    };
-    let dest = range(file_start, width, image.bytes.len())?;
     match machine {
-        Machine::RiscV64 => riscv::apply(rela.kind, &mut image.bytes[dest], target, pc),
-        Machine::AArch64 => aarch64::apply(rela.kind, &mut image.bytes[dest], target, pc),
+        Machine::RiscV64 => riscv::indirect_jump(bytes, slot, pc),
+        Machine::AArch64 => aarch64::indirect_jump(bytes, slot, pc),
         Machine::X86_64 => unreachable!(),
-    }
-}
-
-fn place(section_address: u64, rela: &Relocation) -> Result<i128> {
-    section_address
-        .checked_add(rela.offset)
-        .map(i128::from)
-        .ok_or_else(|| "relocation place overflows".into())
-}
-
-fn value_for(
-    image: &Image,
-    symbols: &LinkSymbols<'_, '_>,
-    got: &Got<'_>,
-    alignment: &Alignment,
-    object: usize,
-    rela: &Relocation,
-) -> Result<i128> {
-    let target = symbols.static_target(object, rela.symbol)?;
-    let objects: &[Object<'_>] = symbols.objects;
-    if uses_got(objects[object].header.machine, rela.kind) {
-        let slot = got.slot_address(image, SlotKind::Address, target)?;
-        return Ok(i128::from(slot) + i128::from(rela.addend));
-    }
-    let value = i128::from(target.address(image, objects)?);
-    let addend = match target {
-        LinkTarget::Defined(object, sid) => {
-            alignment.addend(object, sid, &objects[object].symbols[sid], rela.addend)?
-        }
-        _ => i128::from(rela.addend),
-    };
-    Ok(value + addend)
-}
-
-fn uses_got(machine: Machine, kind: u32) -> bool {
-    match machine {
-        Machine::RiscV64 => kind == riscv::GOT_HI20,
-        Machine::AArch64 => aarch64::uses_got(kind),
-        Machine::X86_64 => false,
     }
 }
 

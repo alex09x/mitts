@@ -10,6 +10,9 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "elf_static_targets/target_pie.rs"]
+mod target_pie;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -265,7 +268,10 @@ fn execute(runner: Option<OsString>, executable: &Path) -> Output {
     } else {
         Command::new(executable)
     };
-    command.output().unwrap()
+    command
+        .env("LD_LIBRARY_PATH", executable.parent().unwrap())
+        .output()
+        .unwrap()
 }
 
 fn ok(command: &mut Command) {

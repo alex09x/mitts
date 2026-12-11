@@ -8,9 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+mod elf_targets;
 mod reflow;
 mod relocate;
-mod static_elf;
 mod symbol_motion;
 mod symbols;
 
@@ -26,15 +26,16 @@ use crate::options::SharedOptions;
 use crate::pie::Pie;
 use crate::startup::Startup;
 use crate::unwind::{FrameRelocations, Unwind};
+pub use elf_targets::link_target_elf;
+pub(crate) use elf_targets::write_indirect_jump;
 pub use relocate::relocation_width;
 use relocate::Relocations;
-pub use static_elf::link_static;
 pub use symbols::LinkSymbols;
 
 pub(crate) fn elf_relocation_width(machine: crate::elf::Machine, kind: u32) -> Result<usize> {
     match machine {
         crate::elf::Machine::X86_64 => relocation_width(kind),
-        _ => static_elf::relocation_width(machine, kind),
+        _ => elf_targets::relocation_width(machine, kind),
     }
 }
 
@@ -176,6 +177,7 @@ pub fn link<'a>(
                 tables,
                 startup.tag_count(),
                 shared.is_some() && got.needs_static_tls(),
+                crate::elf::Machine::X86_64,
             )
         })
         .transpose()?;

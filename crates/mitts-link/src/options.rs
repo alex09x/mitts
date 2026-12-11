@@ -26,7 +26,7 @@ pub const HELP: &str =
 [-pie --dynamic-linker PATH | -shared [--soname NAME] [--version-script FILE]] \
 [-L DIR] [-l NAME] [OBJECT | ARCHIVE]...\n\
 Links x86-64 ELF objects and GNU archives into a Linux executable or shared library.\n\
-Use -m elf64lriscv or -m aarch64linux for freestanding static Linux executables.\n\
+Use -m elf64lriscv or -m aarch64linux for Linux executables.\n\
 Use mitts-link --macho-arm64 --help for the macOS linker.";
 
 pub enum Command {
@@ -194,14 +194,10 @@ impl Options {
             return Err("--no-relax requires RISC-V ELF emulation".into());
         }
         if machine != Machine::X86_64
-            && (pie
-                || shared
-                || interpreter.is_some()
-                || incremental_state.is_some()
-                || reserve_section_space)
+            && (shared || incremental_state.is_some() || reserve_section_space)
         {
             return Err(format!(
-                "{} ELF supports freestanding static executables only",
+                "{} ELF currently supports executable output without incremental state",
                 machine.name()
             ));
         }
@@ -258,7 +254,7 @@ impl Options {
             ..InputPlan::default()
         };
         for (name, mut mode) in inputs {
-            mode.static_only |= machine != Machine::X86_64;
+            mode.static_only |= machine != Machine::X86_64 && !pie;
             let path = match name {
                 InputName::Path(path) => path,
                 InputName::Library(name) => library_paths.find(&name, mode.static_only)?,

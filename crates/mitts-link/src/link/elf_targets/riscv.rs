@@ -86,6 +86,21 @@ pub(super) fn is_paired_low(kind: u32) -> bool {
     matches!(kind, PCREL_LO12_I | PCREL_LO12_S)
 }
 
+pub(super) fn is_call(kind: u32) -> bool {
+    matches!(kind, CALL | CALL_PLT | JAL)
+}
+
+pub(super) fn is_narrow_absolute(kind: u32) -> bool {
+    matches!(kind, ABS32 | HI20 | LO12_I | LO12_S)
+}
+
+pub(super) fn is_direct_relative(kind: u32) -> bool {
+    matches!(
+        kind,
+        BRANCH | RVC_BRANCH | RVC_JUMP | CALL | CALL_PLT | JAL | PCREL32 | PCREL_HI20
+    )
+}
+
 pub(super) fn width(kind: u32) -> Result<usize> {
     match kind {
         ABS64 | CALL | CALL_PLT => Ok(8),
@@ -189,6 +204,21 @@ fn high(instruction: &mut [u8], value: i128) -> Result<()> {
 
 fn low_i(instruction: &mut [u8], value: i128) -> Result<()> {
     field(instruction, 0xfff0_0000, (value as u32 & 0xfff) << 20)
+}
+
+pub(super) fn indirect_jump(bytes: &mut [u8], slot: u64, pc: u64) -> Result<()> {
+    // t3 is a caller-saved register. Eager GOT binding avoids a resolver PLT.
+    for (word, instruction) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([
+        0x0000_0e17u32, // auipc t3, high
+        0x000e_3e03,    // ld t3, low(t3)
+        0x000e_0067,    // jr t3
+        0x0000_0013,    // nop
+    ]) {
+        *word = instruction.to_le_bytes();
+    }
+    let delta = i128::from(slot) - i128::from(pc);
+    high(&mut bytes[..4], delta)?;
+    low_i(&mut bytes[4..8], delta)
 }
 
 fn aligned(value: i128) -> Result<()> {

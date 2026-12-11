@@ -15,13 +15,14 @@ use crate::image::{put, Image, SectionHeaders, EHDR, PHDR};
 use crate::imports::{DynamicSymbols, Exports};
 use crate::object::Object;
 use crate::startup::Startup;
-use dynamic::{Dynamic, Rela, R_RELATIVE};
+use dynamic::{Dynamic, Rela};
 const PT_PHDR: u32 = 6;
 const PT_INTERP: u32 = 3;
 const PT_DYNAMIC: u32 = 2;
 const PT_GNU_RELRO: u32 = 0x6474_e552;
 
 pub struct Pie<'a> {
+    pub machine: crate::elf::Machine,
     interpreter: Option<&'a [u8]>,
     interpreter_at: u64,
     dynamic: Dynamic,
@@ -38,11 +39,13 @@ impl<'a> Pie<'a> {
         tables: DynamicSymbols,
         startup_count: usize,
         static_tls: bool,
+        machine: crate::elf::Machine,
     ) -> Result<Self> {
         if interpreter.is_some_and(|path| path.len() >= 4096 || path.contains(&0)) {
             return Err("ELF interpreter path is invalid or exceeds PATH_MAX".into());
         }
         Ok(Self {
+            machine,
             interpreter,
             interpreter_at: 0,
             dynamic: Dynamic::new(
@@ -51,6 +54,7 @@ impl<'a> Pie<'a> {
                 startup_count,
                 interpreter.is_some(),
                 static_tls,
+                machine.dynamic_relative(),
             )?,
             relro_start: 0,
             relro_size: 0,
@@ -88,14 +92,14 @@ impl<'a> Pie<'a> {
     }
 
     pub fn relative(&mut self, target: u64, addend: u64) -> Result<()> {
-        self.relocate(target, 0, R_RELATIVE, addend)
+        self.relocate(target, 0, self.machine.dynamic_relative(), addend)
     }
 
     // Called after write has sorted and serialized the loader entries.
     pub(crate) fn relative_addend_offset(&self, target: u64) -> Option<usize> {
         let count = self
             .relocs
-            .partition_point(|entry| entry.kind == R_RELATIVE);
+            .partition_point(|entry| entry.kind == self.machine.dynamic_relative());
         let index = self.relocs[..count]
             .binary_search_by_key(&target, |entry| entry.target)
             .ok()?;
@@ -136,7 +140,8 @@ impl<'a> Pie<'a> {
         }
         self.relocs.sort_unstable_by_key(|entry| entry.target);
         self.check_write_overlaps()?;
-        self.relocs.sort_by_key(|entry| entry.kind != R_RELATIVE);
+        let relative = self.machine.dynamic_relative();
+        self.relocs.sort_by_key(|entry| entry.kind != relative);
         self.dynamic.write(bytes, &self.relocs)?;
         if let Some(path) = self.interpreter {
             let interp = index(self.interpreter_at)?;

@@ -70,11 +70,7 @@ fn link_output(options: &options::Options) -> Result<()> {
             .map_err(|error| format!("{}: {error}", options.output.display()))
     };
     if options.inputs.machine != elf::Machine::X86_64 {
-        let image = link::link_static(
-            &options.inputs,
-            options.entry.as_bytes(),
-            options.gc_sections,
-        )?;
+        let image = link::link_target_elf(options)?;
         return write_image(&image);
     }
     if let Some(path) = path {

@@ -15,7 +15,6 @@ use crate::object::Object;
 
 const RELA_SIZE: u64 = 24;
 const DYN_SIZE: u64 = 16;
-pub const R_RELATIVE: u32 = 8;
 
 pub struct Rela {
     pub target: u64,
@@ -38,6 +37,7 @@ pub struct Dynamic {
     startup_tags: Vec<(u64, u64)>,
     executable: bool,
     static_tls: bool,
+    relative_kind: u32,
 }
 
 impl Dynamic {
@@ -47,6 +47,7 @@ impl Dynamic {
         startup_count: usize,
         executable: bool,
         static_tls: bool,
+        relative_kind: u32,
     ) -> Result<Self> {
         let rela_size = (count as u64)
             .checked_mul(RELA_SIZE)
@@ -65,6 +66,7 @@ impl Dynamic {
             startup_tags: Vec::new(),
             executable,
             static_tls,
+            relative_kind,
         })
     }
 
@@ -262,7 +264,10 @@ impl Dynamic {
             tag(7, self.rela_at); // DT_RELA
             tag(8, self.rela_size); // DT_RELASZ
             tag(9, RELA_SIZE); // DT_RELAENT
-            let relative = relocs.iter().take_while(|r| r.kind == R_RELATIVE).count();
+            let relative = relocs
+                .iter()
+                .take_while(|r| r.kind == self.relative_kind)
+                .count();
             tag(0x6fff_fff9, relative as u64); // DT_RELACOUNT
         }
         if !self.tables.versions.is_empty() {

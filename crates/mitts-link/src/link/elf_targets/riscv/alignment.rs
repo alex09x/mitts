@@ -16,7 +16,7 @@ use crate::object::{Object, Relocation, Section, Symbol};
 use super::ALIGN;
 
 #[derive(Default)]
-pub(in crate::link::static_elf) struct Alignment {
+pub(in crate::link) struct Alignment {
     objects: Vec<ObjectLayout>,
 }
 
@@ -40,10 +40,7 @@ struct Padding {
 }
 
 impl Alignment {
-    pub(in crate::link::static_elf) fn plan(
-        objects: &[Object<'_>],
-        names: &[String],
-    ) -> Result<Self> {
+    pub(in crate::link) fn plan(objects: &[Object<'_>], names: &[String]) -> Result<Self> {
         let mut layouts = Vec::with_capacity(objects.len());
         for (object, name) in objects.iter().zip(names) {
             layouts.push(ObjectLayout::plan(object).map_err(|error| format!("{name}: {error}"))?);
@@ -51,10 +48,7 @@ impl Alignment {
         Ok(Self { objects: layouts })
     }
 
-    pub(in crate::link::static_elf) fn install<'a>(
-        &'a self,
-        objects: &mut [Object<'a>],
-    ) -> Result<()> {
+    pub(in crate::link) fn install<'a>(&'a self, objects: &mut [Object<'a>]) -> Result<()> {
         for (layout, object) in self.objects.iter().zip(objects) {
             for (&sid, adjusted) in &layout.sections {
                 object.sections[sid].data = &adjusted.bytes;
@@ -74,18 +68,14 @@ impl Alignment {
         Ok(())
     }
 
-    pub(in crate::link::static_elf) fn offset(
-        &self,
-        object: usize,
-        rela: &Relocation,
-    ) -> Result<u64> {
+    pub(in crate::link) fn offset(&self, object: usize, rela: &Relocation) -> Result<u64> {
         match self.section(object, rela.section) {
             Some(section) => section.translate(rela.offset),
             None => Ok(rela.offset),
         }
     }
 
-    pub(in crate::link::static_elf) fn addend(
+    pub(in crate::link) fn addend(
         &self,
         object: usize,
         sid: usize,

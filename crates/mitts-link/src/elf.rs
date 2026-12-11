@@ -65,6 +65,30 @@ impl Machine {
         self == Self::RiscV64 && matches!(kind, 35 | 39) // R_RISCV_ADD32 or R_RISCV_SUB32
     }
 
+    pub fn dynamic_relative(self) -> u32 {
+        match self {
+            Self::X86_64 => 8,
+            Self::AArch64 => 1027,
+            Self::RiscV64 => 3,
+        }
+    }
+
+    pub fn dynamic_got(self) -> u32 {
+        match self {
+            Self::X86_64 => 6,
+            Self::AArch64 => 1025,
+            Self::RiscV64 => 2,
+        }
+    }
+
+    pub fn absolute_64(self) -> u32 {
+        match self {
+            Self::X86_64 => 1,
+            Self::AArch64 => 257,
+            Self::RiscV64 => 2,
+        }
+    }
+
     pub fn is_relocation_hint(self, kind: u32) -> bool {
         kind == 0 || (self == Self::RiscV64 && kind == 51) // R_RISCV_RELAX
     }

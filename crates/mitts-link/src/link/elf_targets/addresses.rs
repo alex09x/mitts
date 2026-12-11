@@ -1,0 +1,221 @@
+/*
+ * Mitts Build — address resolution for RISC-V and AArch64 ELF
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/mitts
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+use crate::bytes::{index, range, Result};
+use crate::elf::Machine;
+use crate::got::{Got, SlotKind};
+use crate::image::Image;
+use crate::imports::Imports;
+use crate::link::{LinkSymbols, LinkTarget};
+use crate::object::Relocation;
+use crate::pie::Pie;
+use crate::shared::Library;
+
+use super::{aarch64, relocation_width, riscv, Alignment};
+
+pub(super) struct Targets<'a> {
+    pub got: Got<'a>,
+    pub imports: Imports,
+    pub loader_writes: usize,
+    machine: Machine,
+    pie: bool,
+}
+
+impl<'a> Targets<'a> {
+    pub fn new(machine: Machine, pie: bool) -> Self {
+        Self {
+            got: Got::default(),
+            imports: Imports::for_machine(machine),
+            loader_writes: 0,
+            machine,
+            pie,
+        }
+    }
+
+    pub fn reserve(
+        &mut self,
+        symbols: &LinkSymbols<'a, '_>,
+        libraries: &[Library<'a>],
+        oid: usize,
+        rela: &Relocation,
+    ) -> Result<()> {
+        let got = uses_got(self.machine, rela.kind);
+        let call = self.pie && is_call(self.machine, rela.kind);
+        let pointer = self.pie && rela.kind == self.machine.absolute_64();
+        if !(got || call || pointer) {
+            return Ok(());
+        }
+        let target = symbols.static_target(oid, rela.symbol)?;
+        if let LinkTarget::External(binding) = target {
+            let weak = symbols.objects[oid].symbols[rela.symbol].binding == 2;
+            self.imports
+                .register(libraries, symbols.objects, binding, weak, call)?;
+            if call {
+                self.got.reserve(SlotKind::Address, target, oid);
+            }
+        }
+        if got {
+            self.got.reserve(SlotKind::Address, target, oid);
+        } else if pointer
+            && (matches!(target, LinkTarget::External(_)) || target.image_relative(symbols.objects))
+        {
+            self.loader_writes += 1;
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Relocator<'r, 'o, 'a> {
+    pub symbols: &'r LinkSymbols<'a, 'o>,
+    pub targets: &'r Targets<'a>,
+    pub alignment: &'r Alignment,
+}
+
+impl Relocator<'_, '_, '_> {
+    pub fn value(&self, image: &Image, object: usize, rela: &Relocation) -> Result<i128> {
+        let target = self.symbols.static_target(object, rela.symbol)?;
+        if uses_got(self.targets.machine, rela.kind) {
+            let slot = self
+                .targets
+                .got
+                .slot_address(image, SlotKind::Address, target)?;
+            return Ok(i128::from(slot) + i128::from(rela.addend));
+        }
+        if let LinkTarget::External(binding) = target {
+            if is_call(self.targets.machine, rela.kind) {
+                let entry = self.targets.imports.plt_address(image, binding)?;
+                return Ok(i128::from(entry) + i128::from(rela.addend));
+            }
+        }
+        if self.targets.pie
+            && is_direct_relative(self.targets.machine, rela.kind)
+            && !target.image_relative(self.symbols.objects)
+        {
+            return Err(
+                "PIE PC-relative relocation requires an image symbol or imported call".into(),
+            );
+        }
+        self.address(image, target, rela.addend)
+    }
+
+    fn address(&self, image: &Image, target: LinkTarget<'_>, addend: i64) -> Result<i128> {
+        let objects = self.symbols.objects;
+        let value = i128::from(target.address(image, objects)?);
+        let addend = match target {
+            LinkTarget::Defined(object, sid) => {
+                self.alignment
+                    .addend(object, sid, &objects[object].symbols[sid], addend)?
+            }
+            _ => i128::from(addend),
+        };
+        Ok(value + addend)
+    }
+
+    pub fn apply(
+        &self,
+        image: &mut Image,
+        pie: Option<&mut Pie<'_>>,
+        high_parts: &riscv::HighParts,
+        object: usize,
+        rela: &Relocation,
+    ) -> Result<()> {
+        let machine = self.targets.machine;
+        let position = image.sections[object][rela.section].ok_or("missing relocation section")?;
+        let pc = place(position.address, rela)?;
+        let start = index(rela.offset)?;
+        let width = relocation_width(machine, rela.kind)?;
+        range(start, width, index(position.size)?)?;
+        let file_start = position
+            .offset
+            .and_then(|offset| offset.checked_add(start))
+            .ok_or("relocation in a section without file bytes")?;
+        let dest = range(file_start, width, image.bytes.len())?;
+        let target = self.symbols.static_target(object, rela.symbol)?;
+        if let Some(pie) = pie {
+            if rela.kind == machine.absolute_64()
+                && (matches!(target, LinkTarget::External(_))
+                    || target.image_relative(self.symbols.objects))
+            {
+                if !image.loader_writable(file_start, width) {
+                    return Err("PIE loader relocation requires a writable pointer".into());
+                }
+                return match target {
+                    LinkTarget::External(binding) => {
+                        let symbol = self.targets.imports.symbol_index(binding)?;
+                        pie.import(pc as u64, symbol, machine.absolute_64(), rela.addend as u64)
+                    }
+                    _ => {
+                        let value = self.address(image, target, rela.addend)?;
+                        let value = u64::try_from(value).map_err(|_| "PIE pointer overflows")?;
+                        pie.relative(pc as u64, value)
+                    }
+                };
+            }
+            if target.image_relative(self.symbols.objects) && is_narrow_absolute(machine, rela.kind)
+            {
+                return Err("PIE cannot use a narrow absolute address of an image symbol".into());
+            }
+            pie.fixed_write(pc as u64, width);
+        }
+        let value = if machine == Machine::RiscV64 && riscv::is_paired_low(rela.kind) {
+            high_parts.for_low(
+                object,
+                &self.symbols.objects[object].symbols[rela.symbol],
+                rela,
+            )?
+        } else {
+            self.value(image, object, rela)?
+        };
+        match machine {
+            Machine::RiscV64 => riscv::apply(rela.kind, &mut image.bytes[dest], value, pc),
+            Machine::AArch64 => aarch64::apply(rela.kind, &mut image.bytes[dest], value, pc),
+            Machine::X86_64 => unreachable!(),
+        }
+    }
+}
+
+pub(super) fn place(section_address: u64, rela: &Relocation) -> Result<i128> {
+    section_address
+        .checked_add(rela.offset)
+        .map(i128::from)
+        .ok_or_else(|| "relocation place overflows".into())
+}
+
+fn uses_got(machine: Machine, kind: u32) -> bool {
+    match machine {
+        Machine::RiscV64 => kind == riscv::GOT_HI20,
+        Machine::AArch64 => aarch64::uses_got(kind),
+        Machine::X86_64 => false,
+    }
+}
+
+fn is_call(machine: Machine, kind: u32) -> bool {
+    match machine {
+        Machine::RiscV64 => riscv::is_call(kind),
+        Machine::AArch64 => aarch64::is_call(kind),
+        Machine::X86_64 => false,
+    }
+}
+
+fn is_narrow_absolute(machine: Machine, kind: u32) -> bool {
+    match machine {
+        Machine::RiscV64 => riscv::is_narrow_absolute(kind),
+        Machine::AArch64 => aarch64::is_narrow_absolute(kind),
+        Machine::X86_64 => false,
+    }
+}
+
+fn is_direct_relative(machine: Machine, kind: u32) -> bool {
+    match machine {
+        Machine::RiscV64 => riscv::is_direct_relative(kind),
+        Machine::AArch64 => aarch64::is_direct_relative(kind),
+        Machine::X86_64 => false,
+    }
+}

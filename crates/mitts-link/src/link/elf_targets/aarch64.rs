@@ -39,6 +39,31 @@ pub(super) fn uses_got(kind: u32) -> bool {
     matches!(kind, ADR_GOT_PAGE | LD64_GOT_LO12_NC)
 }
 
+pub(super) fn is_call(kind: u32) -> bool {
+    matches!(kind, CALL26 | JUMP26)
+}
+
+pub(super) fn is_narrow_absolute(kind: u32) -> bool {
+    matches!(kind, ABS32 | ABS16)
+}
+
+pub(super) fn is_direct_relative(kind: u32) -> bool {
+    matches!(
+        kind,
+        JUMP26
+            | CALL26
+            | CONDBR19
+            | TSTBR14
+            | LD_PREL_LO19
+            | ADR_PREL_LO21
+            | ADR_PREL_PG_HI21
+            | ADR_PREL_PG_HI21_NC
+            | PREL64
+            | PREL32
+            | PREL16
+    )
+}
+
 pub(super) fn width(kind: u32) -> Result<usize> {
     match kind {
         ABS64 | PREL64 => Ok(8),
@@ -85,6 +110,22 @@ fn adr(instruction: &mut [u8], imm: u32) -> Result<()> {
         0x60ff_ffe0,
         ((imm & 3) << 29) | ((imm >> 2) << 5),
     )
+}
+
+pub(super) fn indirect_jump(bytes: &mut [u8], slot: u64, pc: u64) -> Result<()> {
+    // The AArch64 ABI reserves x16 and x17 as call-clobbered IP registers.
+    for (word, instruction) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([
+        0x9000_0010u32, // adrp x16, GOT page
+        0xf940_0211,    // ldr x17, [x16, GOT offset]
+        0xd61f_0220,    // br x17
+        0xd503_201f,    // nop
+    ]) {
+        *word = instruction.to_le_bytes();
+    }
+    let slot = i128::from(slot);
+    let pc = i128::from(pc);
+    apply(ADR_GOT_PAGE, &mut bytes[..4], slot, pc)?;
+    apply(LD64_GOT_LO12_NC, &mut bytes[4..8], slot, pc + 4)
 }
 
 fn branch(instruction: &mut [u8], delta: i128, bits: u32, shift: u32) -> Result<()> {

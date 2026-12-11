@@ -207,6 +207,7 @@ impl<'a> Inputs<'a> {
                         bytes,
                         input.path.as_os_str().as_encoded_bytes(),
                         self.requirements.hashes(),
+                        self.machine,
                     )
                     .map_err(context)?;
                     if let Some(names) = &mut self.protected_names {

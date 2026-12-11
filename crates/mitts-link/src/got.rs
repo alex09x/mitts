@@ -204,7 +204,7 @@ fn write_slot(
             let pie = pie.ok_or("external GOT slot requires PIE")?;
             let symbol = imports.symbol_index(binding)?;
             match kind {
-                SlotKind::Address => pie.import(at as u64, symbol, 6, 0), // R_X86_64_GLOB_DAT
+                SlotKind::Address => pie.import(at as u64, symbol, pie.machine.dynamic_got(), 0),
                 SlotKind::ThreadOffset => pie.import(at as u64, symbol, TPOFF64, 0),
                 SlotKind::DynamicIndex => {
                     pie.import(at as u64, symbol, DTPMOD64, 0)?;
