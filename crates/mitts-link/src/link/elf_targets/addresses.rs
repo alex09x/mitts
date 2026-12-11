@@ -78,7 +78,8 @@ impl<'a> Targets<'a> {
         rela: &Relocation,
     ) -> Result<LinkTarget<'a>> {
         let slot = got_slot(self.machine, rela.kind);
-        let needs_tls = slot.is_some_and(|kind| kind != SlotKind::Address);
+        let needs_tls = slot.is_some_and(|kind| kind != SlotKind::Address)
+            || is_local_tls(self.machine, rela.kind);
         let runtime = self.pie
             && (slot.is_some()
                 || is_call(self.machine, rela.kind)
@@ -106,6 +107,19 @@ impl Relocator<'_, '_, '_> {
             return Ok(i128::from(gp) + i128::from(rela.addend));
         }
         let target = self.targets.symbol(self.symbols, object, rela)?;
+        if is_local_tls(self.targets.machine, rela.kind) {
+            let offset = target.tls_offset(image, self.symbols.objects)?;
+            let offset = if self.targets.machine == Machine::AArch64 {
+                image
+                    .tls
+                    .as_ref()
+                    .ok_or("missing executable TLS template")?
+                    .aarch64_thread_offset(offset)?
+            } else {
+                offset
+            };
+            return Ok(i128::from(offset) + i128::from(rela.addend));
+        }
         if let Some(kind) = got_slot(self.targets.machine, rela.kind) {
             let slot = self.targets.got.slot_address(image, kind, target)?;
             return Ok(i128::from(slot) + i128::from(rela.addend));
@@ -161,6 +175,9 @@ impl Relocator<'_, '_, '_> {
         let dest = range(file_start, width, image.bytes.len())?;
         if machine == Machine::AArch64 && rela.kind == aarch64::TLSDESC_CALL {
             return aarch64::check_tls_call(&image.bytes[dest]);
+        }
+        if machine == Machine::RiscV64 && rela.kind == riscv::TPREL_ADD {
+            return riscv::check_tprel_add(&image.bytes[dest]);
         }
         if let Some(pie) = pie {
             if rela.kind == machine.absolute_64() {
@@ -233,6 +250,14 @@ fn is_call(machine: Machine, kind: u32) -> bool {
     match machine {
         Machine::RiscV64 => riscv::is_call(kind),
         Machine::AArch64 => aarch64::is_call(kind),
+        Machine::X86_64 => false,
+    }
+}
+
+fn is_local_tls(machine: Machine, kind: u32) -> bool {
+    match machine {
+        Machine::RiscV64 => riscv::is_local_tls(kind),
+        Machine::AArch64 => aarch64::is_local_tls(kind),
         Machine::X86_64 => false,
     }
 }

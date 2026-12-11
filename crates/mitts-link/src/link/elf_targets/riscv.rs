@@ -32,6 +32,10 @@ const PCREL_LO12_S: u32 = 25;
 const HI20: u32 = 26;
 const LO12_I: u32 = 27;
 const LO12_S: u32 = 28;
+const TPREL_HI20: u32 = 29;
+const TPREL_LO12_I: u32 = 30;
+const TPREL_LO12_S: u32 = 31;
+pub(super) const TPREL_ADD: u32 = 32;
 const ADD8: u32 = 33;
 const ADD64: u32 = 36;
 const SUB8: u32 = 37;
@@ -133,6 +137,19 @@ pub(super) fn is_paired_low(kind: u32) -> bool {
     matches!(kind, PCREL_LO12_I | PCREL_LO12_S)
 }
 
+pub(super) fn is_local_tls(kind: u32) -> bool {
+    matches!(kind, TPREL_HI20 | TPREL_LO12_I | TPREL_LO12_S | TPREL_ADD)
+}
+
+pub(super) fn check_tprel_add(bytes: &[u8]) -> Result<()> {
+    let instruction = crate::bytes::u32_at(bytes, 0)?;
+    let tp = (instruction >> 15) & 0x1f == 4 || (instruction >> 20) & 0x1f == 4;
+    if instruction & 0xfe00_707f != 0x33 || !tp {
+        return Err("R_RISCV_TPREL_ADD requires ADD with the thread pointer".into());
+    }
+    Ok(())
+}
+
 pub(super) fn is_call(kind: u32) -> bool {
     matches!(kind, CALL | CALL_PLT | JAL)
 }
@@ -152,7 +169,8 @@ pub(super) fn width(kind: u32) -> Result<usize> {
     match kind {
         ABS64 | CALL | CALL_PLT => Ok(8),
         ABS32 | BRANCH | JAL | GOT_HI20 | TLS_GD_HI20 | PCREL_HI20 | PCREL_LO12_I
-        | PCREL_LO12_S | HI20 | LO12_I | LO12_S | PCREL32 => Ok(4),
+        | PCREL_LO12_S | HI20 | LO12_I | LO12_S | PCREL32 | TPREL_HI20 | TPREL_LO12_I
+        | TPREL_LO12_S | TPREL_ADD => Ok(4),
         RVC_BRANCH | RVC_JUMP => Ok(2),
         ADD8..=ADD64 => Ok(1 << (kind - ADD8)),
         SUB8..=SUB64 => Ok(1 << (kind - SUB8)),
@@ -173,9 +191,9 @@ pub(super) fn apply(kind: u32, bytes: &mut [u8], target: i128, pc: i128) -> Resu
             low_i(&mut bytes[4..], delta)
         }
         GOT_HI20 | TLS_GD_HI20 | PCREL_HI20 => high(bytes, delta),
-        HI20 => high(bytes, target),
-        PCREL_LO12_I | LO12_I => low_i(bytes, target),
-        PCREL_LO12_S | LO12_S => {
+        HI20 | TPREL_HI20 => high(bytes, target),
+        PCREL_LO12_I | LO12_I | TPREL_LO12_I => low_i(bytes, target),
+        PCREL_LO12_S | LO12_S | TPREL_LO12_S => {
             let low = target as u32 & 0xfff;
             field(
                 bytes,

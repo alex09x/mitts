@@ -34,10 +34,17 @@ const LDST64_ABS_LO12_NC: u32 = 286;
 const LDST128_ABS_LO12_NC: u32 = 299;
 const ADR_GOT_PAGE: u32 = 311;
 const LD64_GOT_LO12_NC: u32 = 312;
+const TLSLE_ADD_HI12: u32 = 549;
+const TLSLE_ADD_LO12: u32 = 550;
+const TLSLE_ADD_LO12_NC: u32 = 551;
+const TLSLE_LDST8: u32 = 552;
+const TLSLE_LDST64_NC: u32 = 559;
 const TLSDESC_ADR_PAGE21: u32 = 562;
 const TLSDESC_LD64_LO12: u32 = 563;
 const TLSDESC_ADD_LO12: u32 = 564;
 pub(super) const TLSDESC_CALL: u32 = 569;
+const TLSLE_LDST128: u32 = 570;
+const TLSLE_LDST128_NC: u32 = 571;
 
 pub(super) fn uses_got(kind: u32) -> bool {
     matches!(kind, ADR_GOT_PAGE | LD64_GOT_LO12_NC)
@@ -47,6 +54,13 @@ pub(super) fn uses_tls_descriptor(kind: u32) -> bool {
     matches!(
         kind,
         TLSDESC_ADR_PAGE21 | TLSDESC_LD64_LO12 | TLSDESC_ADD_LO12
+    )
+}
+
+pub(super) fn is_local_tls(kind: u32) -> bool {
+    matches!(
+        kind,
+        TLSLE_ADD_HI12..=TLSLE_LDST64_NC | TLSLE_LDST128 | TLSLE_LDST128_NC
     )
 }
 
@@ -91,6 +105,7 @@ pub(super) fn width(kind: u32) -> Result<usize> {
         | LDST16_ABS_LO12_NC | LDST32_ABS_LO12_NC | LDST64_ABS_LO12_NC | LDST128_ABS_LO12_NC
         | ADR_GOT_PAGE | LD64_GOT_LO12_NC | TLSDESC_ADR_PAGE21 | TLSDESC_LD64_LO12
         | TLSDESC_ADD_LO12 | TLSDESC_CALL => Ok(4),
+        _ if is_local_tls(kind) => Ok(4),
         _ => Err("unsupported AArch64 relocation".into()),
     }
 }
@@ -119,6 +134,7 @@ pub(super) fn apply(kind: u32, bytes: &mut [u8], target: i128, pc: i128) -> Resu
         LDST32_ABS_LO12_NC => page_offset(bytes, target, 2),
         LDST64_ABS_LO12_NC | LD64_GOT_LO12_NC | TLSDESC_LD64_LO12 => page_offset(bytes, target, 3),
         LDST128_ABS_LO12_NC => page_offset(bytes, target, 4),
+        _ if is_local_tls(kind) => local_tls(kind, bytes, target),
         _ => Err("unsupported AArch64 relocation".into()),
     }
 }
@@ -164,4 +180,26 @@ fn page_offset(instruction: &mut [u8], target: i128, shift: u32) -> Result<()> {
         0x003f_fc00,
         (((target as u32) & 0xfff) >> shift) << 10,
     )
+}
+
+fn local_tls(kind: u32, instruction: &mut [u8], offset: i128) -> Result<()> {
+    if kind == TLSLE_ADD_HI12 {
+        if !(0..(1 << 24)).contains(&offset) {
+            return Err("AArch64 local-exec TLS offset exceeds 24 bits".into());
+        }
+        return field(instruction, 0x003f_fc00, ((offset as u32) >> 12) << 10);
+    }
+    let (shift, checked) = match kind {
+        TLSLE_ADD_LO12 => (0, true),
+        TLSLE_ADD_LO12_NC => (0, false),
+        TLSLE_LDST8..=TLSLE_LDST64_NC => {
+            let kind = kind - TLSLE_LDST8;
+            (kind / 2, kind.is_multiple_of(2))
+        }
+        _ => (4, kind == TLSLE_LDST128),
+    };
+    if checked && !(0..4096).contains(&offset) {
+        return Err("AArch64 TLS low relocation exceeds 12 bits".into());
+    }
+    page_offset(instruction, offset, shift)
 }

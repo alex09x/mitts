@@ -71,6 +71,14 @@ impl Machine {
         }
     }
 
+    pub fn pc_relative_double_word(self) -> Option<u32> {
+        match self {
+            Self::X86_64 => Some(24),
+            Self::AArch64 => Some(260),
+            Self::RiscV64 => None,
+        }
+    }
+
     pub fn frame_range_adjustment(self, kind: u32) -> bool {
         self == Self::RiscV64 && matches!(kind, 35 | 39) // R_RISCV_ADD32 or R_RISCV_SUB32
     }

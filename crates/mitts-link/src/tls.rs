@@ -155,6 +155,13 @@ impl Tls {
         Ok(-i64::try_from(distance).map_err(|_| "TLS offset exceeds 64 bits")?)
     }
 
+    pub(crate) fn aarch64_thread_offset(&self, symbol_offset: u64) -> Result<u64> {
+        // AArch64's executable TLS block follows the loader's two-word TCB.
+        align(16, self.alignment())?
+            .checked_add(symbol_offset)
+            .ok_or_else(|| "TLS offset exceeds 64 bits".into())
+    }
+
     pub fn section_count(&self) -> usize {
         usize::from(!self.initialized.is_empty()) + usize::from(!self.zeroed.is_empty())
     }

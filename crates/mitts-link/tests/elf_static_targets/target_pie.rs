@@ -146,12 +146,26 @@ fn gcc_riscv64_general_dynamic_tls_is_independent_per_thread() {
 }
 
 #[test]
+fn gcc_riscv64_local_exec_tls_is_independent_per_thread() {
+    gcc_pie(
+        RISCV64,
+        TLS_PROGRAM,
+        &["-ftls-model=local-exec", "-pthread"],
+    );
+}
+
+#[test]
 fn gcc_aarch64_tls_descriptors_are_independent_per_thread() {
     gcc_pie(
         ARM64,
         TLS_PROGRAM,
         &["-fPIC", "-ftls-model=global-dynamic", "-pthread"],
     );
+}
+
+#[test]
+fn gcc_aarch64_local_exec_tls_is_independent_per_thread() {
+    gcc_pie(ARM64, TLS_PROGRAM, &["-ftls-model=local-exec", "-pthread"]);
 }
 
 fn gcc_pie(target: Target, program: &str, extra_flags: &[&str]) {
