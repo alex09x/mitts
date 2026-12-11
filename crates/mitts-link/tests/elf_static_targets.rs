@@ -109,6 +109,36 @@ fn riscv64_links_static_calls_got_and_pcrel_pairs() {
 }
 
 #[test]
+fn riscv64_realigns_code_and_resolves_shifted_symbols() {
+    let entry = r#"
+        .p2align 3
+        .globl _start
+    _start:
+        call answer
+        lla t0, .Laligned
+        andi t0, t0, 15
+        add a0, a0, t0
+        li a7, 93
+        ecall
+        .p2align 4
+    .Laligned:
+        nop
+    "#;
+    let archive = r#"
+        .p2align 3
+        .globl answer
+    answer:
+        li a0, 42
+        ret
+    "#;
+    let target = Target {
+        cc_flags: &["-mabi=lp64d", "-march=rv64gc", "-mrelax"],
+        ..RISCV64
+    };
+    link_and_run(target, entry, archive);
+}
+
+#[test]
 fn aarch64_links_static_calls_got_and_page_offsets() {
     let entry = r#"
         .globl _start

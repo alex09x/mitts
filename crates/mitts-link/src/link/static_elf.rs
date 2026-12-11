@@ -21,11 +21,19 @@ use crate::input::{InputPlan, Inputs};
 use crate::object::{Object, Relocation};
 use crate::startup::Startup;
 
-use super::{address, find_entry, LinkSymbols};
+use super::{address, find_entry, LinkSymbols, LinkTarget};
+use riscv::alignment::Alignment;
 
 pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<Vec<u8>> {
     let input = Inputs::select(plan, Some(entry), false, false, false)?;
     input.requirements.check_duplicates()?;
+    let alignment = if plan.machine == Machine::RiscV64 {
+        Alignment::plan(&input.objects, &input.names)?
+    } else {
+        Alignment::default()
+    };
+    let mut input = input;
+    alignment.install(&mut input.objects)?;
     let objects = &input.objects;
     let (oid, sid, section) = find_entry(objects, &input.requirements, entry)?;
     let header = objects.iter().zip(&input.names).try_fold(
@@ -102,22 +110,33 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
     let mut high_parts = riscv::HighParts::default();
     if plan.machine == Machine::RiscV64 {
         for (object, rela) in relocations().filter(|(_, rela)| riscv::is_paired_high(rela.kind)) {
-            let target = value_for(&image, &symbols, &got, object, &rela)?;
+            let rela = Relocation {
+                offset: alignment.offset(object, &rela)?,
+                ..rela
+            };
+            let target = value_for(&image, &symbols, &got, &alignment, object, &rela)?;
             let position =
                 image.sections[object][rela.section].ok_or("missing relocation section")?;
             high_parts.insert(object, &rela, target - place(position.address, &rela)?)?;
         }
     }
     for (object, rela) in relocations() {
-        if rela.kind == 0 || (plan.machine == Machine::RiscV64 && rela.kind == riscv::RELAX) {
+        if rela.kind == 0
+            || (plan.machine == Machine::RiscV64
+                && matches!(rela.kind, riscv::RELAX | riscv::ALIGN))
+        {
             continue;
         }
+        let rela = Relocation {
+            offset: alignment.offset(object, &rela)?,
+            ..rela
+        };
         relocate(
-            plan.machine,
             &mut image,
             &symbols,
             &got,
             &high_parts,
+            &alignment,
             object,
             &rela,
         )
@@ -135,14 +154,15 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
 }
 
 fn relocate(
-    machine: Machine,
     image: &mut Image,
     symbols: &LinkSymbols<'_, '_>,
     got: &Got<'_>,
     high_parts: &riscv::HighParts,
+    alignment: &Alignment,
     object: usize,
     rela: &Relocation,
 ) -> Result<()> {
+    let machine = symbols.objects[object].header.machine;
     let position = image.sections[object][rela.section].ok_or("missing relocation section")?;
     let pc = place(position.address, rela)?;
     let start = index(rela.offset)?;
@@ -159,7 +179,7 @@ fn relocate(
     let target = if machine == Machine::RiscV64 && riscv::is_paired_low(rela.kind) {
         high_parts.for_low(object, &symbols.objects[object].symbols[rela.symbol], rela)?
     } else {
-        value_for(image, symbols, got, object, rela)?
+        value_for(image, symbols, got, alignment, object, rela)?
     };
     let dest = range(file_start, width, image.bytes.len())?;
     match machine {
@@ -180,17 +200,24 @@ fn value_for(
     image: &Image,
     symbols: &LinkSymbols<'_, '_>,
     got: &Got<'_>,
+    alignment: &Alignment,
     object: usize,
     rela: &Relocation,
 ) -> Result<i128> {
     let target = symbols.static_target(object, rela.symbol)?;
     let objects: &[Object<'_>] = symbols.objects;
-    let address = if uses_got(objects[object].header.machine, rela.kind) {
-        got.slot_address(image, SlotKind::Address, target)?
-    } else {
-        target.address(image, objects)?
+    if uses_got(objects[object].header.machine, rela.kind) {
+        let slot = got.slot_address(image, SlotKind::Address, target)?;
+        return Ok(i128::from(slot) + i128::from(rela.addend));
+    }
+    let value = i128::from(target.address(image, objects)?);
+    let addend = match target {
+        LinkTarget::Defined(object, sid) => {
+            alignment.addend(object, sid, &objects[object].symbols[sid], rela.addend)?
+        }
+        _ => i128::from(rela.addend),
     };
-    Ok(i128::from(address) + i128::from(rela.addend))
+    Ok(value + addend)
 }
 
 fn uses_got(machine: Machine, kind: u32) -> bool {

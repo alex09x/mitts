@@ -8,6 +8,8 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+pub(super) mod alignment;
+
 use std::collections::HashMap;
 
 use crate::bytes::Result;
@@ -32,7 +34,7 @@ const ADD8: u32 = 33;
 const ADD64: u32 = 36;
 const SUB8: u32 = 37;
 const SUB64: u32 = 40;
-const ALIGN: u32 = 43;
+pub(super) const ALIGN: u32 = 43;
 const RVC_BRANCH: u32 = 44;
 const RVC_JUMP: u32 = 45;
 pub(super) const RELAX: u32 = 51;
@@ -91,7 +93,6 @@ pub(super) fn width(kind: u32) -> Result<usize> {
         RVC_BRANCH | RVC_JUMP => Ok(2),
         ADD8..=ADD64 => Ok(1 << (kind - ADD8)),
         SUB8..=SUB64 => Ok(1 << (kind - SUB8)),
-        ALIGN => Err("R_RISCV_ALIGN requires relaxation; assemble with -mno-relax".into()),
         _ => Err("unsupported RISC-V relocation".into()),
     }
 }
