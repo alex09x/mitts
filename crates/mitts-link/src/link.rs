@@ -31,6 +31,13 @@ use relocate::Relocations;
 pub use static_elf::link_static;
 pub use symbols::LinkSymbols;
 
+pub(crate) fn elf_relocation_width(machine: crate::elf::Machine, kind: u32) -> Result<usize> {
+    match machine {
+        crate::elf::Machine::X86_64 => relocation_width(kind),
+        _ => static_elf::relocation_width(machine, kind),
+    }
+}
+
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub enum LinkTarget<'a> {
     Defined(usize, usize),

@@ -12,7 +12,8 @@ use std::ops::Range;
 
 use super::PC_REL_I32;
 use crate::bytes::{index, range, read, u32_at, Result};
-use crate::link::relocation_width;
+use crate::elf::Machine;
+use crate::link::elf_relocation_width;
 use crate::object::Relocation;
 
 #[derive(Default)]
@@ -31,6 +32,13 @@ pub struct FrameRecord {
 pub struct Fde {
     pub cie: usize,
     pub length: i32,
+    pub relocated_length: bool,
+}
+
+impl Fde {
+    pub fn has_range(&self) -> bool {
+        self.length != 0 || self.relocated_length
+    }
 }
 
 impl FrameRecord {
@@ -91,6 +99,7 @@ impl FrameRecords {
                     Some(Fde {
                         cie: cie_record,
                         length,
+                        relocated_length: false,
                     }),
                     pointer,
                     instructions,
@@ -108,14 +117,20 @@ impl FrameRecords {
         Ok(frames)
     }
 
-    pub fn check_relocation(&self, relocation: &Relocation) -> Result<usize> {
+    pub fn check_relocation(&mut self, machine: Machine, relocation: &Relocation) -> Result<usize> {
         let offset = index(relocation.offset)?;
-        let width = relocation_width(relocation.kind)?;
+        let width = elf_relocation_width(machine, relocation.kind)?;
         if let Some(rid) = self.record_at(offset) {
-            let record = &self.entries[rid];
+            let record = &mut self.entries[rid];
+            if let Some(fde) = record.fde.as_mut().filter(|_| offset == record.start + 12) {
+                if machine.frame_range_adjustment(relocation.kind) {
+                    fde.relocated_length = true;
+                    return Ok(rid);
+                }
+            }
             let pc32_operand = (record.fde.is_some() && offset == record.start + 8)
                 || record.encoded_pointer == Some(offset);
-            if (pc32_operand && relocation.kind == 2)
+            if (pc32_operand && relocation.kind == machine.pc_relative_word())
                 || (offset >= record.instructions.start
                     && range(offset, width, record.instructions.end).is_ok())
             {

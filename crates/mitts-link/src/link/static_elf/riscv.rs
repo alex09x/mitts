@@ -37,7 +37,8 @@ const SUB64: u32 = 40;
 pub(super) const ALIGN: u32 = 43;
 const RVC_BRANCH: u32 = 44;
 const RVC_JUMP: u32 = 45;
-pub(super) const RELAX: u32 = 51;
+const SUB6: u32 = 52;
+const SET6: u32 = 53;
 const PCREL32: u32 = 57;
 
 #[derive(Default)]
@@ -93,6 +94,7 @@ pub(super) fn width(kind: u32) -> Result<usize> {
         RVC_BRANCH | RVC_JUMP => Ok(2),
         ADD8..=ADD64 => Ok(1 << (kind - ADD8)),
         SUB8..=SUB64 => Ok(1 << (kind - SUB8)),
+        SUB6 | SET6 => Ok(1),
         _ => Err("unsupported RISC-V relocation".into()),
     }
 }
@@ -154,6 +156,15 @@ pub(super) fn apply(kind: u32, bytes: &mut [u8], target: i128, pc: i128) -> Resu
                 | ((imm & 0x0e) << 2)
                 | ((imm & 0x20) >> 3);
             compressed(bytes, 0x1ffc, value)
+        }
+        SUB6 | SET6 => {
+            let value = if kind == SUB6 {
+                bytes[0].wrapping_sub(target as u8)
+            } else {
+                target as u8
+            };
+            bytes[0] = (bytes[0] & 0xc0) | (value & 0x3f);
+            Ok(())
         }
         ADD8..=ADD64 | SUB8..=SUB64 => {
             let mut old = [0; 8];

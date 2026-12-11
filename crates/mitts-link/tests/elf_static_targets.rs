@@ -105,7 +105,7 @@ fn riscv64_links_static_calls_got_and_pcrel_pairs() {
     pointer:
         .dword value
     "#;
-    link_and_run(RISCV64, entry, archive);
+    link_and_run(RISCV64, entry, archive, 0);
 }
 
 #[test]
@@ -114,6 +114,7 @@ fn riscv64_realigns_code_and_resolves_shifted_symbols() {
         .p2align 3
         .globl _start
     _start:
+        .cfi_startproc
         call answer
         lla t0, .Laligned
         andi t0, t0, 15
@@ -123,19 +124,22 @@ fn riscv64_realigns_code_and_resolves_shifted_symbols() {
         .p2align 4
     .Laligned:
         nop
+        .cfi_endproc
     "#;
     let archive = r#"
         .p2align 3
         .globl answer
     answer:
+        .cfi_startproc
         li a0, 42
         ret
+        .cfi_endproc
     "#;
     let target = Target {
         cc_flags: &["-mabi=lp64d", "-march=rv64gc", "-mrelax"],
         ..RISCV64
     };
-    link_and_run(target, entry, archive);
+    link_and_run(target, entry, archive, 2);
 }
 
 #[test]
@@ -143,13 +147,16 @@ fn aarch64_links_static_calls_got_and_page_offsets() {
     let entry = r#"
         .globl _start
     _start:
+        .cfi_startproc
         bl answer
         mov x8, #93
         svc #0
+        .cfi_endproc
     "#;
     let archive = r#"
         .globl answer
     answer:
+        .cfi_startproc
         adrp x1, value
         ldr w2, [x1, :lo12:value]
         adrp x1, :got:pointer
@@ -158,6 +165,7 @@ fn aarch64_links_static_calls_got_and_page_offsets() {
         ldr w0, [x1]
         add w0, w0, w2
         ret
+        .cfi_endproc
         .section .rodata,"a"
         .p2align 2
     value:
@@ -167,10 +175,10 @@ fn aarch64_links_static_calls_got_and_page_offsets() {
     pointer:
         .xword value
     "#;
-    link_and_run(ARM64, entry, archive);
+    link_and_run(ARM64, entry, archive, 2);
 }
 
-fn link_and_run(target: Target, entry: &str, archive: &str) {
+fn link_and_run(target: Target, entry: &str, archive: &str, frames: u32) {
     let runner = std::env::var_os(target.runner);
     if !target.native && runner.is_none() {
         return;
@@ -203,6 +211,7 @@ fn link_and_run(target: Target, entry: &str, archive: &str) {
         let flags = u32::from_le_bytes(image[48..52].try_into().unwrap());
         assert_eq!(flags & 6, 4, "preserve the double-float ABI");
     }
+    assert_eq!(frame_count(&image), frames);
     let output = execute(runner, &executable);
     assert_eq!(output.status.code(), Some(42), "{output:?}");
 
@@ -215,6 +224,18 @@ fn link_and_run(target: Target, entry: &str, archive: &str) {
     assert!(!wrong.status.success());
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("ELF input, found"));
     assert_eq!(fs::read(executable).unwrap(), image);
+}
+
+fn frame_count(image: &[u8]) -> u32 {
+    let start = u64::from_le_bytes(image[32..40].try_into().unwrap()) as usize;
+    let count = u16::from_le_bytes(image[56..58].try_into().unwrap()) as usize;
+    for header in image[start..start + count * 56].as_chunks::<56>().0 {
+        if u32::from_le_bytes(header[..4].try_into().unwrap()) == 0x6474_e550 {
+            let offset = u64::from_le_bytes(header[8..16].try_into().unwrap()) as usize;
+            return u32::from_le_bytes(image[offset + 8..offset + 12].try_into().unwrap());
+        }
+    }
+    0
 }
 
 fn assemble(root: &Path, target: &Target, name: &str, source: &str) -> PathBuf {

@@ -52,6 +52,22 @@ impl Machine {
     pub fn matches(self, header: &[u8; 20]) -> bool {
         header[4] == 2 && header[5] == 1 && header[18..20] == (self as u16).to_le_bytes()
     }
+
+    pub fn pc_relative_word(self) -> u32 {
+        match self {
+            Self::X86_64 => 2,
+            Self::AArch64 => 261,
+            Self::RiscV64 => 57,
+        }
+    }
+
+    pub fn frame_range_adjustment(self, kind: u32) -> bool {
+        self == Self::RiscV64 && matches!(kind, 35 | 39) // R_RISCV_ADD32 or R_RISCV_SUB32
+    }
+
+    pub fn is_relocation_hint(self, kind: u32) -> bool {
+        kind == 0 || (self == Self::RiscV64 && kind == 51) // R_RISCV_RELAX
+    }
 }
 
 #[derive(Clone, Copy, Default)]

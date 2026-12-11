@@ -13,15 +13,16 @@ mod riscv;
 
 use crate::bytes::{index, range, Result};
 use crate::elf::Machine;
-use crate::gc::SectionGraph;
+use crate::gc::{LiveSections, SectionGraph};
 use crate::got::{Got, SlotKind};
 use crate::image::{Image, PlacementOptions};
 use crate::imports::{Exports, Imports};
 use crate::input::{InputPlan, Inputs};
 use crate::object::{Object, Relocation};
 use crate::startup::Startup;
+use crate::unwind::Unwind;
 
-use super::{address, find_entry, LinkSymbols, LinkTarget};
+use super::{address, find_entry, relocation_section, LinkSymbols, LinkTarget};
 use riscv::alignment::Alignment;
 
 pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<Vec<u8>> {
@@ -48,7 +49,7 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
     let symbols = LinkSymbols::new(objects, &[], &input.requirements, None, &exports);
     for (object, name) in objects.iter().zip(&input.names) {
         for section in object.sections.iter().filter(|section| section.allocated()) {
-            if matches!(section.name, b".eh_frame" | b".note.gnu.property") && section.size != 0 {
+            if section.name == b".note.gnu.property" && section.size != 0 {
                 return Err(format!(
                     "{name}: {} is unsupported in freestanding {} ELF",
                     super::label(section.name),
@@ -58,27 +59,21 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
         }
     }
     let mut startup = Startup::plan(objects, &input.requirements, false)?;
-    let live = gc_sections.then(|| {
+    let mut unwind = Unwind::collect(objects, None)?;
+    let live = if gc_sections {
         let mut graph = SectionGraph::new(objects, Some((oid, section)));
         startup.add_roots(&mut graph, objects);
-        graph.reachable(&symbols)
-    });
-    let relocations = || {
-        let live = live.as_ref();
-        objects.iter().enumerate().flat_map(move |(object, input)| {
-            input
-                .relocations
-                .tables()
-                .iter()
-                .filter(move |table| {
-                    input.sections[table.section].allocated()
-                        && live.is_none_or(|live| live.contains(object, table.section))
-                })
-                .flat_map(move |table| table.iter().map(move |relocation| (object, relocation)))
-        })
+        if let Some(frames) = unwind.as_mut() {
+            frames.add_gc_edges(&mut graph, &symbols)?;
+        }
+        let live = graph.reachable(&symbols);
+        unwind = unwind.and_then(|frames| frames.retain_live(&live));
+        Some(live)
+    } else {
+        None
     };
     let mut got = Got::default();
-    for (object, relocation) in relocations() {
+    for (object, relocation) in relocations(objects, live.as_ref(), unwind.as_ref()) {
         if uses_got(plan.machine, relocation.kind) {
             let target = symbols
                 .static_target(object, relocation.symbol)
@@ -88,7 +83,7 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
     }
     let mut image = Image::place(
         objects,
-        None,
+        unwind.as_mut(),
         PlacementOptions {
             header,
             live: live.as_ref(),
@@ -109,7 +104,9 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
     let entry_address = address(&image, oid, &objects[oid].symbols[sid])?;
     let mut high_parts = riscv::HighParts::default();
     if plan.machine == Machine::RiscV64 {
-        for (object, rela) in relocations().filter(|(_, rela)| riscv::is_paired_high(rela.kind)) {
+        for (object, rela) in relocations(objects, live.as_ref(), unwind.as_ref())
+            .filter(|(_, rela)| riscv::is_paired_high(rela.kind))
+        {
             let rela = Relocation {
                 offset: alignment.offset(object, &rela)?,
                 ..rela
@@ -120,10 +117,9 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
             high_parts.insert(object, &rela, target - place(position.address, &rela)?)?;
         }
     }
-    for (object, rela) in relocations() {
-        if rela.kind == 0
-            || (plan.machine == Machine::RiscV64
-                && matches!(rela.kind, riscv::RELAX | riscv::ALIGN))
+    for (object, rela) in relocations(objects, live.as_ref(), unwind.as_ref()) {
+        if plan.machine.is_relocation_hint(rela.kind)
+            || (plan.machine == Machine::RiscV64 && rela.kind == riscv::ALIGN)
         {
             continue;
         }
@@ -150,7 +146,38 @@ pub fn link_static(plan: &InputPlan, entry: &[u8], gc_sections: bool) -> Result<
             )
         })?;
     }
-    image.finish(entry_address, None, None, &startup)
+    image.finish(entry_address, unwind.as_ref(), None, &startup)
+}
+
+fn relocations<'a>(
+    objects: &'a [Object<'a>],
+    live: Option<&'a LiveSections>,
+    unwind: Option<&'a Unwind>,
+) -> impl Iterator<Item = (usize, Relocation)> + 'a {
+    objects.iter().enumerate().flat_map(move |(oid, object)| {
+        object
+            .relocations
+            .tables()
+            .iter()
+            .filter_map(move |table| {
+                let section = relocation_section(live, unwind, oid, object, table.section)?;
+                Some((table, section))
+            })
+            .flat_map(move |(table, section)| {
+                table
+                    .iter()
+                    .filter(move |rela| section.keeps(rela.offset))
+                    .map(move |rela| (oid, rela))
+            })
+    })
+}
+
+pub(super) fn relocation_width(machine: Machine, kind: u32) -> Result<usize> {
+    match machine {
+        Machine::RiscV64 => riscv::width(kind),
+        Machine::AArch64 => aarch64::width(kind),
+        Machine::X86_64 => unreachable!(),
+    }
 }
 
 fn relocate(
@@ -166,11 +193,7 @@ fn relocate(
     let position = image.sections[object][rela.section].ok_or("missing relocation section")?;
     let pc = place(position.address, rela)?;
     let start = index(rela.offset)?;
-    let width = match machine {
-        Machine::RiscV64 => riscv::width(rela.kind)?,
-        Machine::AArch64 => aarch64::width(rela.kind)?,
-        Machine::X86_64 => unreachable!(),
-    };
+    let width = relocation_width(machine, rela.kind)?;
     range(start, width, index(position.size)?)?;
     let file_start = position
         .offset
