@@ -53,7 +53,7 @@
 </p>
 
 <p align="center">
-  <sub><a href="https://github.com/dandavison/delta">delta</a> 的同一个提交，两个全新的 git worktree，两次构建在 MacBook Pro（M3 Pro）上同时启动。Mitts 0.5.19：10.4 秒，编译 1 个单元，284 个从共享缓存恢复。Cargo：26.8 秒。视频以 3 倍速播放，计时器显示的是实际时间。录制于 <a href="https://github.com/alex09x/tako">Tako</a>。</sub>
+  <sub><a href="https://github.com/dandavison/delta">delta</a> 的同一个提交，两个全新的 git worktree，两次构建在 MacBook Pro（M3 Pro）上同时启动。Mitts 0.5.19：10.4 秒，编译 1 个单元，284 个从共享缓存恢复。Cargo：26.8 秒。视频以 2.5 倍速播放，计时器显示的是实际时间。录制于 <a href="https://github.com/alex09x/tako">Tako</a>。</sub>
 </p>
 
 <p align="center">

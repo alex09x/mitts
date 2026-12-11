@@ -48,7 +48,7 @@
 </p>
 
 <p align="center">
-  <sub>Same commit of <a href="https://github.com/dandavison/delta">delta</a>, two fresh git worktrees, both builds started together on a MacBook Pro (M3 Pro). Mitts 0.5.19: 10.4 s, 1 unit compiled, 284 restored from the shared cache. Cargo: 26.8 s. Played at 3× speed; the timers show real time. Recorded in <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
+  <sub>Same commit of <a href="https://github.com/dandavison/delta">delta</a>, two fresh git worktrees, both builds started together on a MacBook Pro (M3 Pro). Mitts 0.5.19: 10.4 s, 1 unit compiled, 284 restored from the shared cache. Cargo: 26.8 s. Played at 2.5× speed; the timers show real time. Recorded in <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
 </p>
 
 <p align="center">

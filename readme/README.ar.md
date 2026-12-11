@@ -56,7 +56,7 @@
 </p>
 
 <p align="center">
-  <sub>الإيداع نفسه من <a href="https://github.com/dandavison/delta">delta</a>، شجرتا عمل git جديدتان، وبدأ البناءان معًا على MacBook Pro (M3 Pro). Mitts 0.5.19: ‏10.4 ث، وحدة واحدة مُجمَّعة و284 مستعادة من الذاكرة المؤقتة المشتركة. Cargo: ‏26.8 ث. يُعرض الفيديو بسرعة 3×، وتعرض المؤقتات الوقت الحقيقي. سُجِّل في <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
+  <sub>الإيداع نفسه من <a href="https://github.com/dandavison/delta">delta</a>، شجرتا عمل git جديدتان، وبدأ البناءان معًا على MacBook Pro (M3 Pro). Mitts 0.5.19: ‏10.4 ث، وحدة واحدة مُجمَّعة و284 مستعادة من الذاكرة المؤقتة المشتركة. Cargo: ‏26.8 ث. يُعرض الفيديو بسرعة 2.5×، وتعرض المؤقتات الوقت الحقيقي. سُجِّل في <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
 </p>
 
 <p align="center">

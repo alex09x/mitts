@@ -53,7 +53,7 @@
 </p>
 
 <p align="center">
-  <sub><a href="https://github.com/dandavison/delta">delta</a>の同じコミット、新しいgit worktreeを2つ用意し、MacBook Pro（M3 Pro）で両方のビルドを同時に開始。Mitts 0.5.19：10.4秒、コンパイルは1ユニット、284ユニットは共有キャッシュから復元。Cargo：26.8秒。動画は3倍速で再生しており、タイマーは実時間を表示しています。<a href="https://github.com/alex09x/tako">Tako</a>で録画。</sub>
+  <sub><a href="https://github.com/dandavison/delta">delta</a>の同じコミット、新しいgit worktreeを2つ用意し、MacBook Pro（M3 Pro）で両方のビルドを同時に開始。Mitts 0.5.19：10.4秒、コンパイルは1ユニット、284ユニットは共有キャッシュから復元。Cargo：26.8秒。動画は2.5倍速で再生しており、タイマーは実時間を表示しています。<a href="https://github.com/alex09x/tako">Tako</a>で録画。</sub>
 </p>
 
 <p align="center">

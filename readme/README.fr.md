@@ -53,7 +53,7 @@
 </p>
 
 <p align="center">
-  <sub>Le même commit de <a href="https://github.com/dandavison/delta">delta</a>, deux worktrees git neufs, les deux compilations lancées en même temps sur un MacBook Pro (M3 Pro). Mitts 0.5.19 : 10,4 s, 1 unité compilée, 284 restaurées depuis le cache partagé. Cargo : 26,8 s. Lu en vitesse ×3 ; les chronomètres affichent le temps réel. Enregistré dans <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
+  <sub>Le même commit de <a href="https://github.com/dandavison/delta">delta</a>, deux worktrees git neufs, les deux compilations lancées en même temps sur un MacBook Pro (M3 Pro). Mitts 0.5.19 : 10,4 s, 1 unité compilée, 284 restaurées depuis le cache partagé. Cargo : 26,8 s. Lu en vitesse ×2,5 ; les chronomètres affichent le temps réel. Enregistré dans <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
 </p>
 
 <p align="center">
