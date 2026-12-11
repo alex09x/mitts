@@ -50,6 +50,14 @@
 ---
 
 <p align="center">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts와 Cargo가 새 git 워크트리 두 개에서 delta의 같은 커밋을 나란히 빌드합니다. Mitts는 10.4초, Cargo는 26.8초에 끝납니다">
+</p>
+
+<p align="center">
+  <sub><a href="https://github.com/dandavison/delta">delta</a>의 같은 커밋, 새 git 워크트리 두 개, MacBook Pro(M3 Pro)에서 두 빌드를 동시에 시작했습니다. Mitts 0.5.19: 10.4초, 1개 유닛 컴파일, 284개는 공유 캐시에서 복원. Cargo: 26.8초. 3배속으로 재생했으며 타이머는 실제 시간을 보여 줍니다. <a href="https://github.com/alex09x/tako">Tako</a>에서 녹화.</sub>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">

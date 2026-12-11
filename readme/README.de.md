@@ -50,6 +50,14 @@
 ---
 
 <p align="center">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts und Cargo bauen denselben Commit von delta nebeneinander in zwei frischen Git-Worktrees: Mitts ist nach 10,4 Sekunden fertig, Cargo nach 26,8 Sekunden">
+</p>
+
+<p align="center">
+  <sub>Derselbe Commit von <a href="https://github.com/dandavison/delta">delta</a>, zwei frische Git-Worktrees, beide Builds gleichzeitig auf einem MacBook Pro (M3 Pro) gestartet. Mitts 0.5.19: 10,4 s, 1 Unit kompiliert, 284 aus dem gemeinsamen Cache wiederhergestellt. Cargo: 26,8 s. Mit dreifacher Geschwindigkeit abgespielt; die Timer zeigen die echte Zeit. Aufgenommen in <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">

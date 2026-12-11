@@ -52,6 +52,14 @@
 ---
 
 <p align="center">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="يبني Mitts وCargo الإيداع نفسه من delta جنبًا إلى جنب في شجرتي عمل git جديدتين: ينتهي Mitts في 10.4 ثانية وCargo في 26.8 ثانية">
+</p>
+
+<p align="center">
+  <sub>الإيداع نفسه من <a href="https://github.com/dandavison/delta">delta</a>، شجرتا عمل git جديدتان، وبدأ البناءان معًا على MacBook Pro (M3 Pro). Mitts 0.5.19: ‏10.4 ث، وحدة واحدة مُجمَّعة و284 مستعادة من الذاكرة المؤقتة المشتركة. Cargo: ‏26.8 ث. يُعرض الفيديو بسرعة 3×، وتعرض المؤقتات الوقت الحقيقي. سُجِّل في <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">

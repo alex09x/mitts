@@ -49,6 +49,14 @@
 ---
 
 <p align="center">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts et Cargo compilent côte à côte le même commit de delta dans deux worktrees git neufs : Mitts termine en 10,4 secondes, Cargo en 26,8 secondes">
+</p>
+
+<p align="center">
+  <sub>Le même commit de <a href="https://github.com/dandavison/delta">delta</a>, deux worktrees git neufs, les deux compilations lancées en même temps sur un MacBook Pro (M3 Pro). Mitts 0.5.19 : 10,4 s, 1 unité compilée, 284 restaurées depuis le cache partagé. Cargo : 26,8 s. Lu en vitesse ×3 ; les chronomètres affichent le temps réel. Enregistré dans <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">

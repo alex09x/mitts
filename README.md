@@ -44,6 +44,14 @@
 ---
 
 <p align="center">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts and Cargo build the same commit of delta side by side in two fresh git worktrees: Mitts finishes in 10.4 seconds, Cargo in 26.8 seconds">
+</p>
+
+<p align="center">
+  <sub>Same commit of <a href="https://github.com/dandavison/delta">delta</a>, two fresh git worktrees, both builds started together on a MacBook Pro (M3 Pro). Mitts 0.5.19: 10.4 s, 1 unit compiled, 284 restored from the shared cache. Cargo: 26.8 s. Played at 3× speed; the timers show real time. Recorded in <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">

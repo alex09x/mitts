@@ -50,6 +50,14 @@
 ---
 
 <p align="center">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts и Cargo собирают один и тот же коммит delta рядом, в двух свежих git worktree: Mitts заканчивает за 10,4 секунды, Cargo за 26,8 секунды">
+</p>
+
+<p align="center">
+  <sub>Один коммит <a href="https://github.com/dandavison/delta">delta</a>, два свежих git worktree, обе сборки запущены одновременно на MacBook Pro (M3 Pro). Mitts 0.5.19: 10,4 с, 1 юнит скомпилирован, 284 взяты из общего кэша. Cargo: 26,8 с. Видео ускорено в 3 раза, таймеры показывают реальное время. Записано в <a href="https://github.com/alex09x/tako">Tako</a>.</sub>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">

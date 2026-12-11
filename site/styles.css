@@ -214,3 +214,9 @@ footer a { color: var(--muted); }
   .compare td.hl { background: none; color: var(--ink); }
   .compare td.hl::before { color: var(--accent); }
 }
+
+/* Side-by-side build recording under the hero */
+.demo { padding: 0 0 72px; }
+.demo-figure { margin: 0; }
+.demo-figure video { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); background: #0f0d0b; }
+.demo-figure figcaption { margin-top: 14px; color: var(--muted); font-size: 14px; line-height: 1.6; max-width: 60em; }

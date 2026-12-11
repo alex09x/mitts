@@ -49,6 +49,14 @@
 ---
 
 <p align="center">
+  <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts 和 Cargo 在两个全新的 git worktree 中并排构建 delta 的同一个提交：Mitts 用时 10.4 秒，Cargo 用时 26.8 秒">
+</p>
+
+<p align="center">
+  <sub><a href="https://github.com/dandavison/delta">delta</a> 的同一个提交，两个全新的 git worktree，两次构建在 MacBook Pro（M3 Pro）上同时启动。Mitts 0.5.19：10.4 秒，编译 1 个单元，284 个从共享缓存恢复。Cargo：26.8 秒。视频以 3 倍速播放，计时器显示的是实际时间。录制于 <a href="https://github.com/alex09x/tako">Tako</a>。</sub>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/alex09x/mitts/main/docs/img/bench-hero-light.svg">
