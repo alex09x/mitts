@@ -68,10 +68,14 @@ sidecar=
     --cache-dir "$cache" --target-dir "$source_root/target" ${target_args[@]+"${target_args[@]}"}
 [[ "$(lock_digest)" == "$lock_before" ]]
 sidecar_output="$source_root/target/mitts-link/release/mitts-link"
+if [[ "$target" == *-windows-* ]]; then
+    sidecar_output="$sidecar_output.exe"
+fi
 if [[ "$target" == riscv64gc-unknown-linux-gnu ]]; then
     sidecar_output="$source_root/target/mitts-link/$target/release/mitts-link"
 fi
-if [[ "$target" == aarch64-apple-darwin || "$target" == *-unknown-linux-gnu ]]; then
+if [[ "$target" == aarch64-apple-darwin || "$target" == *-unknown-linux-gnu ||
+      "$target" == x86_64-pc-windows-msvc ]]; then
     # Build the standalone sidecar inside the same release environment and cache.
     link_before=$(lock_digest "$link_lock")
     "$builder" build --locked --release --native --bin mitts-link \
@@ -80,6 +84,7 @@ if [[ "$target" == aarch64-apple-darwin || "$target" == *-unknown-linux-gnu ]]; 
         ${target_args[@]+"${target_args[@]}"}
     [[ "$(lock_digest "$link_lock")" == "$link_before" ]]
     sidecar=mitts-link
+    if [[ "$target" == *-windows-* ]]; then sidecar="$sidecar.exe"; fi
 fi
 # Mitts outputs may share immutable CAS inodes. Sign only an owned private copy.
 stage=$(mktemp -d)
@@ -112,7 +117,7 @@ version=$(${run[@]+"${run[@]}"} "$binary" --version)
 [[ "$version" == "mitts $package_version ($commit)" ]]
 link_version=
 if [[ -n "$sidecar" ]]; then
-    link_version=$(${run[@]+"${run[@]}"} "$stage/mitts-link" --version)
+    link_version=$(${run[@]+"${run[@]}"} "$stage/$sidecar" --version)
     [[ "$link_version" == mitts-link\ * ]]
 fi
 # Reject either checkout/home spelling, including canonical aliases on macOS.

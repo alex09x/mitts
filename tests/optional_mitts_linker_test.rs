@@ -86,6 +86,7 @@ fn linker_setup_failure_closes_the_json_stream() {
 
 #[cfg(not(any(
     all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
     all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"),
     all(target_os = "linux", target_arch = "riscv64", target_env = "gnu"),
     all(target_os = "linux", target_arch = "x86_64")

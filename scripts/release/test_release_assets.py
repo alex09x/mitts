@@ -63,7 +63,7 @@ class ReleaseAssetTests(unittest.TestCase):
             ).encode(),
         }
         if target in SIDECAR_TARGETS:
-            contents["mitts-link"] = b"fixture sidecar"
+            contents["mitts-link.exe" if "-windows" in target else "mitts-link"] = b"fixture sidecar"
         with tarfile.open(archive, "w:gz") as tar:
             for entry, data in contents.items():
                 info = tarfile.TarInfo(entry)
@@ -183,7 +183,7 @@ class NotarizedReleaseAssetTests(unittest.TestCase):
             "BUILD.txt": metadata.encode(),
         }
         if target in SIDECAR_TARGETS:
-            contents["mitts-link"] = f"sidecar-{target}".encode()
+            contents["mitts-link.exe" if "-windows" in target else "mitts-link"] = f"sidecar-{target}".encode()
         with tarfile.open(archive, "w:gz") as tar:
             for entry, data in contents.items():
                 info = tarfile.TarInfo(entry)
@@ -306,7 +306,10 @@ class NotarizedReleaseAssetTests(unittest.TestCase):
                 self.assertEqual(
                     {m.name for m in tar.getmembers()},
                     {executable_name(target), "BUILD.txt", "LICENSE-MIT", "LICENSE-APACHE"}
-                    | ({"mitts-link"} if target in SIDECAR_TARGETS else set()),
+                    | (
+                        {"mitts-link.exe" if "-windows" in target else "mitts-link"}
+                        if target in SIDECAR_TARGETS else set()
+                    ),
                 )
                 body = tar.extractfile("BUILD.txt").read().decode()
                 if target not in DARWIN_ARCHES:

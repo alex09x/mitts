@@ -10,6 +10,7 @@
 
 mod archive;
 mod bytes;
+mod coff;
 mod elf;
 mod gc;
 mod got;
@@ -23,6 +24,7 @@ mod link;
 mod macho;
 mod object;
 mod options;
+mod pe;
 mod pie;
 mod response;
 mod shared;
@@ -54,6 +56,17 @@ fn run() -> Result<()> {
     if args.peek().is_some_and(|flag| flag == "--macho-arm64") {
         let _ = args.next();
         return macho::run(args);
+    }
+    if args.peek().is_some_and(|flag| flag == "--coff-x64") {
+        let _ = args.next();
+        return pe::run(args);
+    }
+    if cfg!(windows)
+        && !args
+            .peek()
+            .is_some_and(|flag| flag == "--version" || flag == "-V")
+    {
+        return pe::run(args);
     }
     match options::Options::parse(args)? {
         options::Command::Help => println!("{}", options::HELP),

@@ -104,7 +104,7 @@ class InstallerTests(unittest.TestCase):
                 body = b"#!/bin/sh\necho 'mitts-link 0.1.0'\n"
                 if sidecar == "bad":
                     body = b"#!/bin/sh\necho 'other 1'\n"
-                link = tarfile.TarInfo("mitts-link")
+                link = tarfile.TarInfo("mitts-link.exe" if "-windows-" in target else "mitts-link")
                 link.size = len(body)
                 link.mode = 0o755
                 archive.addfile(link, io.BytesIO(body))
@@ -149,10 +149,11 @@ class InstallerTests(unittest.TestCase):
         for system in ["MINGW64_NT-10.0-20348", "MSYS_NT-10.0-20348"]:
             with self.subTest(system=system):
                 self.platform(system, "x86_64")
-                self.archive("x86_64-pc-windows-msvc")
+                self.archive("x86_64-pc-windows-msvc", sidecar=True)
                 result = self.run_installer(exe="mitts.exe")
                 self.assertIn("x86_64-pc-windows-msvc", result.stdout)
                 self.assertFalse((self.prefix / "bin/mitts").exists())
+                self.assertTrue(os.access(self.prefix / "bin/mitts-link.exe", os.X_OK))
 
     def test_explicit_version_skips_latest(self):
         self.archive()

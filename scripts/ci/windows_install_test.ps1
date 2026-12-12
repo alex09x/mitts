@@ -44,7 +44,10 @@ function Invoke-Installer([hashtable]$vars) {
     # Through the env: drive, never [Environment]::SetEnvironmentVariable: PowerShell passes
     # $null to it as "" and PowerShell 7 then keeps an empty variable instead of none.
     $saved = @{}
-    foreach ($name in $managed) { $saved[$name] = (Get-Item -LiteralPath "env:$name" -ErrorAction SilentlyContinue).Value }
+    foreach ($name in $managed) {
+        $item = Get-Item -LiteralPath "env:$name" -ErrorAction SilentlyContinue
+        $saved[$name] = if ($null -eq $item) { $null } else { $item.Value }
+    }
     foreach ($name in @('MITTS_VERSION', 'MITTS_INSTALL_ROOT', 'MITTS_ARCHIVE', 'CARGO_INSTALL_ROOT', 'CARGO_HOME')) {
         Remove-Item -LiteralPath "env:$name" -ErrorAction SilentlyContinue
     }
@@ -183,7 +186,7 @@ fn main() {
     Check (@(Get-ChildItem (Join-Path $root 'bin') -Filter '.mitts-install-*').Count -eq 0) 'no staging files left'
     $null = Invoke-Installer @{ MITTS_INSTALL_ROOT = $root; MITTS_VERSION = $latest }
     Check (@(Get-ChildItem -Force (Join-Path $root 'bin') -Filter '.mitts-old-*').Count -eq 0) 'the next install removes the old copy'
-    Check (@(Get-ChildItem -Force (Join-Path $root 'bin')).Count -eq 1) 'bin holds mitts.exe alone'
+    Check (@(Get-ChildItem -Force (Join-Path $root 'bin') | Where-Object { $_.Name -notin @('mitts.exe', 'mitts-link.exe') }).Count -eq 0) 'bin holds only the release executables'
 
     Write-Host '== local archive: verified, and refused on a checksum mismatch'
     $asset = "mitts-$latest-x86_64-pc-windows-msvc.tar.gz"
@@ -196,6 +199,26 @@ fn main() {
     $local = Join-Path $work 'local'
     $r = Invoke-Installer @{ MITTS_INSTALL_ROOT = $local; MITTS_ARCHIVE = $archive }
     Check ((Version-Of (Join-Path $local 'bin\mitts.exe')) -like "mitts $($latest.Substring(1))*") 'a verified archive installs'
+    Write-Host '== local archive with linker: installs and upgrades both executables'
+    $payload = Join-Path $work 'payload'
+    New-Item -ItemType Directory -Path $payload | Out-Null
+    & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $payload mitts.exe
+    $stub = Join-Path $work 'Linker.cs'
+    Set-Content -LiteralPath $stub -Value 'public class Linker { public static void Main() { System.Console.WriteLine("mitts-link 0.1.0"); } }'
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    & $compiler /nologo /target:exe "/out:$(Join-Path $payload 'mitts-link.exe')" $stub
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot compile the linker installer fixture.' }
+    $pairedArchive = Join-Path (Join-Path $work 'paired') $asset
+    New-Item -ItemType Directory -Path (Split-Path $pairedArchive) | Out-Null
+    & "$env:SystemRoot\System32\tar.exe" -czf $pairedArchive -C $payload mitts.exe mitts-link.exe
+    $pairHash = (Get-FileHash -Algorithm SHA256 $pairedArchive).Hash.ToLowerInvariant()
+    Set-Content -LiteralPath "$pairedArchive.sha256" -Value "$pairHash  $asset"
+    $pairRoot = Join-Path $work 'paired-install'
+    $r = Invoke-Installer @{ MITTS_INSTALL_ROOT = $pairRoot; MITTS_ARCHIVE = $pairedArchive }
+    Check $r.Completed 'paired archive installs'
+    Check ((Version-Of (Join-Path $pairRoot 'bin\mitts-link.exe')) -like 'mitts-link *') 'linker is installed beside Mitts'
+    $r = Invoke-Installer @{ MITTS_INSTALL_ROOT = $pairRoot; MITTS_ARCHIVE = $pairedArchive }
+    Check $r.Completed 'paired archive upgrades an existing installation'
     $before = (Get-FileHash (Join-Path $root 'bin\mitts.exe')).Hash
     Set-Content -LiteralPath "$archive.sha256" -Value ("0" * 64 + "  $asset")
     $r = Invoke-Installer @{ MITTS_INSTALL_ROOT = $root; MITTS_ARCHIVE = $archive }
