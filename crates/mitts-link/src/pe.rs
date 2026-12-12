@@ -10,6 +10,7 @@
 
 mod archive;
 mod comdat;
+mod definition;
 mod entry;
 mod exports;
 mod headers;
@@ -55,6 +56,19 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     }
     let mut forced = options.forced.clone();
     let mut exports = options.exports.clone();
+    if let Some(path) = &options.definition {
+        let contents = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        for export in
+            definition::parse(&contents).map_err(|e| format!("{}: {e}", path.display()))?
+        {
+            if !forced.contains(&export.symbol) {
+                forced.push(export.symbol.clone());
+            }
+            if !exports.contains(&export) {
+                exports.push(export);
+            }
+        }
+    }
     loop {
         let inputs = paths
             .iter()

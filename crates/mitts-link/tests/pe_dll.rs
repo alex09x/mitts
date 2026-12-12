@@ -30,14 +30,15 @@ fn loads_an_exported_dll_function() {
     };
     let dll_obj = assemble("dll", ".text\n.globl DllMain\nDllMain:\n movl $1, %eax\n ret\n.section .text$answer,\"xr\",discard,answer\n.globl answer\nanswer:\n movl $42, %eax\n ret\n.section .drectve,\"yn\"\n.ascii \" /EXPORT:answer\"\n");
     let dll = root.join("sample.dll");
+    let export_def = root.join("exports with spaces.def");
+    fs::write(
+        &export_def,
+        "LIBRARY sample.dll\r\nEXPORTS\r\napi = answer\r\n",
+    )
+    .unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
-        .args([
-            "--coff-x64",
-            "/dll",
-            "/entry:DllMain",
-            "/export:api=answer",
-            "/opt:ref",
-        ])
+        .args(["--coff-x64", "/dll", "/entry:DllMain", "/opt:ref"])
+        .arg(format!("/def:{}", export_def.display()))
         .arg(format!("/out:{}", dll.display()))
         .arg(dll_obj)
         .output()

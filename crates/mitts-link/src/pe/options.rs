@@ -23,6 +23,7 @@ pub(super) struct Options {
     pub forced: Vec<Vec<u8>>,
     pub dll: bool,
     pub exports: Vec<super::exports::Export>,
+    pub definition: Option<PathBuf>,
     pub gc_sections: bool,
     pub help: bool,
 }
@@ -88,6 +89,7 @@ impl Options {
             forced: Vec::new(),
             dll: false,
             exports: Vec::new(),
+            definition: None,
             gc_sections: false,
             help: false,
         };
@@ -124,6 +126,11 @@ impl Options {
                 options.forced.push(name.to_vec());
             } else if lower == "/dll" {
                 options.dll = true;
+            } else if lower.starts_with("/def:") {
+                if text.len() == 5 || options.definition.is_some() {
+                    return Err("/DEF requires one non-empty definition file".into());
+                }
+                options.definition = Some(text[5..].into());
             } else if lower.starts_with("/export:") {
                 let export = super::exports::Export::parse(&text[8..])?;
                 options.forced.push(export.symbol.clone());
@@ -153,7 +160,7 @@ impl Options {
         if debug {
             return Err("PDB debug output is not yet supported".into());
         }
-        if !options.dll && !options.exports.is_empty() {
+        if !options.dll && (!options.exports.is_empty() || options.definition.is_some()) {
             return Err("PE exports currently require /DLL".into());
         }
         if options.dll && !entry_set {
