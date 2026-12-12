@@ -182,6 +182,55 @@ tempfile = { version = "3.8", features = ["nitro"] }
     );
 }
 
+/// #283: with `--target` for Windows on a Unix host, a build dependency such as jobserver is
+/// compiled for the host as Unix code, so its `[target.'cfg(unix)'.dependencies] libc` must be
+/// kept for that host unit while the same table stays inactive for a unit built for the target.
+#[cfg(unix)]
+#[test]
+fn host_units_take_platform_dependencies_by_the_host_cfg() {
+    use mitts::adapter::rust::package_selection::{has_active_dependency_cached, TargetCfgCache};
+
+    let dir = tempfile::tempdir().unwrap();
+    let manifest_path = dir.path().join("Cargo.toml");
+    std::fs::write(
+        &manifest_path,
+        r#"
+[package]
+name = "jobserver"
+version = "0.1.35"
+edition = "2021"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+"#,
+    )
+    .unwrap();
+    let toml = CargoToml::from_file(&manifest_path).unwrap();
+    let mut cache = TargetCfgCache::new();
+    let active = |for_host: bool, cache: &mut TargetCfgCache| {
+        has_active_dependency_cached(
+            &toml,
+            "libc 0.2.180",
+            &[],
+            false,
+            false,
+            for_host,
+            Some("x86_64-pc-windows-gnu"),
+            dir.path(),
+            cache,
+        )
+        .unwrap()
+    };
+    assert!(
+        active(true, &mut cache),
+        "a host unit keeps its cfg(unix) dependency on a Unix host"
+    );
+    assert!(
+        !active(false, &mut cache),
+        "a Windows target unit drops its cfg(unix) dependency"
+    );
+}
+
 #[test]
 fn test_m8_target_has_atomic_filtering() {
     use mitts::adapter::rust::target_filter::is_target_cfg_incompatible_with_host;

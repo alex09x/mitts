@@ -19,8 +19,9 @@
 //!
 //! So after a build every other version of the files it used is removed: two names are
 //! versions of one file when they differ only in the key (`librand-<a>.rlib`,
-//! `librand-<b>.d`). Files Cargo wrote into the same target (they have a `.fingerprint`
-//! entry) are left alone. The rustc sessions in `mitts-incremental` follow the same rule
+//! `librand-<b>.d`); the keyless object files rustc keeps for debug info on macOS are versions
+//! when they come from another compile of the same crate ([`version_of`]). Files Cargo wrote
+//! into the same target (they have a `.fingerprint` entry) are left alone. The rustc sessions in `mitts-incremental` follow the same rule
 //! ([`sessions`]).
 //!
 //! A process holds the target shared while it builds into it and, for `mitts test` and
@@ -163,7 +164,16 @@ pub fn note(target_dir: &Path, release: bool, outputs: &[CachedOutput]) {
     let deps = super::split_debuginfo::deps_dir(target_dir, release);
     let mut placed = PLACED.lock().unwrap();
     for out in outputs {
-        let path = if out.relative_path.components().count() > 1 {
+        // Split debug-info objects are stored under their own prefix and placed in `deps`.
+        let object = out
+            .relative_path
+            .strip_prefix(super::split_debuginfo::PREFIX)
+            .ok()
+            .filter(|rel| rel.components().count() == 1)
+            .filter(|rel| rel.extension().is_some_and(|e| e == "o" || e == "dwo"));
+        let path = if let Some(rel) = object {
+            deps.join(rel)
+        } else if out.relative_path.components().count() > 1 {
             std::path::absolute(target_dir.join(&out.relative_path))
                 .unwrap_or_else(|_| target_dir.join(&out.relative_path))
         } else {
@@ -201,6 +211,23 @@ fn head(stem: &str) -> &str {
 
 fn key(stem: &str) -> &str {
     stem.rsplit_once('-').map_or("", |(_, key)| key)
+}
+
+/// What a name is a version of, and which version: (`librand`, `<key>`) for
+/// `librand-<key>.rlib`. The object files rustc leaves in `deps` for debug info on macOS
+/// (`app.<codegen unit>.<session>.rcgu.o`, `.rcgu.dwo` with split DWARF) carry no key; all
+/// objects of one compile share the last part, so (`app` objects, `<session>`) for those.
+fn version_of(name: &str) -> Option<(String, String)> {
+    if let Some(stem) = versioned_stem(name) {
+        return Some((head(stem).to_string(), key(stem).to_string()));
+    }
+    let base = name
+        .strip_suffix(".rcgu.o")
+        .or_else(|| name.strip_suffix(".rcgu.dwo"))?;
+    let mut parts = base.split('.');
+    let (krate, cgu, session) = (parts.next()?, parts.next()?, parts.next()?);
+    (parts.next().is_none() && [krate, cgu, session].iter().all(|p| !p.is_empty()))
+        .then(|| (format!("{krate}.rcgu"), session.to_string()))
 }
 
 /// After a build into `target_dir`: counts it as ended and, unless the process still needs
@@ -276,36 +303,46 @@ fn inside(root: &Path, dir: &Path) -> Option<PathBuf> {
         .filter(|real| real.starts_with(root))
 }
 
-/// The keys of what Cargo built in this profile directory (`.fingerprint/<name>-<key>`).
-fn cargo_keys(dir: &Path) -> HashSet<String> {
+/// What Cargo built in this profile directory (`.fingerprint/<name>-<key>`): its keys, and
+/// the names it built, whose object files carry no key to tell them from ours.
+fn cargo_built(dir: &Path) -> (HashSet<String>, HashSet<String>) {
     let fingerprints = dir.parent().map(|p| p.join(".fingerprint"));
-    fingerprints
+    let (mut keys, mut objects) = (HashSet::new(), HashSet::new());
+    for e in fingerprints
         .and_then(|f| fs::read_dir(f).ok())
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            versioned_stem(&name).map(|stem| key(stem).to_string())
-        })
-        .collect()
+    {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(stem) = versioned_stem(&name) {
+            keys.insert(key(stem).to_string());
+            objects.insert(format!("{}.rcgu", head(stem).replace('-', "_")));
+        }
+    }
+    (keys, objects)
 }
 
 /// Removes from `dir` every version of the files in `used` other than those. The bytes freed.
 fn prune_dir(dir: &Path, used: &BTreeSet<String>) -> u64 {
-    let keep: HashSet<&str> = used.iter().filter_map(|n| versioned_stem(n)).collect();
-    let heads: HashSet<&str> = keep.iter().map(|s| head(s)).collect();
+    let keep: HashSet<(String, String)> = used.iter().filter_map(|n| version_of(n)).collect();
+    let heads: HashSet<&str> = keep.iter().map(|(head, _)| head.as_str()).collect();
     if heads.is_empty() {
         return 0;
     }
-    let cargo = cargo_keys(dir);
+    let (cargo_keys, cargo_objects) = cargo_built(dir);
     let mut freed = 0;
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(stem) = versioned_stem(&name) else {
+        let Some(version) = version_of(&name) else {
             continue;
         };
-        if keep.contains(stem) || !heads.contains(head(stem)) || cargo.contains(key(stem)) {
+        let (head, key) = (&version.0, &version.1);
+        if keep.contains(&version)
+            || !heads.contains(head.as_str())
+            || cargo_keys.contains(key)
+            || cargo_objects.contains(head)
+        {
             continue;
         }
         freed += remove(&entry.path());
