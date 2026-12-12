@@ -31,6 +31,11 @@ mod msf;
 mod options;
 #[allow(
     dead_code,
+    reason = "PDB DBI streams are being integrated with debug output"
+)]
+mod pdb_dbi;
+#[allow(
+    dead_code,
     reason = "PDB field records are not yet integrated into debug output"
 )]
 mod pdb_fields;
