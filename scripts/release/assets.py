@@ -37,6 +37,7 @@ SIDECAR_TARGETS = {
     "aarch64-unknown-linux-gnu",
     "riscv64gc-unknown-linux-gnu",
     "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
 }
 SIGNING_MARKERS = (
     "Signing-Team",
@@ -80,7 +81,7 @@ def validate(folder, tag, sha):
             members = content.getmembers()
             required = {executable_name(target), "BUILD.txt", "LICENSE-MIT", "LICENSE-APACHE"}
             if target in SIDECAR_TARGETS:
-                required.add(SIDECAR)
+                required.add(SIDECAR + (".exe" if "-windows" in target else ""))
             if len(members) != len(required) or {m.name for m in members} != required:
                 raise ValueError("Invalid archive member set: " + name)
             if not all(m.isfile() for m in members):
