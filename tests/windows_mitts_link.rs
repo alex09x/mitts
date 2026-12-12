@@ -99,6 +99,36 @@ fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .output()
         .unwrap();
+    if !output.status.success() {
+        // Compare the same project and cache with the system linker. This is
+        // diagnostic only: the custom-linker failure still fails the test.
+        let reference = Command::new(&mitts)
+            .current_dir(source)
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--bin",
+                "mitts",
+                "--cache-dir",
+            ])
+            .arg(&cache)
+            .arg("--target-dir")
+            .arg(&real_target)
+            .env("RUSTFLAGS", "-C link-arg=/DEBUG:NONE")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .output()
+            .unwrap();
+        let tail = String::from_utf8_lossy(&reference.stderr)
+            .chars()
+            .rev()
+            .take(2500)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<String>();
+        eprintln!("system-linker comparison: {}\n{tail}", reference.status);
+    }
     success(output);
     let output = success(
         Command::new(real_target.join("release/mitts.exe"))
