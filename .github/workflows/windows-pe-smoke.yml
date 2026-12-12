@@ -65,7 +65,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'pe-smoke'
-          & (Join-Path $root 'plain.exe')
-          if ($LASTEXITCODE -ne 42) { throw "plain.exe returned $LASTEXITCODE, expected 42" }
-          & (Join-Path $root 'consumer.exe')
-          if ($LASTEXITCODE -ne 45) { throw "consumer.exe returned $LASTEXITCODE, expected 45" }
+          foreach ($case in @(@('plain.exe', 42), @('consumer.exe', 45))) {
+            Write-Host "Starting $($case[0])"
+            try {
+              $process = Start-Process -FilePath (Join-Path $root $case[0]) -WorkingDirectory $root -NoNewWindow -PassThru -Wait
+              Write-Host "$($case[0]) returned $($process.ExitCode)"
+              if ($process.ExitCode -ne $case[1]) { throw "Expected $($case[1])" }
+            } catch {
+              Write-Host "Failed to run $($case[0]): $_"
+              throw
+            }
+          }
