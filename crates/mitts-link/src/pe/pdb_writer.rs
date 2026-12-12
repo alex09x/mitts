@@ -9,8 +9,8 @@
  */
 
 use super::{
-    codeview, msf, pdb_dbi, pdb_dbi_layout, pdb_info, pdb_module, pdb_names, pdb_type_merge,
-    pdb_types,
+    codeview, msf, pdb_dbi, pdb_dbi_layout, pdb_info, pdb_module, pdb_names, pdb_publics,
+    pdb_type_merge, pdb_types,
 };
 use crate::bytes::Result;
 use std::collections::HashMap;
@@ -32,6 +32,7 @@ pub(super) struct ImageLayout<'a> {
     pub sections: &'a [pdb_dbi_layout::Section],
     pub contributions: &'a [pdb_dbi_layout::Contribution],
     pub section_headers: &'a [u8],
+    pub publics: &'a [pdb_publics::Public<'a>],
 }
 
 pub(super) fn build_with_layout(
@@ -109,6 +110,7 @@ fn assemble(
             sources: &sources[i],
         });
     }
+    let mut public_streams = None;
     let dbi = if let Some(layout) = layout {
         let expected = layout
             .sections
@@ -136,8 +138,9 @@ fn assemble(
                 .ok_or("PDB stream index overflows")?,
         )
         .map_err(|_| "too many PDB streams")?;
-        let map =
+        let mut map =
             pdb_dbi_layout::build(layout.sections, layout.contributions, inputs.len(), index)?;
+        public_streams = pdb_publics::add_to_layout(&mut map, layout.publics, index)?;
         pdb_dbi::build_with_layout(&descriptions, &map)?
     } else {
         pdb_dbi::build(&descriptions)?
@@ -166,6 +169,10 @@ fn assemble(
     streams.extend(modules.iter().map(|module| Some(module.bytes.as_slice())));
     if let Some(layout) = layout {
         streams.push(Some(layout.section_headers));
+    }
+    if let Some(publics) = &public_streams {
+        streams.push(Some(&publics.publics));
+        streams.push(Some(&publics.records));
     }
     msf::build(&streams)
 }
@@ -274,6 +281,7 @@ mod tests {
             sections: &sections,
             contributions: &contributions,
             section_headers: &headers,
+            publics: &[],
         };
         let pdb = build_with_layout(&inputs, [0x42; 16], &layout).unwrap();
         let path = dir.join("result.pdb");

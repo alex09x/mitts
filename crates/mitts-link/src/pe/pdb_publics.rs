@@ -23,6 +23,28 @@ pub(super) struct Streams {
     pub records: Vec<u8>,
 }
 
+pub(super) fn add_to_layout(
+    layout: &mut super::pdb_dbi_layout::Layout,
+    symbols: &[Public<'_>],
+    header_stream: u16,
+) -> Result<Option<Streams>> {
+    if symbols.is_empty() {
+        return Ok(None);
+    }
+    let publics = header_stream
+        .checked_add(1)
+        .filter(|&n| n != u16::MAX)
+        .ok_or("too many PDB streams")?;
+    let records = header_stream
+        .checked_add(2)
+        .filter(|&n| n != u16::MAX)
+        .ok_or("too many PDB streams")?;
+    let streams = build(symbols)?;
+    layout.publics = Some(publics);
+    layout.symbols = Some(records);
+    Ok(Some(streams))
+}
+
 pub(super) fn build(symbols: &[Public<'_>]) -> Result<Streams> {
     let mut ordered = symbols.iter().collect::<Vec<_>>();
     ordered.sort_by(|a, b| a.name.cmp(b.name));

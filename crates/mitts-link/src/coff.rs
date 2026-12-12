@@ -49,6 +49,7 @@ pub struct Symbol<'a> {
     pub value: u32,
     pub section: i32,
     pub storage_class: u8,
+    pub symbol_type: u16,
     pub weak_fallback: Option<usize>,
 }
 
@@ -171,6 +172,7 @@ impl<'a> Object<'a> {
                 value: u32_at(entry, 8)?,
                 section,
                 storage_class: entry[class_at],
+                symbol_type: u16_at(entry, class_at - 2)?,
                 weak_fallback,
             }));
             symbols.extend((0..auxiliary).map(|_| None));

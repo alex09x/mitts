@@ -130,10 +130,57 @@ pub(super) fn build(
             });
         }
     }
+    let mut publics = Vec::new();
+    for (&name, &(oid, sid)) in input.definitions {
+        let object = input.objects.get(oid).ok_or("invalid PDB public object")?;
+        let symbol = object
+            .symbols
+            .get(sid)
+            .and_then(Option::as_ref)
+            .ok_or("invalid PDB public symbol")?;
+        let section = usize::try_from(symbol.section)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .ok_or("invalid PDB public section")?;
+        let Some(place) = input
+            .placements
+            .get(oid)
+            .and_then(|p| p.get(section))
+            .copied()
+            .flatten()
+        else {
+            continue;
+        };
+        if symbol.value > place.size {
+            return Err("PDB public symbol is outside its section".into());
+        }
+        let index = usize::from(place.section)
+            .checked_sub(1)
+            .ok_or("invalid PDB public section")?;
+        let header = input
+            .section_headers
+            .get(index * 40..index * 40 + 40)
+            .ok_or("invalid PDB public section")?;
+        let section_rva = u32::from_le_bytes(header[12..16].try_into().unwrap());
+        let offset = place
+            .rva
+            .checked_sub(section_rva)
+            .and_then(|n| n.checked_add(symbol.value))
+            .ok_or("invalid PDB public address")?;
+        let code = object.sections[section].characteristics & 0x2000_0000 != 0;
+        let function = symbol.symbol_type & 0x30 == 0x20;
+        publics.push(super::pdb_publics::Public {
+            name,
+            section: place.section,
+            offset,
+            flags: u32::from(code) | (u32::from(function) << 1),
+        });
+    }
     let layout = pdb_writer::ImageLayout {
         sections: &sections,
         contributions: &contributions,
         section_headers: input.section_headers,
+        publics: &publics,
     };
     let provisional = pdb_writer::build_with_layout(&modules, [0; 16], &layout)?;
     let mut hash = blake3::Hasher::new();
@@ -234,15 +281,42 @@ mod tests {
         assert!(export.status.success(), "{export:?}");
         assert_eq!(&fs::read(info).unwrap()[12..28], &result.codeview[4..20]);
         let dump = Command::new("llvm-pdbutil")
-            .args(["dump", "--modules", "--section-contribs", "-l"])
+            .args([
+                "dump",
+                "--modules",
+                "--section-contribs",
+                "--publics",
+                "--public-extras",
+                "-l",
+            ])
             .arg(&path)
             .output()
             .unwrap();
         assert!(dump.status.success(), "{dump:?}");
         let dump = String::from_utf8_lossy(&dump.stdout);
-        for expected in ["module-0", "module-1", "first.c", "second.c", "SC[.text]"] {
+        for expected in [
+            "module-0",
+            "module-1",
+            "first.c",
+            "second.c",
+            "SC[.text]",
+            "S_PUB32",
+            "first",
+            "second",
+        ] {
             assert!(dump.contains(expected), "missing {expected}: {dump}");
         }
+        let publics = Command::new("llvm-pdbutil")
+            .args(["dump", "--publics"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(publics.status.success(), "{publics:?}");
+        let publics = String::from_utf8_lossy(&publics.stdout);
+        assert!(
+            publics.contains("first") && publics.contains("second"),
+            "{publics}"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }
