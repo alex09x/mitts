@@ -8,7 +8,10 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use super::{codeview, msf, pdb_dbi, pdb_info, pdb_module, pdb_names, pdb_type_merge, pdb_types};
+use super::{
+    codeview, msf, pdb_dbi, pdb_dbi_layout, pdb_info, pdb_module, pdb_names, pdb_type_merge,
+    pdb_types,
+};
 use crate::bytes::Result;
 use std::collections::HashMap;
 
@@ -20,9 +23,30 @@ pub(super) struct Input<'a> {
 }
 
 // Address relocations must be applied before these sections are passed in.
-// Section contributions and the executable debug directory are still required
-// before this writer can be used to publish PDBs for a real link.
+// The executable debug directory is still required before this writer is used.
 pub(super) fn build(inputs: &[Input<'_>], guid: [u8; 16]) -> Result<Vec<u8>> {
+    assemble(inputs, guid, None)
+}
+
+pub(super) struct ImageLayout<'a> {
+    pub sections: &'a [pdb_dbi_layout::Section],
+    pub contributions: &'a [pdb_dbi_layout::Contribution],
+    pub section_headers: &'a [u8],
+}
+
+pub(super) fn build_with_layout(
+    inputs: &[Input<'_>],
+    guid: [u8; 16],
+    layout: &ImageLayout<'_>,
+) -> Result<Vec<u8>> {
+    assemble(inputs, guid, Some(layout))
+}
+
+fn assemble(
+    inputs: &[Input<'_>],
+    guid: [u8; 16],
+    layout: Option<&ImageLayout<'_>>,
+) -> Result<Vec<u8>> {
     let mut records = Vec::new();
     let mut sources = Vec::new();
     let mut all_sources = Vec::new();
@@ -85,7 +109,39 @@ pub(super) fn build(inputs: &[Input<'_>], guid: [u8; 16]) -> Result<Vec<u8>> {
             sources: &sources[i],
         });
     }
-    let dbi = pdb_dbi::build(&descriptions)?;
+    let dbi = if let Some(layout) = layout {
+        let expected = layout
+            .sections
+            .len()
+            .checked_mul(40)
+            .ok_or("PDB section headers are too large")?;
+        if layout.section_headers.len() != expected {
+            return Err("invalid PDB section header count".into());
+        }
+        for (section, header) in layout
+            .sections
+            .iter()
+            .zip(layout.section_headers.as_chunks::<40>().0.iter())
+        {
+            let size = u32::from_le_bytes(header[8..12].try_into().unwrap());
+            let flags = u32::from_le_bytes(header[36..40].try_into().unwrap());
+            if size != section.size || flags != section.characteristics {
+                return Err("PDB section headers do not match section map".into());
+            }
+        }
+        let index = u16::try_from(
+            modules
+                .len()
+                .checked_add(6)
+                .ok_or("PDB stream index overflows")?,
+        )
+        .map_err(|_| "too many PDB streams")?;
+        let map =
+            pdb_dbi_layout::build(layout.sections, layout.contributions, inputs.len(), index)?;
+        pdb_dbi::build_with_layout(&descriptions, &map)?
+    } else {
+        pdb_dbi::build(&descriptions)?
+    };
     let type_refs = merged
         .types
         .iter()
@@ -108,6 +164,9 @@ pub(super) fn build(inputs: &[Input<'_>], guid: [u8; 16]) -> Result<Vec<u8>> {
         Some(names_stream.as_slice()),
     ];
     streams.extend(modules.iter().map(|module| Some(module.bytes.as_slice())));
+    if let Some(layout) = layout {
+        streams.push(Some(layout.section_headers));
+    }
     msf::build(&streams)
 }
 
@@ -165,11 +224,41 @@ mod tests {
                     .map(|s| s.data),
             })
             .collect::<Vec<_>>();
-        let pdb = build(&inputs, [0x42; 16]).unwrap();
+        let sections = [pdb_dbi_layout::Section {
+            size: 0x1000,
+            characteristics: 0x6000_0020,
+        }];
+        let contributions = [pdb_dbi_layout::Contribution {
+            section: 1,
+            offset: 0x20,
+            size: 0x30,
+            characteristics: 0x6000_0020,
+            module: 0,
+        }];
+        let mut headers = [0u8; 40];
+        headers[..5].copy_from_slice(b".text");
+        headers[8..12].copy_from_slice(&0x1000u32.to_le_bytes());
+        headers[12..16].copy_from_slice(&0x1000u32.to_le_bytes());
+        headers[36..40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+        let layout = ImageLayout {
+            sections: &sections,
+            contributions: &contributions,
+            section_headers: &headers,
+        };
+        let pdb = build_with_layout(&inputs, [0x42; 16], &layout).unwrap();
         let path = dir.join("result.pdb");
         fs::write(&path, pdb).unwrap();
         let result = Command::new("llvm-pdbutil")
-            .args(["dump", "--modules", "--files", "--types", "--symbols"])
+            .args([
+                "dump",
+                "--modules",
+                "--files",
+                "--types",
+                "--symbols",
+                "--section-contribs",
+                "--section-map",
+                "--section-headers",
+            ])
             .arg(&path)
             .output()
             .unwrap();
@@ -188,9 +277,19 @@ mod tests {
             "first",
             "second",
             "Item",
+            "SC[.text]",
         ] {
             assert!(dump.contains(name), "missing {name}: {dump}");
         }
+        assert!(build_with_layout(
+            &inputs,
+            [0; 16],
+            &ImageLayout {
+                section_headers: &[],
+                ..layout
+            }
+        )
+        .is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }
