@@ -85,6 +85,7 @@ fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
         .current_dir(source)
         .args([
             "build",
+            "-vv",
             "--release",
             "--locked",
             "--bin",
@@ -100,6 +101,52 @@ fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
         .output()
         .unwrap();
     if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        for line in stderr
+            .lines()
+            .filter(|line| line.contains("--crate-name ring "))
+        {
+            let mut selected = Vec::new();
+            for key in [
+                "CARGO_PKG_NAME",
+                "CARGO_PKG_VERSION",
+                "CARGO_PKG_VERSION_MAJOR",
+                "CARGO_PKG_VERSION_MINOR",
+                "CARGO_PKG_VERSION_PATCH",
+                "CARGO_PKG_VERSION_PRE",
+            ] {
+                let prefix = format!("{key}=");
+                if let Some(token) = line
+                    .split_whitespace()
+                    .find(|token| token.starts_with(&prefix))
+                {
+                    let value = token[prefix.len()..].trim_matches(['\'', '"']);
+                    if value
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+                    {
+                        selected.push(format!("{key}={value}"));
+                    }
+                }
+            }
+            if !selected.is_empty() {
+                eprintln!("ring rustc package environment: {}", selected.join(" "));
+            }
+        }
+        for line in stderr
+            .lines()
+            .filter_map(|line| line.split_once("mitts-link: ").map(|(_, tail)| tail))
+            .take(3)
+        {
+            let safe = line
+                .chars()
+                .take_while(|ch| {
+                    ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '_' | ':' | '(' | ')' | '.')
+                })
+                .take(256)
+                .collect::<String>();
+            eprintln!("mitts-link failure: {safe}");
+        }
         let deps = real_target.join("release/deps");
         if let Ok(entries) = fs::read_dir(deps) {
             for entry in entries.flatten() {
@@ -156,6 +203,7 @@ fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
             .rev()
             .collect::<String>();
         eprintln!("system-linker comparison: {}\n{tail}", reference.status);
+        panic!("Mitts Link failed: {}", output.status);
     }
     success(output);
     let output = success(
