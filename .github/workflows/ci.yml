@@ -446,6 +446,12 @@ jobs:
       - name: Clippy
         working-directory: source
         run: '"$MITTS_CI_BIN" clippy --workspace --all-targets --keep-going --cache-dir "$MITTS_CI_CACHE_DIR" -- -D warnings'
+      - name: Run Windows Mitts Link integration
+        working-directory: source
+        run: |
+          "$MITTS_CI_BIN" test --test windows_mitts_link \
+            --cache-dir "$RUNNER_TEMP/mitts-link-test-cache" \
+            --target-dir "$RUNNER_TEMP/mitts-link-test-target" -- --nocapture
       - name: Full native suite in an isolated store
         working-directory: source
         run: |
