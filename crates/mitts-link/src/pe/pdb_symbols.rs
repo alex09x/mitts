@@ -51,6 +51,26 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
             0x110b | 0x1111 => patch(body, 4, Space::Type, map)?,
             0x114c => patch(body, 0, Space::Item, map)?,
             0x114d => patch(body, 8, Space::Item, map)?,
+            0x1105 => {
+                range(0, 7, body.len())?;
+                if !body[7..].contains(&0) {
+                    return Err("unterminated CodeView label name".into());
+                }
+            }
+            0x1159 => {
+                range(0, 24, body.len())?;
+            }
+            0x115a | 0x115b | 0x1168 => {
+                let count = usize::try_from(u32_at(body, 0)?)
+                    .map_err(|_| "CodeView call graph is too large")?;
+                let length = count
+                    .checked_mul(4)
+                    .ok_or("CodeView call graph is too large")?;
+                range(4, length, body.len())?;
+                for index in 0..count {
+                    patch(body, 4 + index * 4, Space::Item, map)?;
+                }
+            }
             0x114f => record[..2].copy_from_slice(&0x0006u16.to_le_bytes()),
             0x0006 | 0x1012 | 0x1101 | 0x1116 | 0x113c | 0x1141..=0x1145 | 0x114e => {}
             _ => return Err(format!("unsupported CodeView symbol record {kind:#x}")),
@@ -102,6 +122,40 @@ mod tests {
         },
     };
     use std::{fs, process::Command};
+
+    #[test]
+    fn rewrites_call_graph_item_indices_and_rejects_truncation() {
+        use super::Index;
+        let map = [
+            Index {
+                space: Space::Item,
+                value: 0x2001,
+            },
+            Index {
+                space: Space::Item,
+                value: 0x2002,
+            },
+        ];
+        for kind in [0x115au16, 0x115b, 0x1168] {
+            let mut record = Vec::new();
+            record.extend(14u16.to_le_bytes());
+            record.extend(kind.to_le_bytes());
+            record.extend(2u32.to_le_bytes());
+            record.extend(0x1000u32.to_le_bytes());
+            record.extend(0x1001u32.to_le_bytes());
+            rewrite(&mut record, &map, &[]).unwrap();
+            assert_eq!(
+                u32::from_le_bytes(record[8..12].try_into().unwrap()),
+                0x2001
+            );
+            assert_eq!(
+                u32::from_le_bytes(record[12..16].try_into().unwrap()),
+                0x2002
+            );
+            record[4..8].copy_from_slice(&3u32.to_le_bytes());
+            assert!(rewrite(&mut record, &map, &[]).is_err());
+        }
+    }
 
     #[test]
     fn rewrites_clang_procedures_and_build_info_for_two_objects() {

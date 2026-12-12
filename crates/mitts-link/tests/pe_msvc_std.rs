@@ -147,6 +147,111 @@ fn links_and_runs_a_rust_standard_library_program() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("nested prefix: 1"));
+    let debug_target = temp.join("debug-target");
+    let output = Command::new("mitts")
+        .current_dir(&nested)
+        .args(["build", "--release", "--target", "x86_64-pc-windows-msvc"])
+        .arg("--cache-dir")
+        .arg(temp.join("cache"))
+        .arg("--target-dir")
+        .arg(&debug_target)
+        .env("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", &linker)
+        .env("RUSTFLAGS", "-C panic=abort -C debuginfo=1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let debug_exe = debug_target.join("x86_64-pc-windows-msvc/release/pe-std-fixture.exe");
+    let output = Command::new("wine")
+        .arg(&debug_exe)
+        .env("WINEDEBUG", "-all")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("nested prefix: 1"));
+    let verify_pdb = |exe: &Path| {
+        let debug_info = Command::new("llvm-readobj")
+            .arg("--coff-debug-directory")
+            .arg(exe)
+            .output()
+            .unwrap();
+        assert!(debug_info.status.success(), "{debug_info:?}");
+        let info = String::from_utf8_lossy(&debug_info.stdout);
+        let pdb_name = info
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("PDBFileName: "))
+            .expect("PE debug directory has no PDB filename");
+        let guid = info
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("PDBGUID: "))
+            .expect("PE debug directory has no PDB GUID")
+            .to_owned();
+        let pdb = exe.with_file_name(pdb_name);
+        assert!(pdb.is_file(), "missing Rust debug PDB {pdb_name}");
+        let info_file = temp.join("pdb-info.bin");
+        let exported = Command::new("llvm-pdbutil")
+            .args(["export", "--stream=1"])
+            .arg(format!("--out={}", info_file.display()))
+            .arg(&pdb)
+            .output()
+            .unwrap();
+        assert!(exported.status.success(), "{exported:?}");
+        let bytes = fs::read(info_file).unwrap();
+        let pdb_guid = bytes[12..28]
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(guid, format!("({pdb_guid})"), "PE and PDB GUID differ");
+        let output = Command::new("llvm-pdbutil")
+            .args(["dump", "--publics", "-l"])
+            .arg(pdb)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let dump = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            dump.contains("main.rs") && dump.contains("S_PUB32"),
+            "{dump}"
+        );
+        guid
+    };
+    verify_pdb(&debug_exe);
+    let warm_target = temp.join("warm-debug-target");
+    let build_again = || {
+        Command::new("mitts")
+            .current_dir(&nested)
+            .args(["build", "--release", "--target", "x86_64-pc-windows-msvc"])
+            .arg("--cache-dir")
+            .arg(temp.join("cache"))
+            .arg("--target-dir")
+            .arg(&warm_target)
+            .env("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", &linker)
+            .env("RUSTFLAGS", "-C panic=abort -C debuginfo=1")
+            .output()
+            .unwrap()
+    };
+    let output = build_again();
+    assert!(output.status.success(), "{output:?}");
+    let warm_exe = warm_target.join("x86_64-pc-windows-msvc/release/pe-std-fixture.exe");
+    let previous_guid = verify_pdb(&warm_exe);
+    let main_file = nested.join("src/main.rs");
+    let previous = fs::read_to_string(&main_file).unwrap();
+    assert!(previous.contains("::<u8>(0)"));
+    fs::write(&main_file, previous.replace("::<u8>(0)", "::<u8>(1)")).unwrap();
+    let output = build_again();
+    assert!(output.status.success(), "{output:?}");
+    let output = Command::new("wine")
+        .arg(&warm_exe)
+        .env("WINEDEBUG", "-all")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("nested prefix: 0"));
+    assert_ne!(
+        previous_guid,
+        verify_pdb(&warm_exe),
+        "changed executable retained a stale PDB GUID"
+    );
     let _ = fs::remove_dir_all(temp);
 }
 
