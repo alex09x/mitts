@@ -13,7 +13,7 @@ use std::num::NonZeroUsize;
 use super::SlotKind;
 
 const SYMBOLS_PER_PAGE: usize = 32;
-const SLOT_KINDS: usize = 4;
+const SLOT_KINDS: usize = 5;
 const INLINE_SLOTS: usize = 4;
 pub(super) type SymbolRow = [Option<NonZeroUsize>; SLOT_KINDS];
 type DensePage = Box<[SymbolRow; SYMBOLS_PER_PAGE]>;

@@ -20,7 +20,7 @@ use crate::imports::{Binding, Imports};
 use crate::link::LinkTarget;
 use crate::object::Object;
 use crate::pie::Pie;
-use crate::tls::{self, DTPMOD64, DTPOFF64, TPOFF64};
+use crate::tls::{self, TPOFF64};
 
 pub const GOTPCREL: u32 = 9;
 pub const GOTPCRELX: u32 = 41;
@@ -44,6 +44,7 @@ pub enum SlotKind {
     ThreadOffset,
     DynamicIndex,
     Module,
+    TlsDescriptor,
 }
 
 impl SlotKind {
@@ -60,7 +61,7 @@ impl SlotKind {
     fn words(self) -> usize {
         match self {
             Self::Address | Self::ThreadOffset => 1,
-            Self::DynamicIndex | Self::Module => 2,
+            Self::DynamicIndex | Self::Module | Self::TlsDescriptor => 2,
         }
     }
 }
@@ -117,7 +118,7 @@ impl<'a> Got<'a> {
                     SlotKind::ThreadOffset => usize::from(
                         external || (shared && matches!(target, LinkTarget::Defined(..))),
                     ),
-                    SlotKind::Module => 1,
+                    SlotKind::Module | SlotKind::TlsDescriptor => 1,
                     SlotKind::DynamicIndex => 1 + usize::from(external),
                 }
             })
@@ -197,6 +198,14 @@ fn write_slot(
     kind: SlotKind,
 ) -> Result<()> {
     match (kind, target) {
+        (SlotKind::TlsDescriptor, target) => {
+            let pie = pie.ok_or("TLS descriptors require dynamic ELF")?;
+            let (symbol, addend) = match target {
+                LinkTarget::External(binding) => (imports.symbol_index(binding)?, 0),
+                _ => (0, target.tls_offset(image, objects)?),
+            };
+            pie.import(at as u64, symbol, crate::elf::AARCH64_TLSDESC, addend)
+        }
         (
             SlotKind::Address | SlotKind::ThreadOffset | SlotKind::DynamicIndex,
             LinkTarget::External(binding),
@@ -204,13 +213,18 @@ fn write_slot(
             let pie = pie.ok_or("external GOT slot requires PIE")?;
             let symbol = imports.symbol_index(binding)?;
             match kind {
-                SlotKind::Address => pie.import(at as u64, symbol, 6, 0), // R_X86_64_GLOB_DAT
+                SlotKind::Address => pie.import(at as u64, symbol, pie.machine.dynamic_got(), 0),
                 SlotKind::ThreadOffset => pie.import(at as u64, symbol, TPOFF64, 0),
                 SlotKind::DynamicIndex => {
-                    pie.import(at as u64, symbol, DTPMOD64, 0)?;
-                    pie.import((at + SLOT_BYTES) as u64, symbol, DTPOFF64, 0)
+                    pie.import(at as u64, symbol, pie.machine.tls_module(), 0)?;
+                    pie.import(
+                        (at + SLOT_BYTES) as u64,
+                        symbol,
+                        pie.machine.tls_dynamic_offset(),
+                        0,
+                    )
                 }
-                SlotKind::Module => unreachable!(),
+                SlotKind::Module | SlotKind::TlsDescriptor => unreachable!(),
             }
         }
         (SlotKind::Address, _) => {
@@ -238,10 +252,11 @@ fn write_slot(
             }
             // A zero symbol index requests this executable's module ID.
             let pie = pie.ok_or("dynamic TLS slots require PIE")?;
-            pie.import(at as u64, 0, DTPMOD64, 0)?;
+            pie.import(at as u64, 0, pie.machine.tls_module(), 0)?;
             if kind == SlotKind::DynamicIndex {
                 let offset = target.tls_offset(image, objects)?;
-                put(&mut image.bytes, at + SLOT_BYTES, offset.to_le_bytes());
+                let adjusted = pie.machine.adjust_tls_dynamic_offset(offset);
+                put(&mut image.bytes, at + SLOT_BYTES, adjusted.to_le_bytes());
             }
             Ok(())
         }

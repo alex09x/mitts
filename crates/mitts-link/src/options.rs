@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use self::libraries::LibraryPaths;
 pub use self::version_script::ExportScript;
 use crate::bytes::Result;
+use crate::elf::Machine;
 use crate::input::InputPlan;
 
 pub const HELP: &str =
@@ -25,6 +26,7 @@ pub const HELP: &str =
 [-pie --dynamic-linker PATH | -shared [--soname NAME] [--version-script FILE]] \
 [-L DIR] [-l NAME] [OBJECT | ARCHIVE]...\n\
 Links x86-64 ELF objects and GNU archives into a Linux executable or shared library.\n\
+Use -m elf64lriscv or -m aarch64linux for their Linux ELF targets.\n\
 Use mitts-link --macho-arm64 --help for the macOS linker.";
 
 pub enum Command {
@@ -43,6 +45,7 @@ pub struct Options {
     pub incremental_state: Option<PathBuf>,
     pub incremental_history: bool,
     pub reserve_section_space: bool,
+    pub fix_a53_843419: bool,
 }
 
 pub struct SharedOptions {
@@ -72,6 +75,9 @@ impl Options {
         let mut mode = LibraryMode::default();
         let mut saved_modes = Vec::new();
         let mut flags = true;
+        let mut machine = Machine::default();
+        let mut no_relax = false;
+        let mut fix_a53_843419 = false;
         let mut gc_sections = false;
         let mut pie = false;
         let mut shared = false;
@@ -112,6 +118,7 @@ impl Options {
                 Some("-Bdynamic" | "-dy" | "-call_shared") => mode.static_only = false,
                 Some("--as-needed") => mode.as_needed = true,
                 Some("--no-as-needed") => mode.as_needed = false,
+                Some("--no-add-needed" | "--no-copy-dt-needed-entries") => {}
                 Some("--push-state") => saved_modes.push(mode),
                 Some("--pop-state") => {
                     mode = saved_modes
@@ -134,11 +141,10 @@ impl Options {
                 Some("-dynamic-linker" | "--dynamic-linker") => {
                     interpreter = Some(value(&mut args, "--dynamic-linker")?.into_encoded_bytes());
                 }
-                Some("-m") => {
-                    if value(&mut args, "-m")? != "elf_x86_64" {
-                        return Err("only ELF emulation elf_x86_64 is supported".into());
-                    }
-                }
+                Some("-m") => machine = Machine::from_emulation(&value(&mut args, "-m")?)?,
+                Some("--no-relax") => no_relax = true,
+                Some("--fix-cortex-a53-843419") => fix_a53_843419 = true,
+                Some("--no-fix-cortex-a53-843419") => fix_a53_843419 = false,
                 Some("-z") => match value(&mut args, "-z")?.to_str() {
                     Some("relro") => relro = true,
                     Some("defs") => require_defined = true,
@@ -147,8 +153,8 @@ impl Options {
                     _ => return Err("unsupported -z option".into()),
                 },
                 // The output already omits static symbols and debug sections.
-                Some("--strip-all" | "-s" | "--strip-debug" | "-S") => {}
-                Some("--eh-frame-hdr" | "-O0" | "-O1" | "-O2") => {}
+                Some("--strip-all" | "-s" | "--strip-debug" | "-S" | "-X") => {}
+                Some("--eh-frame-hdr" | "-O0" | "-O1" | "-O2" | "-EL") => {}
                 Some("--hash-style") => hash_style = value(&mut args, "--hash-style")?,
                 Some("--build-id") => build_id = "default".into(),
                 Some("--incremental-state") => {
@@ -171,6 +177,8 @@ impl Options {
                         export_script = Some(PathBuf::from(path));
                     } else if let Some(path) = suffix(&arg, "--incremental-state=") {
                         incremental_state = Some(PathBuf::from(path));
+                    } else if let Some(emulation) = suffix(&arg, "-m") {
+                        machine = Machine::from_emulation(&emulation)?;
                     } else if let Some(path) =
                         suffix(&arg, "--library-path=").or_else(|| suffix(&arg, "-L"))
                     {
@@ -188,6 +196,18 @@ impl Options {
         }
         if inputs.is_empty() {
             return Err("no input objects (see --help)".into());
+        }
+        if no_relax && machine != Machine::RiscV64 {
+            return Err("--no-relax requires RISC-V ELF emulation".into());
+        }
+        if fix_a53_843419 && machine != Machine::AArch64 {
+            return Err("--fix-cortex-a53-843419 requires AArch64 ELF emulation".into());
+        }
+        if machine != Machine::X86_64 && (incremental_state.is_some() || reserve_section_space) {
+            return Err(format!(
+                "{} ELF currently does not support incremental state",
+                machine.name()
+            ));
         }
         if incremental_history && incremental_state.is_none() {
             return Err("--incremental-history requires --incremental-state".into());
@@ -236,8 +256,13 @@ impl Options {
         } else {
             None
         };
-        let mut plan = InputPlan::default();
-        for (name, mode) in inputs {
+        library_paths.machine = machine;
+        let mut plan = InputPlan {
+            machine,
+            ..InputPlan::default()
+        };
+        for (name, mut mode) in inputs {
+            mode.static_only |= machine != Machine::X86_64 && !pie && shared.is_none();
             let path = match name {
                 InputName::Path(path) => path,
                 InputName::Library(name) => library_paths.find(&name, mode.static_only)?,
@@ -260,6 +285,7 @@ impl Options {
             incremental_state,
             incremental_history,
             reserve_section_space,
+            fix_a53_843419,
         }))
     }
 }

@@ -59,9 +59,20 @@ impl<'a> Library<'a> {
         bytes.starts_with(ELF_MAGIC) && u16_at(bytes, 16).ok() == Some(3)
     }
 
-    pub fn parse(bytes: &'a [u8], path: &'a [u8], symbols: &SymbolNames) -> Result<Self> {
-        if !Self::is_shared_object(bytes) || u16_at(bytes, 18)? != 62 || u32_at(bytes, 20)? != 1 {
-            return Err("expected an ELF64 little-endian x86-64 shared library".into());
+    pub fn parse(
+        bytes: &'a [u8],
+        path: &'a [u8],
+        symbols: &SymbolNames,
+        machine: crate::elf::Machine,
+    ) -> Result<Self> {
+        if !Self::is_shared_object(bytes)
+            || !machine.matches(&crate::bytes::read::<20>(bytes, 0)?)
+            || u32_at(bytes, 20)? != 1
+        {
+            return Err(format!(
+                "expected an ELF64 little-endian {} shared library",
+                machine.name()
+            ));
         }
         let metadata = Metadata::read(bytes, path)?;
         let definitions = if let Some((table, count)) = metadata.verdef {

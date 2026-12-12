@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use super::{FrameInput, FrameRelocations, Unwind};
+use super::{records::Fde, FrameInput, FrameRelocations, Unwind};
 use crate::bytes::{index, Result};
 use crate::gc::{LiveSections, SectionGraph};
 use crate::groups::MEMBER;
@@ -120,7 +120,10 @@ fn add_object_edges(
             Some((table, &frames[input]))
         })
         .flat_map(|(table, input)| table.iter().map(move |relocation| (input, relocation)));
-    for (input, relocation) in relocations.filter(|(_, relocation)| relocation.kind != 0) {
+    let machine = symbols.objects[oid].header.machine;
+    for (input, relocation) in
+        relocations.filter(|(_, relocation)| !machine.is_relocation_hint(relocation.kind))
+    {
         let offset = index(relocation.offset)?;
         let id = input
             .records
@@ -135,8 +138,9 @@ fn add_object_edges(
             if std::mem::replace(&mut anchored[node - first], true) {
                 return Err("multiple relocations on one FDE initial location".into());
             }
-            if fde.length != 0 {
-                let section = fde_section(graph, symbols, oid, &relocation, fde.length as u64)?;
+            if fde.has_range() {
+                let length = (!fde.relocated_length).then_some(fde.length as u64);
+                let section = fde_section(graph, symbols, oid, &relocation, length)?;
                 graph.edge(section, node);
                 graph.edge(node, section);
             } else if let Some(target) = graph.target(symbols, oid, relocation.symbol) {
@@ -150,7 +154,7 @@ fn add_object_edges(
         for (id, record) in input.records.entries.iter().enumerate() {
             let node = input.first_gc_node + id;
             if input.keeps_record(id)
-                && record.fde.as_ref().is_some_and(|fde| fde.length != 0)
+                && record.fde.as_ref().is_some_and(Fde::has_range)
                 && !anchored[node - first]
             {
                 return Err("--gc-sections needs a relocation on each nonempty FDE".into());
@@ -165,7 +169,7 @@ fn fde_section(
     symbols: &LinkSymbols<'_, '_>,
     object: usize,
     relocation: &Relocation,
-    length: u64,
+    length: Option<u64>,
 ) -> Result<usize> {
     let diagnose =
         "--gc-sections needs each FDE to describe a range in one executable input section";
@@ -179,13 +183,15 @@ fn fde_section(
         .get(section)
         .filter(|section| section.allocated() && section.flags & EXEC != 0)
         .ok_or(diagnose)?;
-    let end = symbol
-        .value
-        .checked_add_signed(relocation.addend)
-        .and_then(|offset| offset.checked_add(length))
-        .filter(|&end| end <= target.size)
-        .ok_or(diagnose)?;
     let node = graph.section(oid, section);
-    graph.observe_fde_extent(node, end);
+    if let Some(length) = length {
+        let end = symbol
+            .value
+            .checked_add_signed(relocation.addend)
+            .and_then(|offset| offset.checked_add(length))
+            .filter(|&end| end <= target.size)
+            .ok_or(diagnose)?;
+        graph.observe_fde_extent(node, end);
+    }
     Ok(node)
 }

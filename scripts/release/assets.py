@@ -32,7 +32,12 @@ SIDECAR = "mitts-link"
 DARWIN_ARCHES = {
     "aarch64-apple-darwin": "arm64",
 }
-SIDECAR_TARGETS = {*DARWIN_ARCHES, "x86_64-unknown-linux-gnu"}
+SIDECAR_TARGETS = {
+    *DARWIN_ARCHES,
+    "aarch64-unknown-linux-gnu",
+    "riscv64gc-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+}
 SIGNING_MARKERS = (
     "Signing-Team",
     "Signed-Binary-SHA256",

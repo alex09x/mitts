@@ -83,6 +83,7 @@ pub struct Imports {
     symbols: Vec<Import>,
     plt_count: usize,
     ibt: bool,
+    machine: crate::elf::Machine,
     runtime_weak: HashSet<Vec<u8>>,
 }
 
@@ -94,8 +95,15 @@ impl Imports {
         }
     }
 
+    pub fn for_machine(machine: crate::elf::Machine) -> Self {
+        Self {
+            machine,
+            ..Self::default()
+        }
+    }
+
     fn plt_stride(&self) -> usize {
-        if self.ibt {
+        if self.ibt || self.machine != crate::elf::Machine::X86_64 {
             16
         } else {
             PLT_BYTES
@@ -181,17 +189,23 @@ impl Imports {
             for import in &self.symbols {
                 let Some(index) = import.plt else { continue };
                 let at = offset + index * self.plt_stride();
+                let slot = got.slot_address(
+                    image,
+                    SlotKind::Address,
+                    LinkTarget::External(import.binding),
+                )?;
+                if self.machine != crate::elf::Machine::X86_64 {
+                    let pc = image.base + at as u64;
+                    let bytes = &mut image.bytes[at..at + self.plt_stride()];
+                    crate::link::write_indirect_jump(self.machine, bytes, slot, pc)?;
+                    continue;
+                }
                 let mut jump = at;
                 if self.ibt {
                     image.bytes[at..at + self.plt_stride()].fill(0x90);
                     put(&mut image.bytes, at, [0xf3, 0x0f, 0x1e, 0xfa]); // ENDBR64
                     jump += 4;
                 }
-                let slot = got.slot_address(
-                    image,
-                    SlotKind::Address,
-                    LinkTarget::External(import.binding),
-                )?;
                 let next_ip = image.base + jump as u64 + 6;
                 let rel = i32::try_from(slot as i64 - next_ip as i64)
                     .map_err(|_| "PLT entry cannot reach the GOT")?;

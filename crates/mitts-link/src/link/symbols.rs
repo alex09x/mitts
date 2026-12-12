@@ -104,51 +104,20 @@ impl<'a, 'b> LinkSymbols<'a, 'b> {
         if kind == tls::TLSLD && sid == 0 {
             return Ok(LinkTarget::Null);
         }
-        let Cached::Resolved(mut target, is_tls) = self.resolve(oid, sid) else {
-            return Err(format!(
-                "undefined symbol {}",
-                label(self.objects[oid].symbols[sid].name)
-            ));
-        };
+        let (mut target, is_tls) = self.resolve_for_relocation(oid, sid)?;
         // Runtime imports need an indirect slot or a writable pointer site.
-        if let LinkTarget::WeakUndefined(name) = target {
-            if self.runtime_weak
-                && !is_tls
-                && (kind == 4
-                    || SlotKind::for_relocation(kind) == Some(SlotKind::Address)
-                    || (kind == 1 && self.objects[oid].sections[section].flags & WRITE != 0))
-                && self.objects[oid].symbols[sid].visibility == 0
-                && !name.contains(&b'@')
-                && !self
-                    .requirements
-                    .requires_local(self.requirements.hashes().key(name))
-            {
-                target = LinkTarget::External(Binding::Runtime {
-                    object: oid,
-                    symbol: sid,
-                });
-            }
+        if !is_tls
+            && (kind == 4
+                || SlotKind::for_relocation(kind) == Some(SlotKind::Address)
+                || (kind == 1 && self.objects[oid].sections[section].flags & WRITE != 0))
+        {
+            target = self.runtime_weak_target(oid, sid, target);
         }
         if self.shared.is_some() {
             if kind == tls::TPOFF32 {
                 return Err("local-exec TLS relocation is not valid in a shared library".into());
             }
-            if let LinkTarget::Defined(object, symbol) = target {
-                let definition = &self.objects[object].symbols[symbol];
-                if self.objects[object]
-                    .sections
-                    .get(definition.section as usize)
-                    .is_some_and(|section| !section.allocated() && section.name == b".rustc")
-                {
-                    return Err("relocation refers to non-loaded Rust metadata".into());
-                }
-                if definition.visibility == 0
-                    && self.objects[oid].symbols[sid].visibility == 0
-                    && self.exports.is_preemptible(object, symbol)
-                {
-                    target = LinkTarget::External(Binding::Export { object, symbol });
-                }
-            }
+            target = self.preemptible_target(oid, sid, target)?;
         }
         if is_tls && matches!(target, LinkTarget::WeakUndefined(_)) {
             return if kind == tls::GOTTPOFF {
@@ -179,6 +148,94 @@ impl<'a, 'b> LinkSymbols<'a, 'b> {
             Ok(LinkTarget::Null)
         } else {
             Ok(target)
+        }
+    }
+
+    pub(super) fn elf_target(
+        &self,
+        oid: usize,
+        sid: usize,
+        allow_runtime: bool,
+        needs_tls: bool,
+    ) -> Result<LinkTarget<'a>> {
+        let (target, is_tls) = self.resolve_for_relocation(oid, sid)?;
+        if is_tls != needs_tls {
+            return Err(format!(
+                "relocation has an incompatible TLS symbol type for {}",
+                label(self.objects[oid].symbols[sid].name)
+            ));
+        }
+        let target = if allow_runtime && !is_tls {
+            self.runtime_weak_target(oid, sid, target)
+        } else {
+            target
+        };
+        if self.shared.is_some() {
+            self.preemptible_target(oid, sid, target)
+        } else {
+            Ok(target)
+        }
+    }
+
+    fn preemptible_target(
+        &self,
+        oid: usize,
+        sid: usize,
+        target: LinkTarget<'a>,
+    ) -> Result<LinkTarget<'a>> {
+        let LinkTarget::Defined(object, symbol) = target else {
+            return Ok(target);
+        };
+        let definition = &self.objects[object].symbols[symbol];
+        if self.objects[object]
+            .sections
+            .get(definition.section as usize)
+            .is_some_and(|section| !section.allocated() && section.name == b".rustc")
+        {
+            return Err("relocation refers to non-loaded Rust metadata".into());
+        }
+        if definition.visibility == 0
+            && self.objects[oid].symbols[sid].visibility == 0
+            && self.exports.is_preemptible(object, symbol)
+        {
+            Ok(LinkTarget::External(Binding::Export { object, symbol }))
+        } else {
+            Ok(target)
+        }
+    }
+
+    fn runtime_weak_target(
+        &self,
+        oid: usize,
+        sid: usize,
+        target: LinkTarget<'a>,
+    ) -> LinkTarget<'a> {
+        let LinkTarget::WeakUndefined(name) = target else {
+            return target;
+        };
+        if self.runtime_weak
+            && self.objects[oid].symbols[sid].visibility == 0
+            && !name.contains(&b'@')
+            && !self
+                .requirements
+                .requires_local(self.requirements.hashes().key(name))
+        {
+            LinkTarget::External(Binding::Runtime {
+                object: oid,
+                symbol: sid,
+            })
+        } else {
+            target
+        }
+    }
+
+    fn resolve_for_relocation(&self, oid: usize, sid: usize) -> Result<(LinkTarget<'a>, bool)> {
+        match self.resolve(oid, sid) {
+            Cached::Resolved(target, is_tls) => Ok((target, is_tls)),
+            Cached::Missing => Err(format!(
+                "undefined symbol {}",
+                label(self.objects[oid].symbols[sid].name)
+            )),
         }
     }
 
@@ -293,6 +350,7 @@ mod tests {
             kind: 0,
         };
         let objects = [Object {
+            header: Default::default(),
             sections: Vec::new(),
             symbols: vec![
                 Symbol {

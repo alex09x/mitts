@@ -68,6 +68,7 @@ impl<'a> Inputs<'a> {
             protected_names: record_names.then(Default::default),
             keep_rustc,
             allow_shared,
+            machine: plan.machine,
             chosen_groups: HashSet::new(),
         };
         let mut prepared = prepare_objects(&plan.files, keep_rustc, &mut pool.budget);
@@ -206,6 +207,7 @@ impl<'a> Inputs<'a> {
                         bytes,
                         input.path.as_os_str().as_encoded_bytes(),
                         self.requirements.hashes(),
+                        self.machine,
                     )
                     .map_err(context)?;
                     if let Some(names) = &mut self.protected_names {

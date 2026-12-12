@@ -24,6 +24,7 @@ fn ordered_claim_rejects_an_input_replaced_at_the_same_path() {
     fs::write(&input, b"before").unwrap();
     let prepared = || PreparedObject {
         object: PreparedElf::Relocatable(Object {
+            header: Default::default(),
             sections: Vec::new(),
             symbols: Vec::new(),
             relocations: Default::default(),

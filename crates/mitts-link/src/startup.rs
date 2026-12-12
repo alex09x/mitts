@@ -176,6 +176,7 @@ impl Startup {
         base: u64,
         objects: &[Object<'_>],
         placements: &mut [Vec<Option<Placement>>],
+        fix_a53_843419: bool,
     ) -> Result<u64> {
         let ids: &[usize] = match location {
             Location::Code => &[INIT, FINI],
@@ -201,7 +202,11 @@ impl Startup {
             let start = cursor;
             for entry in &group.entries {
                 let input = &objects[entry.object].sections[entry.section];
-                let offset = align(cursor, input.align)?;
+                let offset = if fix_a53_843419 && input.flags & EXEC != 0 {
+                    crate::image::a53_code_start(cursor, input)?
+                } else {
+                    align(cursor, input.align)?
+                };
                 if is_array(id) && offset != cursor {
                     return Err(
                         "initialization array alignment would insert a null function pointer"
@@ -223,10 +228,38 @@ impl Startup {
         Ok(cursor)
     }
 
-    pub fn write_code_padding(&self, bytes: &mut [u8]) {
+    pub fn write_code_padding(
+        &self,
+        bytes: &mut [u8],
+        header: crate::elf::ElfHeader,
+    ) -> Result<()> {
+        use crate::elf::Machine;
+
         for padding in &self.padding {
-            bytes[padding.clone()].fill(0x90);
+            let bytes = &mut bytes[padding.clone()];
+            let (instructions, rest) = bytes.as_chunks_mut::<4>();
+            match header.machine {
+                Machine::X86_64 => bytes.fill(0x90),
+                Machine::AArch64 => {
+                    if !rest.is_empty() {
+                        return Err("AArch64 startup code is not word-aligned".into());
+                    }
+                    instructions.fill(0xd503_201fu32.to_le_bytes());
+                }
+                Machine::RiscV64 => {
+                    instructions.fill(0x0000_0013u32.to_le_bytes());
+                    match rest {
+                        [] => {}
+                        [first, second] if header.flags & 1 != 0 => {
+                            *first = 1;
+                            *second = 0;
+                        }
+                        _ => return Err("RISC-V startup code is not instruction-aligned".into()),
+                    }
+                }
+            }
         }
+        Ok(())
     }
 
     pub fn tag_count(&self) -> usize {

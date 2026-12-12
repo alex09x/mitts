@@ -1,9 +1,10 @@
 # Mitts Link
 
-Mitts Link builds Linux x86-64 ELF and macOS ARM64 Mach-O executables and
-shared libraries.
+Mitts Link builds ELF executables and shared libraries for Linux x86-64,
+AArch64 and RISC-V 64. It also builds Mach-O executables and shared libraries
+for macOS ARM64.
 
-## ELF on Linux x86-64
+## ELF on Linux
 
 Run from the Mitts checkout:
 
@@ -16,6 +17,9 @@ The default entry point is `_start`. Use `-e SYMBOL` to select another global
 symbol in an executable section. Use `--gc-sections` to discard unreachable
 sections. The linker selects the first COMDAT group for each signature and
 keeps the live unwind records for the surviving code.
+
+The default ELF emulation is `elf_x86_64`. Pass `-m aarch64linux` for
+AArch64 objects or `-m elf64lriscv` for RISC-V 64 objects.
 
 For a PIE, pass `-pie` and `--dynamic-linker` with the absolute path to the
 target ELF interpreter. Pass CRT objects by path. Use `-L DIR` and `-l NAME`
@@ -30,6 +34,13 @@ PC-relative exception records with personality and LSDA pointers. It supports
 all four AMD64 ELF TLS access models: local-exec, initial-exec, local-dynamic,
 and global-dynamic.
 
+AArch64 supports local-exec TLS and TLS descriptors. RISC-V supports
+local-exec and global-dynamic TLS. RISC-V alignment relocations remove
+surplus padding while preserving references to code and data. On AArch64,
+`--fix-cortex-a53-843419` keeps ADRP instructions away from the final two
+instruction slots of each 4 KiB page. The linker reports an error if the
+section alignment or instruction layout prevents that placement.
+
 Archives are processed at their position on the command line. Put a library
 after the objects that use it. The entry symbol can also select an archive member.
 An archive contributes only members needed to resolve outstanding strong
@@ -40,22 +51,22 @@ system library scripts such as glibc's `libc.so`.
 
 ## Using the GCC driver
 
-On native Linux x86-64 with a GNU Rust toolchain, use the experimental linker
-with GCC installed and `mitts-link` beside `mitts` or on `PATH`:
+The experimental option supports native Linux x86-64, AArch64 and RISC-V
+64 with GNU Rust toolchains. Install GCC and place `mitts-link` beside
+`mitts` or on `PATH`.
 
 ```sh
 mitts build --release --linker=mitts
 ```
 
-The Linux x86-64 release archive includes `mitts-link`. The option also
-works on `run` and `test`, and selects the linker for native executables.
-Mitts uses GCC with the SysV hash format and disables build IDs and the GCC
-linker plugin for this option. Linux ARM64 and RISC-V use their usual linker
-by default and report an unsupported target when the option is requested.
+The Linux release archives include `mitts-link`. The option also works on
+`run` and `test` and selects the linker for native executables. Mitts uses
+GCC with the SysV hash format for this option and disables build IDs and the
+GCC linker plugin.
 
 ### Using a custom linker wrapper
 
-On Linux x86-64, build Mitts Link and give GCC a directory containing an
+On Linux, build Mitts Link and give GCC a directory containing an
 `ld.bfd` symlink to it. From the Mitts checkout, set up the symlink with:
 
 ```sh
@@ -78,9 +89,9 @@ relocations, and scripts that change section layout.
 The output omits debug sections and static symbols. It accepts `--strip-all`
 (`-s`) and keeps the dynamic symbols the loader needs.
 
-## Reusing an ELF layout
+## Reusing an x86-64 ELF layout
 
-On Linux, pass `--incremental-state DIR` to record the result of a full link.
+On Linux x86-64, pass `--incremental-state DIR` to record the result of a full link.
 A later invocation can reuse that layout for byte edits to placed code
 or data. Mitts Link uses BLAKE3 to hash the input ranges that the link
 read, apart from bytes it can copy from edited inputs. It can also verify that a

@@ -8,24 +8,29 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+mod aarch64_errata;
 mod padding;
 mod rust_metadata;
 mod section_headers;
+mod segments;
 
 use crate::bytes::{index, range, Result};
+use crate::elf::ElfHeader;
 use crate::object::{Object, Section, EXEC, NOBITS, WRITE};
 use crate::pie::Pie;
 use crate::startup::{Location, Startup};
 use crate::tls::Tls;
 use crate::unwind::Unwind;
+pub(crate) use aarch64_errata::a53_code_start;
 pub(crate) use padding::{
     resizable, PaddedSection, PaddingBounds, PlacementOptions, ReflowCandidate,
 };
 use rust_metadata::RustMetadata;
 pub use section_headers::SectionHeaders;
+pub use segments::place_section;
+use segments::Segment;
 
 const STATIC_BASE: u64 = 0x400000;
-const PAGE: u64 = 4096;
 const MAX_FILE_SIZE: u64 = 512 * 1024 * 1024;
 const MAX_IMAGE_SIZE: u64 = 1 << 31;
 pub const EHDR: usize = 64;
@@ -44,6 +49,8 @@ pub struct Image {
     pub(crate) padded_sections: Vec<PaddedSection>,
     pub(crate) reflow: Option<ReflowCandidate>,
     segments: Vec<Segment>,
+    header: ElfHeader,
+    fix_a53_843419: bool,
     pub base: u64,
     pub got_offset: Option<usize>,
     got_size: u64,
@@ -54,23 +61,7 @@ pub struct Image {
     pub bytes: Vec<u8>,
 }
 
-struct Segment {
-    flags: u32,
-    offset: u64,
-    file_size: u64,
-    mem_size: u64,
-}
-
 impl Image {
-    pub fn loader_writable(&self, offset: usize, size: usize) -> bool {
-        let offset = offset as u64;
-        self.segments.last().is_some_and(|segment| {
-            segment.flags & 2 != 0
-                && offset >= segment.offset
-                && offset + size as u64 <= segment.offset + segment.file_size
-        })
-    }
-
     pub fn place(
         objects: &[Object<'_>],
         mut unwind: Option<&mut Unwind>,
@@ -81,6 +72,9 @@ impl Image {
         startup: &mut Startup,
     ) -> Result<Self> {
         let live = options.live;
+        let header = options.header;
+        let page = header.machine.page_alignment();
+        let fix_a53_843419 = options.fix_a53_843419;
         let mut padding = padding::Padding::new(objects, options);
         let mut placements: Vec<_> = objects
             .iter()
@@ -119,7 +113,7 @@ impl Image {
             + pie.as_deref().map_or(0, Pie::extra_headers);
         let mut end = (EHDR + PHDR * header_slots) as u64;
         for (class, (flags, order)) in [5, 4, 6].into_iter().zip(section_order).enumerate() {
-            let offset = if class == 0 { 0 } else { align(end, PAGE)? };
+            let offset = if class == 0 { 0 } else { align(end, page)? };
             let mut cursor = if class == 0 { end } else { offset };
             let mut file_end = cursor;
             let mut any = false;
@@ -143,16 +137,29 @@ impl Image {
                         &mut placements[oid][sid],
                     )?;
                 }
-                cursor = startup.place(Location::Relro, cursor, base, objects, &mut placements)?;
-                cursor = align(cursor, PAGE)?;
+                cursor = startup.place(
+                    Location::Relro,
+                    cursor,
+                    base,
+                    objects,
+                    &mut placements,
+                    false,
+                )?;
+                cursor = align(cursor, page)?;
                 pie.finish_relro(cursor);
                 file_end = cursor;
                 any = true;
             }
             if class == 2 {
                 let before = cursor;
-                cursor =
-                    startup.place(Location::Writable, cursor, base, objects, &mut placements)?;
+                cursor = startup.place(
+                    Location::Writable,
+                    cursor,
+                    base,
+                    objects,
+                    &mut placements,
+                    false,
+                )?;
                 if cursor != before {
                     file_end = cursor;
                     any = true;
@@ -161,9 +168,13 @@ impl Image {
             for (backed, entries) in [true, false].into_iter().zip(order) {
                 for (oid, sid) in entries {
                     any = true;
+                    let section = &objects[oid].sections[sid];
+                    if fix_a53_843419 && section.flags & EXEC != 0 {
+                        cursor = a53_code_start(cursor, section)?;
+                    }
                     cursor = padding.place(
                         (oid, sid),
-                        &objects[oid].sections[sid],
+                        section,
                         &mut placements[oid][sid],
                         base,
                         cursor,
@@ -176,7 +187,14 @@ impl Image {
             }
             padding.finish_segment();
             if class == 0 {
-                cursor = startup.place(Location::Code, cursor, base, objects, &mut placements)?;
+                cursor = startup.place(
+                    Location::Code,
+                    cursor,
+                    base,
+                    objects,
+                    &mut placements,
+                    fix_a53_843419,
+                )?;
                 file_end = cursor;
             }
             if class == 0 && plt_size != 0 {
@@ -240,7 +258,7 @@ impl Image {
                 }
             }
         }
-        startup.write_code_padding(&mut bytes);
+        startup.write_code_padding(&mut bytes, header)?;
         padding
             .sections
             .sort_unstable_by_key(|slot| (slot.object, slot.section));
@@ -249,6 +267,8 @@ impl Image {
             padded_sections: padding.sections,
             reflow: padding.reflow,
             segments,
+            header,
+            fix_a53_843419,
             base,
             got_offset,
             got_size,
@@ -278,10 +298,11 @@ impl Image {
         b[..16].copy_from_slice(b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0");
         let kind = if is_pie { 3u16 } else { 2u16 }; // ET_DYN / ET_EXEC
         put(b, 16, kind.to_le_bytes());
-        put(b, 18, 62u16.to_le_bytes()); // EM_X86_64
+        put(b, 18, (self.header.machine as u16).to_le_bytes());
         put(b, 20, 1u32.to_le_bytes());
         put(b, 24, entry.to_le_bytes());
         put(b, 32, (EHDR as u64).to_le_bytes());
+        put(b, 48, self.header.flags.to_le_bytes());
         put(b, 52, (EHDR as u16).to_le_bytes());
         put(b, 54, (PHDR as u16).to_le_bytes());
         put(b, 56, (segment_count as u16).to_le_bytes());
@@ -294,7 +315,11 @@ impl Image {
             put(b, h + 24, (self.base + s.offset).to_le_bytes());
             put(b, h + 32, s.file_size.to_le_bytes());
             put(b, h + 40, s.mem_size.to_le_bytes());
-            put(b, h + 48, PAGE.to_le_bytes());
+            put(
+                b,
+                h + 48,
+                self.header.machine.page_alignment().to_le_bytes(),
+            );
         }
         let h = EHDR + stack * PHDR;
         put(b, h, STACK.to_le_bytes());
@@ -331,33 +356,11 @@ impl Image {
             }
             headers.write(b);
         }
+        if self.fix_a53_843419 {
+            self.verify_a53_layout()?;
+        }
         Ok(self.bytes)
     }
-}
-
-pub fn place_section(
-    cursor: u64,
-    base: u64,
-    section: &Section<'_>,
-    placement: &mut Option<Placement>,
-) -> Result<u64> {
-    let offset = align(cursor, section.align)?;
-    let end = offset
-        .checked_add(section.size)
-        .ok_or("ELF image size overflow")?;
-    if end > MAX_IMAGE_SIZE {
-        return Err("ELF memory image exceeds 2 GiB".into());
-    }
-    *placement = Some(Placement {
-        address: base + offset,
-        offset: if section.kind == NOBITS {
-            None
-        } else {
-            Some(index(offset)?)
-        },
-        size: section.size,
-    });
-    Ok(end)
 }
 
 fn relro_input(section: &Section<'_>) -> bool {

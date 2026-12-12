@@ -28,10 +28,15 @@ fn speculative_parse_has_a_budget_for_overlapping_payloads() {
         h[24..32].copy_from_slice(&offset.to_le_bytes());
         h[32..40].copy_from_slice(&size.to_le_bytes());
     }
+    let table = SectionTable {
+        names: 3,
+        range: 0..headers.as_flattened().len(),
+        header: Default::default(),
+    };
     let parse = |mode| {
         Object::parse_sections(
             headers.as_flattened(),
-            3,
+            &table,
             bytes.len(),
             mode,
             false,

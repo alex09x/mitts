@@ -12,8 +12,11 @@ use std::ops::Range;
 
 use super::PC_REL_I32;
 use crate::bytes::{index, range, read, u32_at, Result};
-use crate::link::relocation_width;
+use crate::elf::Machine;
+use crate::link::elf_relocation_width;
 use crate::object::Relocation;
+
+const PC_REL_I64: u8 = 0x1c;
 
 #[derive(Default)]
 pub struct FrameRecords {
@@ -24,13 +27,20 @@ pub struct FrameRecords {
 pub struct FrameRecord {
     pub start: usize,
     pub fde: Option<Fde>,
-    encoded_pointer: Option<usize>,
+    encoded_pointer: Option<(usize, usize)>,
     instructions: Range<usize>,
 }
 
 pub struct Fde {
     pub cie: usize,
     pub length: i32,
+    pub relocated_length: bool,
+}
+
+impl Fde {
+    pub fn has_range(&self) -> bool {
+        self.length != 0 || self.relocated_length
+    }
 }
 
 impl FrameRecord {
@@ -40,8 +50,8 @@ impl FrameRecord {
 }
 
 struct Cie<'a> {
-    personality: Option<usize>,
-    has_lsda: bool,
+    personality: Option<(usize, usize)>,
+    lsda_bytes: usize,
     instructions: &'a [u8],
 }
 
@@ -64,10 +74,11 @@ impl FrameRecords {
             let cie = u32_at(body, 0)? as usize;
             let (fde, encoded_pointer, instructions) = if cie == 0 {
                 let cie = parse_cie(&body[4..])?;
-                cies.push((offset, frames.entries.len(), cie.has_lsda));
+                cies.push((offset, frames.entries.len(), cie.lsda_bytes));
                 (
                     None,
-                    cie.personality.map(|offset| start + 4 + offset),
+                    cie.personality
+                        .map(|(offset, width)| (start + 4 + offset, width)),
                     cie.instructions,
                 )
             } else {
@@ -75,14 +86,14 @@ impl FrameRecords {
                 let cie_id = cies
                     .binary_search_by_key(&cie_offset, |(at, _, _)| *at)
                     .map_err(|_| "FDE does not refer to a preceding CIE")?;
-                let (_, cie_record, has_lsda) = cies[cie_id];
+                let (_, cie_record, lsda_bytes) = cies[cie_id];
                 let (augmentation, instructions) =
                     augmentation_data(body.get(12..).ok_or("truncated FDE")?)?;
-                let pointer = match (has_lsda, augmentation.len()) {
-                    (false, 0) => None,
-                    (true, 4) => Some(record.end - instructions.len() - augmentation.len()),
-                    _ => return Err("unexpected FDE augmentation data".into()),
-                };
+                if augmentation.len() != lsda_bytes {
+                    return Err("unexpected FDE augmentation data".into());
+                }
+                let pointer = (lsda_bytes != 0)
+                    .then(|| (record.end - instructions.len() - lsda_bytes, lsda_bytes));
                 let length = i32::from_le_bytes(read(body, 8)?);
                 if length < 0 {
                     return Err("negative FDE range".into());
@@ -91,6 +102,7 @@ impl FrameRecords {
                     Some(Fde {
                         cie: cie_record,
                         length,
+                        relocated_length: false,
                     }),
                     pointer,
                     instructions,
@@ -108,14 +120,22 @@ impl FrameRecords {
         Ok(frames)
     }
 
-    pub fn check_relocation(&self, relocation: &Relocation) -> Result<usize> {
+    pub fn check_relocation(&mut self, machine: Machine, relocation: &Relocation) -> Result<usize> {
         let offset = index(relocation.offset)?;
-        let width = relocation_width(relocation.kind)?;
+        let width = elf_relocation_width(machine, relocation.kind)?;
         if let Some(rid) = self.record_at(offset) {
-            let record = &self.entries[rid];
+            let record = &mut self.entries[rid];
+            if let Some(fde) = record.fde.as_mut().filter(|_| offset == record.start + 12) {
+                if machine.frame_range_adjustment(relocation.kind) {
+                    fde.relocated_length = true;
+                    return Ok(rid);
+                }
+            }
             let pc32_operand = (record.fde.is_some() && offset == record.start + 8)
-                || record.encoded_pointer == Some(offset);
-            if (pc32_operand && relocation.kind == 2)
+                || record.encoded_pointer == Some((offset, 4));
+            let pc64_operand = record.encoded_pointer == Some((offset, 8));
+            if (pc32_operand && relocation.kind == machine.pc_relative_word())
+                || (pc64_operand && machine.pc_relative_double_word() == Some(relocation.kind))
                 || (offset >= record.instructions.start
                     && range(offset, width, record.instructions.end).is_ok())
             {
@@ -159,22 +179,21 @@ fn parse_cie(data: &[u8]) -> Result<Cie<'_>> {
     for &token in &body[1..end] {
         match token {
             b'P' if personality.is_none() => {
-                const INDIRECT_PC_REL_I32: u8 = 0x80 | PC_REL_I32;
                 let offset = data.len() - instructions.len() - operands.len() + 1;
                 let encoding = advance(&mut operands, 1)?[0];
-                if !matches!(encoding, PC_REL_I32 | INDIRECT_PC_REL_I32) {
-                    return Err("unsupported CIE personality pointer encoding".into());
-                }
-                advance(&mut operands, 4)?;
-                personality = Some(offset);
+                let width = pointer_width(encoding & 0x7f)
+                    .ok_or("unsupported CIE personality pointer encoding")?;
+                advance(&mut operands, width)?;
+                personality = Some((offset, width));
             }
             b'L' if lsda.is_none() => {
                 let encoding = advance(&mut operands, 1)?[0];
-                lsda = Some(match encoding {
-                    PC_REL_I32 => true,
-                    0xff => false, // DW_EH_PE_omit
-                    _ => return Err("unsupported CIE LSDA pointer encoding".into()),
-                });
+                let width = if encoding == 0xff {
+                    0 // DW_EH_PE_omit
+                } else {
+                    pointer_width(encoding).ok_or("unsupported CIE LSDA pointer encoding")?
+                };
+                lsda = Some(width);
             }
             b'R' if !pc_encoding => {
                 if advance(&mut operands, 1)? != [PC_REL_I32] {
@@ -193,9 +212,17 @@ fn parse_cie(data: &[u8]) -> Result<Cie<'_>> {
     }
     Ok(Cie {
         personality,
-        has_lsda: lsda.unwrap_or(false),
+        lsda_bytes: lsda.unwrap_or(0),
         instructions,
     })
+}
+
+fn pointer_width(encoding: u8) -> Option<usize> {
+    match encoding {
+        PC_REL_I32 => Some(4),
+        PC_REL_I64 => Some(8),
+        _ => None,
+    }
 }
 
 fn augmentation_data(mut tail: &[u8]) -> Result<(&[u8], &[u8])> {

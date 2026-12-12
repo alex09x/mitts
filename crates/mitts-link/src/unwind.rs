@@ -146,7 +146,7 @@ impl Unwind {
                 .enumerate()
                 .filter(|(id, record)| {
                     input.keeps_record(*id)
-                        && record.fde.as_ref().is_some_and(|fde| fde.length != 0)
+                        && record.fde.as_ref().is_some_and(records::Fde::has_range)
                 })
                 .count();
             prior = Some(input);
@@ -214,11 +214,16 @@ impl Unwind {
                     continue;
                 }
                 let displacement = i32::from_le_bytes(read(bytes, field)?);
-                if frame.length == 0 {
+                let length = if frame.relocated_length {
+                    i32::from_le_bytes(read(bytes, field + 4)?)
+                } else {
+                    frame.length
+                };
+                if length == 0 {
                     continue;
                 }
                 let pc = (field as i64) + i64::from(displacement);
-                if pc < 0 || pc + i64::from(frame.length) > executable_end as i64 {
+                if length < 0 || pc < 0 || pc + i64::from(length) > executable_end as i64 {
                     return Err(".eh_frame FDE range is outside the executable segment".into());
                 }
                 table.push((self.relative(pc)?, self.relative(fde as i64)?));
@@ -286,13 +291,17 @@ fn check_relocations(
         let mut anchors = recording
             .as_deref_mut()
             .and_then(|recording| recording.get_mut(input.object, input.section));
-        for relocation in table.iter().filter(|relocation| relocation.kind != 0) {
-            let record = input.records.check_relocation(&relocation)?;
+        let machine = object.header.machine;
+        for relocation in table
+            .iter()
+            .filter(|relocation| !machine.is_relocation_hint(relocation.kind))
+        {
+            let record = input.records.check_relocation(machine, &relocation)?;
             let entry = &input.records.entries[record];
             if let Some(anchors) = anchors.as_deref_mut() {
                 anchors[record].observe(entry, object, &relocation);
             }
-            if relocation.kind == 2
+            if relocation.kind == machine.pc_relative_word()
                 && entry.fde.is_some()
                 && relocation.offset == (entry.start + 8) as u64
                 && object.discards_symbol(&object.symbols[relocation.symbol])
