@@ -1,0 +1,56 @@
+name: Windows ripgrep linker diagnostic
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.98.0
+      - name: Build tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:MITTS_INSTALL_ROOT = Join-Path $env:RUNNER_TEMP 'released'
+          Get-Content -Raw site/install.ps1 | Invoke-Expression
+          $released = Join-Path $env:MITTS_INSTALL_ROOT 'bin/mitts.exe'
+          $cache = Join-Path $env:RUNNER_TEMP 'bootstrap-cache'
+          $driverTarget = Join-Path $env:RUNNER_TEMP 'driver-build'
+          $linkerTarget = Join-Path $env:RUNNER_TEMP 'linker-build'
+          & $released build --locked --release --bin mitts --cache-dir $cache --target-dir $driverTarget
+          if ($LASTEXITCODE -ne 0) { throw 'mitts build failed' }
+          & $released build --locked --release --bin mitts-link --manifest-path crates/mitts-link/Cargo.toml --cache-dir $cache --target-dir $linkerTarget
+          if ($LASTEXITCODE -ne 0) { throw 'mitts-link build failed' }
+          $dir = Join-Path $env:RUNNER_TEMP 'mitts'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item (Join-Path $driverTarget 'release/mitts.exe') $dir
+          Copy-Item (Join-Path $linkerTarget 'release/mitts-link.exe') $dir
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: BurntSushi/ripgrep
+          ref: 4649aa9700619f94cf9c66876e9549d83420e16c
+          path: diagnostic-project
+          persist-credentials: false
+      - name: Build and run ripgrep
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mitts = Join-Path $env:RUNNER_TEMP 'mitts/mitts.exe'
+          $cache = Join-Path $env:RUNNER_TEMP 'project-cache'
+          $target = Join-Path $env:RUNNER_TEMP 'project-target'
+          Push-Location diagnostic-project
+          try {
+            & $mitts build -v --release --locked --bin rg --linker=mitts --cache-dir $cache --target-dir $target
+            if ($LASTEXITCODE -ne 0) { throw "project build failed: $LASTEXITCODE" }
+            & (Join-Path $target 'release/rg.exe') --version
+            if ($LASTEXITCODE -ne 0) { throw "project execution failed: $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
