@@ -301,11 +301,16 @@ pub(crate) fn execute_build_script_with_key(
     // The values the script ran with: `[env]` of the invocation's configs, then the
     // environment (a workspace whose `[env]` sets `LIBSQLITE3_FLAGS`, which libsqlite3-sys
     // watches).
-    for var in &directives.rerun_if_env_changed {
-        if let Some(val) = super::cargo_config::config_env_lookup(&env_dir, var) {
-            directives.envs.insert(var.clone(), val);
-        }
-    }
+    directives.watched_env = Some(
+        directives
+            .rerun_if_env_changed
+            .iter()
+            .filter_map(|var| {
+                super::cargo_config::config_env_lookup(&env_dir, var)
+                    .map(|value| (var.clone(), value))
+            })
+            .collect(),
+    );
     for file_rel in &directives.rerun_if_changed {
         let p = if Path::new(file_rel).is_absolute() {
             PathBuf::from(file_rel)

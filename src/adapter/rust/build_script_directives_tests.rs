@@ -74,15 +74,41 @@ fn a_watched_variable_from_config_env_makes_the_run_stale_when_it_changes() {
     let pkg = tempfile::tempdir().unwrap();
     let mut dir = BuildScriptDirectives::default();
     dir.rerun_if_env_changed.push(var.to_string());
-    dir.envs.insert(var.to_string(), "-DONE".to_string());
+    dir.watched_env = Some(
+        [(var.to_string(), "-DONE".to_string())]
+            .into_iter()
+            .collect(),
+    );
     assert!(dir.is_fresh(pkg.path(), ws.path()), "same [env] value");
-    dir.envs.insert(var.to_string(), "-DOTHER".to_string());
+    dir.watched_env
+        .as_mut()
+        .unwrap()
+        .insert(var.to_string(), "-DOTHER".to_string());
     assert!(!dir.is_fresh(pkg.path(), ws.path()), "another [env] value");
-    dir.envs.remove(var);
+    dir.watched_env.as_mut().unwrap().remove(var);
     assert!(
         !dir.is_fresh(pkg.path(), ws.path()),
         "set in [env], unset in the run"
     );
+    dir.watched_env = None;
+    assert!(
+        !dir.is_fresh(pkg.path(), ws.path()),
+        "old cache entries must rerun"
+    );
+}
+
+#[test]
+fn watched_environment_round_trips_set_and_unset_values() {
+    let mut directives = BuildScriptDirectives::default();
+    directives.rerun_if_env_changed = vec!["SET".into(), "UNSET".into()];
+    directives.watched_env = Some([("SET".into(), "value".into())].into_iter().collect());
+    let text = toml::to_string(&directives).unwrap();
+    let restored: BuildScriptDirectives = toml::from_str(&text).unwrap();
+    assert_eq!(restored.watched_env, directives.watched_env);
+    directives.watched_env = Some(Default::default());
+    let text = toml::to_string(&directives).unwrap();
+    let restored: BuildScriptDirectives = toml::from_str(&text).unwrap();
+    assert_eq!(restored.watched_env, directives.watched_env);
 }
 
 #[test]

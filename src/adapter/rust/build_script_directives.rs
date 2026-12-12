@@ -16,6 +16,8 @@ use crate::core::hash::{bytes_to_hex, Sha256};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+mod compile_hash;
+mod watched;
 
 /// Points every directive path under `from` (the OUT_DIR the script ran with) at `to`:
 /// link and search arguments, scoped link arguments and `rustc-flags`. The spelling the
@@ -70,6 +72,11 @@ pub struct BuildScriptDirectives {
     pub rerun_if_changed_hashes: HashMap<String, String>,
     #[serde(default)]
     pub rerun_if_env_changed: Vec<String>,
+    /// Set values observed for rerun-if-env-changed; missing keys were unset.
+    /// These inputs are separate from rustc-env output.
+    /// None marks an older cache entry whose watched inputs were not recorded separately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watched_env: Option<HashMap<String, String>>,
     /// Files (relative to the package, or absolute) and `env:` variables the script's
     /// own compilation read, from its dep-info, with their content or value hashes.
     #[serde(default)]
@@ -170,9 +177,16 @@ impl BuildScriptDirectives {
             return false;
         }
         // Check rerun-if-env-changed
+        if !self.rerun_if_env_changed.is_empty() && self.watched_env.is_none() {
+            return false;
+        }
         for var in &self.rerun_if_env_changed {
             let cur_val = super::cargo_config::config_env_lookup(env_dir, var);
-            let cached_val = self.envs.get(var).cloned();
+            let cached_val = self
+                .watched_env
+                .as_ref()
+                .and_then(|values| values.get(var))
+                .cloned();
             if cur_val != cached_val {
                 return false;
             }
@@ -250,128 +264,11 @@ impl BuildScriptDirectives {
             hasher.update(b"pkg=");
             hasher.update(d.as_bytes());
         }
-        bytes_to_hex(&hasher.finalize())
-    }
-
-    /// Computes a canonical hash of all compile-affecting directives (cfgs, flags, link libs/args/searches, envs).
-    pub fn compute_compile_hash(&self) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(b"directives_compile_view_v1:\n");
-
-        let mut cfgs = self.cfgs.clone();
-        cfgs.sort();
-        cfgs.dedup();
-        for c in cfgs {
-            hasher.update(b"cfg:");
-            hasher.update(c.as_bytes());
-            hasher.update(b"\n");
-        }
-
-        let mut check_cfgs = self.check_cfgs.clone();
-        check_cfgs.sort();
-        check_cfgs.dedup();
-        for cc in check_cfgs {
-            hasher.update(b"check-cfg:");
-            hasher.update(cc.as_bytes());
-            hasher.update(b"\n");
-        }
-
-        let mut flags = self.flags.clone();
-        flags.sort();
-        flags.dedup();
-        for f in flags {
-            hasher.update(b"flag:");
-            hasher.update(f.as_bytes());
-            hasher.update(b"\n");
-        }
-
-        let mut link_libs = self.link_libs.clone();
-        link_libs.sort();
-        link_libs.dedup();
-        for l in link_libs {
-            hasher.update(b"link-lib:");
-            hasher.update(l.as_bytes());
-            hasher.update(b"\n");
-        }
-
-        let mut link_args = self.link_args.clone();
-        link_args.sort();
-        link_args.dedup();
-        for a in link_args {
-            hasher.update(b"link-arg:");
-            hasher.update(a.as_bytes());
-            hasher.update(b"\n");
-        }
-        for (scope, a) in &self.scoped_link_args {
-            hasher.update(b"link-arg-");
-            hasher.update(scope.as_bytes());
-            hasher.update(b":");
-            hasher.update(a.as_bytes());
-            hasher.update(b"\n");
-        }
-
-        let mut sorted_envs: Vec<_> = self.envs.iter().collect();
-        sorted_envs.sort_by_key(|(k, _)| *k);
-        for (k, v) in sorted_envs {
-            hasher.update(b"env:");
-            hasher.update(k.as_bytes());
-            hasher.update(b"=");
-            let norm_v = if let Some(ref out_dir) = self.out_dir {
-                let out_str = out_dir.to_string_lossy();
-                if v.contains(out_str.as_ref()) {
-                    v.replace(out_str.as_ref(), "<OUT_DIR>")
-                } else {
-                    v.to_string()
-                }
-            } else {
-                v.to_string()
-            };
-            hasher.update(norm_v.as_bytes());
-            hasher.update(b"\n");
-        }
-
-        let mut norm_searches = Vec::new();
-        for s in &self.link_searches {
-            let path = Path::new(s);
-            let norm = if let Some(ref out_dir) = self.out_dir {
-                if path == out_dir {
-                    "<OUT_DIR>".to_string()
-                } else if let Ok(rel) = path.strip_prefix(out_dir) {
-                    format!("<OUT_DIR>/{}", rel.display())
-                } else {
-                    s.clone()
-                }
-            } else {
-                s.clone()
-            };
-            norm_searches.push(norm);
-        }
-        norm_searches.sort();
-        norm_searches.dedup();
-        for s in norm_searches {
-            hasher.update(b"link-search:");
-            hasher.update(s.as_bytes());
-            hasher.update(b"\n");
-        }
-
-        // An override replaces the script, so whatever it sets is the whole input: the
-        // `DEP_<LINKS>_*` metadata it hands to dependents too. A registry dependent hashes
-        // no config files, so without this a metadata-only change would be a false hit.
-        if self.overridden {
-            hasher.update(b"override:");
-            hasher.update(self.links.as_deref().unwrap_or("").as_bytes());
-            hasher.update(b"\n");
-            let mut metadata: Vec<_> = self.metadata.iter().collect();
-            metadata.sort();
-            for (k, v) in metadata {
-                hasher.update(b"metadata:");
-                hasher.update(k.as_bytes());
-                hasher.update(b"=");
-                hasher.update(v.as_bytes());
-                hasher.update(b"\n");
-            }
-        }
-
+        watched::hash(
+            &mut hasher,
+            &self.rerun_if_env_changed,
+            self.watched_env.as_ref(),
+        );
         bytes_to_hex(&hasher.finalize())
     }
 
