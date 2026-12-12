@@ -95,12 +95,58 @@ fn links_and_runs_a_rust_standard_library_program() {
     assert!(output.status.success(), "{output:?}");
     let executable = temp.join("target/x86_64-pc-windows-msvc/release/pe-std-fixture.exe");
     let output = Command::new("wine")
-        .arg(executable)
+        .arg(&executable)
         .env("WINEDEBUG", "-all")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("Windows Rust: 42"));
+    // Exercise ring's nested env!/concat! link-name pattern in a dependency,
+    // while the parent process carries another package's Cargo variables.
+    let nested = temp.join("nested");
+    fs::create_dir_all(nested.join("ringish/src")).unwrap();
+    fs::create_dir_all(nested.join("src")).unwrap();
+    fs::write(
+        nested.join("ringish/Cargo.toml"),
+        "[package]\nname='ringish'\nversion='0.17.14'\nedition='2021'\n",
+    )
+    .unwrap();
+    fs::write(nested.join("ringish/src/lib.rs"), r#"
+        macro_rules! core_name_and_version { () => { concat!(env!("CARGO_PKG_NAME"), "_core_", env!("CARGO_PKG_VERSION_MAJOR"), "_", env!("CARGO_PKG_VERSION_MINOR"), "_", env!("CARGO_PKG_VERSION_PATCH"), "_", env!("CARGO_PKG_VERSION_PRE")) }; }
+        macro_rules! prefix { () => { concat!(core_name_and_version!(), "_") }; }
+        macro_rules! prefixed_item { ($name:ident) => { #[link_name = concat!(prefix!(), stringify!($name))] fn $name(a: u32) -> u32; }; }
+        extern "C" { prefixed_item!(LIMB_is_zero); }
+        pub fn call<T>(a: u32) -> u32 { let _ = std::marker::PhantomData::<T>; unsafe { LIMB_is_zero(a) } }
+    "#).unwrap();
+    fs::write(nested.join("Cargo.toml"), "[package]\nname='pe-std-fixture'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nringish={path='ringish'}\n[profile.release]\ndebug=false\n").unwrap();
+    fs::write(nested.join("src/main.rs"), r#"
+        #[no_mangle] pub extern "C" fn ringish_core_0_17_14__LIMB_is_zero(a: u32) -> u32 { u32::from(a == 0) }
+        fn main() { println!("nested prefix: {}", ringish::call::<u8>(0)); }
+    "#).unwrap();
+    let output = Command::new("mitts")
+        .current_dir(&nested)
+        .args(["build", "--release", "--target", "x86_64-pc-windows-msvc"])
+        .arg("--cache-dir")
+        .arg(temp.join("cache"))
+        .env("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", &linker)
+        .env("CARGO_PKG_NAME", "mitts")
+        .env("CARGO_PKG_VERSION", "0.5.21")
+        .env("CARGO_PKG_VERSION_MAJOR", "0")
+        .env("CARGO_PKG_VERSION_MINOR", "5")
+        .env("CARGO_PKG_VERSION_PATCH", "21")
+        .env("CARGO_PKG_VERSION_PRE", "")
+        .env("RUSTFLAGS", "-C panic=abort -C link-arg=/DEBUG:NONE")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let nested_exe = nested.join("target/x86_64-pc-windows-msvc/release/pe-std-fixture.exe");
+    let output = Command::new("wine")
+        .arg(nested_exe)
+        .env("WINEDEBUG", "-all")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("nested prefix: 1"));
     let _ = fs::remove_dir_all(temp);
 }
 
