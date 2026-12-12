@@ -14,6 +14,7 @@ pub struct ImageConfig<'a> {
     pub aliases: &'a super::aliases::Aliases,
     pub merges: &'a [super::merge::Rule],
     pub debug: bool,
+    pub manifest: Option<&'a [u8]>,
     pub pdb: Option<PdbOutput<'a>>,
 }
 

@@ -8,9 +8,8 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use std::collections::HashMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::{collections::HashMap, ffi::OsString};
 
 use crate::bytes::Result;
 
@@ -32,6 +31,8 @@ pub(super) struct Options {
     pub subsystem: u16,
     pub subsystem_version: Option<(u16, u16)>,
     pub stack: Option<(u64, u64)>,
+    pub manifest_embed: bool,
+    pub manifest_inputs: Vec<PathBuf>,
     pub debug: bool,
     pub debug_options: super::pdb_options::DebugOptions,
     pub gc_sections: bool,
@@ -128,6 +129,8 @@ impl Options {
             subsystem: 3,
             subsystem_version: None,
             stack: None,
+            manifest_embed: false,
+            manifest_inputs: Vec::new(),
             debug: false,
             debug_options: super::pdb_options::DebugOptions::default(),
             gc_sections: false,
@@ -190,6 +193,13 @@ impl Options {
                 let export = super::exports::Export::parse(&text[8..])?;
                 options.forced.push(export.symbol.clone());
                 options.exports.push(export);
+            } else if lower == "/manifest:embed" {
+                options.manifest_embed = true;
+            } else if lower.starts_with("/manifestinput:") {
+                if text.len() == 15 {
+                    return Err("/MANIFESTINPUT requires a path".into());
+                }
+                options.manifest_inputs.push(text[15..].into());
             } else if let Some(value) = lower.strip_prefix("/stack:") {
                 options.stack = Some(super::stack::parse(value)?);
             } else if let Some(value) = lower.strip_prefix("/subsystem:") {
@@ -224,6 +234,7 @@ impl Options {
                     }
                 }
             } else if lower == "/nologo"
+                || lower == "/wx"
                 || lower == "/nxcompat"
                 || lower == "/dynamicbase"
                 || lower == "/machine:x64"
@@ -236,6 +247,9 @@ impl Options {
             }
         }
         options.debug = options.debug_options.enabled;
+        if !options.manifest_inputs.is_empty() && !options.manifest_embed {
+            return Err("/MANIFESTINPUT requires /MANIFEST:EMBED".into());
+        }
         if !options.dll
             && (!options.exports.is_empty()
                 || options.definition.is_some()
@@ -254,14 +268,12 @@ impl Options {
         }
         Ok(options)
     }
-
     pub fn default_library_enabled(&self, name: &std::ffi::OsStr) -> bool {
         !self.no_default_libraries
             && !self
                 .excluded_libraries
                 .contains(&default_library_name(&name.to_string_lossy()))
     }
-
     pub fn library(&self, name: &std::ffi::OsStr) -> Result<PathBuf> {
         let mut name = PathBuf::from(name);
         if name.extension().is_none() {

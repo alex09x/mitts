@@ -90,3 +90,62 @@ fn stack_option_sets_pe_reserve_and_commit() {
     assert!(!invalid.status.success());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn embeds_manifest_input_and_default_uac_in_pe_resources() {
+    use std::{fs, process::Command};
+    let dir = std::env::temp_dir().join(format!("mitts-pe-manifest-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("main.s");
+    let object = dir.join("main.obj");
+    let manifest = dir.join("input.manifest");
+    fs::write(
+        &input,
+        ".text\n.globl mainCRTStartup\nmainCRTStartup:\n ret\n",
+    )
+    .unwrap();
+    fs::write(&manifest, r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><description>fixture-manifest</description></assembly>"#).unwrap();
+    let compiled = Command::new("clang")
+        .args(["--target=x86_64-pc-windows-msvc", "-c"])
+        .arg(input)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
+    let exe = dir.join("test.exe");
+    let linked = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/manifest:embed", "/debug", "/wx"])
+        .arg(format!("/manifestinput:{}", manifest.display()))
+        .arg(format!("/out:{}", exe.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(linked.status.success(), "{linked:?}");
+    let resources = Command::new("llvm-readobj")
+        .arg("--coff-resources")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(resources.status.success(), "{resources:?}");
+    let report = String::from_utf8_lossy(&resources.stdout);
+    assert!(report.contains("MANIFEST"), "{report}");
+    let data = fs::read(&exe).unwrap();
+    assert!(data
+        .windows(b"fixture-manifest".len())
+        .any(|b| b == b"fixture-manifest"));
+    assert!(data.windows(b"asInvoker".len()).any(|b| b == b"asInvoker"));
+    assert!(exe.with_extension("pdb").is_file());
+    fs::write(&manifest, "<not-an-assembly>").unwrap();
+    let invalid = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/manifest:embed"])
+        .arg(format!("/manifestinput:{}", manifest.display()))
+        .arg(format!("/out:{}", exe.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success(), "{invalid:?}");
+    assert_eq!(fs::read(&exe).unwrap(), data);
+    fs::remove_dir_all(dir).unwrap();
+}

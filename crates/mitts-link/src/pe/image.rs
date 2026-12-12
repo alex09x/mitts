@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use crate::{bytes::Result, coff::Object};
 
 use super::headers::{put, write_section, OPTIONAL};
+pub(super) use super::placement::align;
 use super::{comdat, headers, imports, relocate, segments, unwind};
 use crate::pe::config::ImageConfig;
 use crate::pe::placement::Placement;
@@ -73,7 +74,8 @@ pub(super) fn link(
         return Err("PE output requires between 1 and 96 loadable sections".into());
     }
     let section_headers = 0x80 + 4 + 20 + 240;
-    let reserved_sections = sections + usize::from(config.pdb.is_some());
+    let reserved_sections =
+        sections + usize::from(config.pdb.is_some()) + usize::from(config.manifest.is_some());
     if reserved_sections > 96 {
         return Err("PE output cannot reserve a debug section beyond 96 sections".into());
     }
@@ -375,6 +377,9 @@ pub(super) fn link(
     if let Some(place) = exception_table {
         unwind::write(&mut bytes, objects, &placements, place)?;
     }
+    if let Some(manifest) = config.manifest {
+        super::resource::attach(&mut bytes, manifest, config.dll.is_some())?;
+    }
     if let Some(pdb) = config.pdb {
         let input = super::pdb_image::Input {
             objects,
@@ -390,11 +395,4 @@ pub(super) fn link(
         *pdb.result.borrow_mut() = Some(data);
     }
     Ok(bytes)
-}
-
-pub(super) fn align(value: u32, alignment: u32) -> Result<u32> {
-    value
-        .checked_add(alignment - 1)
-        .map(|value| value & !(alignment - 1))
-        .ok_or_else(|| "PE alignment overflows".into())
 }

@@ -170,6 +170,7 @@ mod tests {
                 aliases: &aliases,
                 merges: &[],
                 debug: true,
+                manifest: None,
                 pdb: Some(crate::pe::config::PdbOutput {
                     path: b"sample.pdb",
                     sources: &[],
@@ -223,6 +224,7 @@ mod tests {
                 aliases: &aliases,
                 merges: &[],
                 debug: false,
+                manifest: None,
                 pdb: None,
             },
         )

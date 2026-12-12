@@ -23,6 +23,7 @@ mod image_relocations;
 mod import_library;
 mod import_object;
 mod imports;
+mod manifest;
 mod merge;
 #[allow(
     dead_code,
@@ -114,6 +115,7 @@ mod pdb_types;
 mod pdb_writer;
 mod placement;
 mod relocate;
+mod resource;
 mod segments;
 mod select;
 mod stack;
@@ -288,6 +290,11 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             } else {
                 None
             };
+            let manifest = if options.manifest_embed {
+                Some(manifest::merge(&options.manifest_inputs, options.dll)?)
+            } else {
+                None
+            };
             let pdb_result = std::cell::RefCell::new(None);
             let mut bytes = image::link(
                 &objects,
@@ -300,6 +307,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                     aliases: &aliases,
                     merges: &merges,
                     debug: options.debug,
+                    manifest: manifest.as_deref(),
                     pdb: pdb
                         .as_ref()
                         .map(|(_, recorded, sources)| config::PdbOutput {

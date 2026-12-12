@@ -15,3 +15,10 @@ pub(super) struct Placement {
     pub raw_size: u32,
     pub section: u16,
 }
+
+pub(super) fn align(value: u32, alignment: u32) -> crate::bytes::Result<u32> {
+    value
+        .checked_add(alignment - 1)
+        .map(|value| value & !(alignment - 1))
+        .ok_or_else(|| "PE alignment overflows".into())
+}
