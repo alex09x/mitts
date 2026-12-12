@@ -196,10 +196,21 @@ impl<'a> Object<'a> {
             } else {
                 &data[range(offset, size, data.len())?]
             };
-            let relocation_count = usize::from(u16_at(header, 32)?);
-            let relocation_at = index(u64::from(u32_at(header, 24)?))?;
-            if relocation_count == u16::MAX as usize {
-                return Err("extended COFF relocation counts are unsupported".into());
+            let mut relocation_count = usize::from(u16_at(header, 32)?);
+            let mut relocation_at = index(u64::from(u32_at(header, 24)?))?;
+            if u32_at(header, 36)? & 0x0100_0000 != 0 {
+                if relocation_count != u16::MAX as usize {
+                    return Err("invalid extended COFF relocation count".into());
+                }
+                let first = &data[range(relocation_at, RELOCATION_SIZE, data.len())?];
+                let count = index(u64::from(u32_at(first, 0)?))?;
+                if count <= u16::MAX as usize || u32_at(first, 4)? != 0 || u16_at(first, 8)? != 0 {
+                    return Err("invalid extended COFF relocation marker".into());
+                }
+                relocation_count = count - 1;
+                relocation_at = relocation_at
+                    .checked_add(RELOCATION_SIZE)
+                    .ok_or("COFF relocation offset overflows")?;
             }
             let bytes = relocation_count
                 .checked_mul(RELOCATION_SIZE)
