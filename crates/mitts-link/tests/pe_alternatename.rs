@@ -128,3 +128,66 @@ fn alternate_name_resolves_a_dll_import() {
     assert_eq!(result.status.code(), Some(1), "{result:?}");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn weak_external_keeps_the_selected_comdat_definition() {
+    use std::{fs, process::Command};
+    let dir = std::env::temp_dir().join(format!("mitts-pe-weak-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let assemble = |name: &str, source: &str| {
+        let input = dir.join(format!("{name}.s"));
+        let output = dir.join(format!("{name}.obj"));
+        fs::write(&input, source).unwrap();
+        let result = Command::new("clang")
+            .args(["--target=x86_64-pc-windows-msvc", "-c"])
+            .arg(input)
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        output
+    };
+    let entry = assemble("entry", ".text\n.globl mainCRTStartup\n.weak weak\n.set weak, fallback\nmainCRTStartup:\n subq $40, %rsp\n call weak\n addq $40, %rsp\n ret\n");
+    // LLVM's assembler resolves `.set` at assembly time. Point the relocation
+    // at the weak external to exercise the COFF weak-alias record itself.
+    let mut bytes = fs::read(&entry).unwrap();
+    let symbols = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let count = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let weak = (0..count)
+        .find(|index| {
+            let at = symbols + index * 18;
+            &bytes[at..at + 5] == b"weak\0" && bytes[at + 16] == 105
+        })
+        .unwrap();
+    let relocs = u32::from_le_bytes(bytes[44..48].try_into().unwrap()) as usize;
+    bytes[relocs + 4..relocs + 8].copy_from_slice(&(weak as u32).to_le_bytes());
+    fs::write(&entry, bytes).unwrap();
+    let fallback = assemble("fallback", ".section .text$fallback,\"xr\",discard,fallback\n.globl fallback\nfallback:\n movl $42, %eax\n ret\n");
+    let strong = assemble(
+        "strong",
+        ".section .text$weak,\"xr\",discard,weak\n.globl weak\nweak:\n movl $99, %eax\n ret\n",
+    );
+    for (extra, expected) in [(None, 42), (Some(&strong), 99)] {
+        let exe = dir.join("test.exe");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mitts-link"));
+        command
+            .args(["--coff-x64", "/opt:ref"])
+            .arg(format!("/out:{}", exe.display()))
+            .arg(&entry)
+            .arg(&fallback);
+        if let Some(extra) = extra {
+            command.arg(extra);
+        }
+        let result = command.output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let result = Command::new("wine")
+            .arg(exe)
+            .env("WINEDEBUG", "-all")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(expected), "{result:?}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

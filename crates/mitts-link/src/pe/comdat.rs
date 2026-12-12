@@ -178,16 +178,14 @@ pub(super) fn garbage_collect(
             }
         }
         for relocation in &section.relocations {
-            let symbol = object.symbols[relocation.symbol]
-                .as_ref()
-                .ok_or("invalid COFF relocation symbol")?;
-            let target = if symbol.section > 0 && selected[oid][(symbol.section - 1) as usize] {
-                Some((oid, (symbol.section - 1) as usize))
-            } else if symbol.storage_class == 2 {
-                definitions.get(symbol.name).copied()
-            } else {
-                None
-            };
+            let target = relocation_target(
+                oid,
+                relocation.symbol,
+                objects,
+                selected,
+                &definitions,
+                imports,
+            )?;
             if let Some(target) = target {
                 queue.push_back(target);
             }
@@ -199,4 +197,38 @@ pub(super) fn garbage_collect(
         }
     }
     Ok(())
+}
+
+fn relocation_target(
+    oid: usize,
+    mut index: usize,
+    objects: &[Object<'_>],
+    selected: &[Vec<bool>],
+    definitions: &HashMap<&[u8], (usize, usize)>,
+    imports: Option<&super::imports::Table<'_>>,
+) -> Result<Option<(usize, usize)>> {
+    let object = &objects[oid];
+    for _ in 0..=object.symbols.len() {
+        let symbol = object
+            .symbols
+            .get(index)
+            .and_then(Option::as_ref)
+            .ok_or("invalid COFF relocation symbol")?;
+        if symbol.section > 0 && selected[oid][(symbol.section - 1) as usize] {
+            return Ok(Some((oid, (symbol.section - 1) as usize)));
+        }
+        if matches!(symbol.storage_class, 2 | 105) {
+            if let Some(target) = definitions.get(symbol.name) {
+                return Ok(Some(*target));
+            }
+            if imports.is_some_and(|imports| imports.contains(symbol.name)) {
+                return Ok(None);
+            }
+        }
+        match symbol.weak_fallback {
+            Some(fallback) => index = fallback,
+            None => return Ok(None),
+        }
+    }
+    Err("cyclic COFF weak external aliases".into())
 }
