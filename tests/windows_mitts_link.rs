@@ -1,0 +1,81 @@
+/*
+ * Mitts Build — Windows x64 Mitts Link integration
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/mitts
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+#![cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+#[test]
+fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let driver = Path::new(env!("CARGO_BIN_EXE_mitts"));
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/mitts-link/Cargo.toml");
+    let sidecar_target = root.join("linker-target");
+    let cache = root.join("cache");
+    let output = Command::new(driver)
+        .args(["build", "--release", "--manifest-path"])
+        .arg(manifest)
+        .arg("--target-dir")
+        .arg(&sidecar_target)
+        .arg("--cache-dir")
+        .arg(&cache)
+        .output()
+        .unwrap();
+    success(output);
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let mitts = bin.join("mitts.exe");
+    fs::copy(driver, &mitts).unwrap();
+    fs::copy(
+        sidecar_target.join("release/mitts-link.exe"),
+        bin.join("mitts-link.exe"),
+    )
+    .unwrap();
+    let project = root.join("project");
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::write(
+        project.join("Cargo.toml"),
+        "[package]\nname = \"windows-link-test\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[profile.release]\ndebug = false\n",
+    ).unwrap();
+    fs::write(
+        project.join("src/main.rs"),
+        r#"
+        use std::cell::Cell;
+        thread_local! { static VALUE: Cell<u32> = const { Cell::new(21) }; }
+        fn main() {
+            let result = std::thread::spawn(|| VALUE.with(|value| {
+                value.set(value.get() * 2);
+                value.get()
+            })).join().unwrap();
+            assert_eq!(VALUE.with(Cell::get), 21);
+            println!("Windows Mitts Link: {result}");
+        }
+    "#,
+    )
+    .unwrap();
+    let output = Command::new(&mitts)
+        .current_dir(project)
+        .args(["run", "--release", "--linker=mitts", "--cache-dir"])
+        .arg(cache)
+        .env("RUSTFLAGS", "-C link-arg=/DEBUG:NONE")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .output()
+        .unwrap();
+    let output = success(output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Windows Mitts Link: 42"));
+}
+
+fn success(output: Output) -> Output {
+    assert!(output.status.success(), "{output:?}");
+    output
+}
