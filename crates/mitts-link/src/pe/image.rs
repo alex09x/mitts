@@ -33,26 +33,38 @@ pub(super) struct Placement {
     pub size: u32,
     pub raw_size: u32,
 }
+/// The parameters `link` takes together.
+pub struct ImageConfig<'a> {
+    pub gc_sections: bool,
+    pub forced: &'a [Vec<u8>],
+    pub dll: Option<&'a super::exports::Table>,
+    pub aliases: &'a super::aliases::Aliases,
+    pub merges: &'a [super::merge::Rule],
+}
 
 pub(super) fn link(
     objects: &[Object<'_>],
     entry: &[u8],
     imports: &imports::Table<'_>,
-    gc_sections: bool,
-    forced: &[Vec<u8>],
-    dll: Option<&super::exports::Table>,
-    aliases: &super::aliases::Aliases,
+    config: ImageConfig<'_>,
 ) -> Result<Vec<u8>> {
     let mut live = comdat::select(objects)?;
-    if gc_sections {
-        comdat::garbage_collect(objects, &mut live, entry, forced, aliases, Some(imports))?;
+    if config.gc_sections {
+        comdat::garbage_collect(
+            objects,
+            &mut live,
+            entry,
+            config.forced,
+            config.aliases,
+            Some(imports),
+        )?;
     }
     let has_tls = objects.iter().enumerate().any(|(oid, object)| {
         object.sections.iter().enumerate().any(|(sid, section)| {
             live[oid][sid] && (section.name == b".tls" || section.name.starts_with(b".tls$"))
         })
     });
-    let has_base_relocations = dll.is_some()
+    let has_base_relocations = config.dll.is_some()
         || has_tls
         || objects.iter().enumerate().any(|(oid, object)| {
             object.sections.iter().enumerate().any(|(sid, section)| {
@@ -65,14 +77,14 @@ pub(super) fn link(
             })
         });
     let exception_size = unwind::size(objects, &live)?;
-    let groups = segments::groups(objects, &live)?;
+    let groups = segments::groups(objects, &live, config.merges)?;
     let sections = groups.len()
         + usize::from(imports.data_size != 0)
         + usize::from(imports.thunk_size != 0)
         + usize::from(has_base_relocations)
         + usize::from(exception_size != 0)
         + usize::from(has_tls);
-    let sections = sections + usize::from(dll.is_some());
+    let sections = sections + usize::from(config.dll.is_some());
     if sections == 0 || sections > 96 {
         return Err("PE output requires between 1 and 96 loadable sections".into());
     }
@@ -162,14 +174,15 @@ pub(super) fn link(
     } else {
         None
     };
-    let export_table = dll
+    let export_table = config
+        .dll
         .map(|dll| dll.place(&mut file, &mut virtual_address))
         .transpose()?;
     let tls_fixups = tls_directory.map_or_else(Vec::new, |place| {
         vec![place.rva, place.rva + 8, place.rva + 16]
     });
     let mut base_relocations = relocate::base_relocations(objects, &placements, &tls_fixups)?;
-    if dll.is_some() {
+    if config.dll.is_some() {
         super::exports::make_relocatable(&mut base_relocations);
     }
     let relocation_section = if !base_relocations.is_empty() {
@@ -198,7 +211,7 @@ pub(super) fn link(
         return Err("PE output exceeds 512 MiB".into());
     }
     let mut definitions = super::entry::definitions(objects, &live)?;
-    super::aliases::add_definitions(aliases, &mut definitions, Some(imports))?;
+    super::aliases::add_definitions(config.aliases, &mut definitions, Some(imports))?;
     let entry_rva = if entry.is_empty() {
         0
     } else {
@@ -213,7 +226,7 @@ pub(super) fn link(
         header_size,
         relocation_section.is_some(),
     );
-    if dll.is_some() {
+    if config.dll.is_some() {
         super::exports::mark_dll(&mut bytes);
     }
     let optional = OPTIONAL;
@@ -222,7 +235,7 @@ pub(super) fn link(
         write_section(
             &mut bytes,
             section_headers + ordinal * 40,
-            segment.name,
+            &segment.name,
             segment.place,
             segment.flags,
         );
@@ -340,7 +353,7 @@ pub(super) fn link(
         }
         ordinal += 1;
     }
-    if let (Some(place), Some(dll)) = (export_table, dll) {
+    if let (Some(place), Some(dll)) = (export_table, config.dll) {
         dll.emit(
             &mut bytes,
             place,
@@ -363,7 +376,7 @@ pub(super) fn link(
         put(&mut bytes, optional + 156, place.size.to_le_bytes());
         bytes[place.file..place.file + base_relocations.len()].copy_from_slice(&base_relocations);
     }
-    super::aliases::add_imports(aliases, &definitions, &mut imported)?;
+    super::aliases::add_imports(config.aliases, &definitions, &mut imported)?;
     relocate::apply(
         &mut bytes,
         objects,

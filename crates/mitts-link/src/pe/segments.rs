@@ -19,9 +19,17 @@ use super::image::{
 };
 
 pub(super) struct Segment {
-    pub name: &'static [u8],
+    pub name: Vec<u8>,
     pub flags: u32,
     pub place: Placement,
+}
+
+pub(super) struct Group {
+    name: Vec<u8>,
+    permissions: u32,
+    zero_fill: bool,
+    tls: bool,
+    members: Vec<(usize, usize)>,
 }
 
 pub(super) struct Layout {
@@ -34,8 +42,11 @@ pub(super) struct Layout {
 pub(super) fn groups(
     objects: &[Object<'_>],
     live: &[Vec<bool>],
-) -> Result<Vec<Vec<(usize, usize)>>> {
-    let mut groups = BTreeMap::<(u32, bool, bool), Vec<(usize, usize)>>::new();
+    merges: &[super::merge::Rule],
+) -> Result<Vec<Group>> {
+    super::merge::validate(merges)?;
+    type Class = (u32, bool, bool);
+    let mut raw = Vec::<(usize, usize, Class, Option<Vec<u8>>)>::new();
     for (oid, object) in objects.iter().enumerate() {
         let mut referenced = vec![false; object.sections.len()];
         for symbol in object
@@ -84,28 +95,95 @@ pub(super) fn groups(
             let zero_fill =
                 !tls && section.characteristics & UNINITIALIZED != 0 && section.data.is_empty();
             let permissions = if tls { READ | WRITE } else { permissions };
-            groups
-                .entry((permissions, zero_fill, tls))
-                .or_default()
-                .push((oid, sid));
+            let base = section
+                .name
+                .split(|&byte| byte == b'$')
+                .next()
+                .unwrap_or_default();
+            let destination = super::merge::destination(merges, base)?.map(<[u8]>::to_vec);
+            raw.push((oid, sid, (permissions, zero_fill, tls), destination));
         }
     }
-    let mut groups = groups.into_values().collect::<Vec<_>>();
-    for group in &mut groups {
-        group.sort_by(|left, right| {
-            objects[left.0].sections[left.1]
+    let mut target_classes = BTreeMap::<Vec<u8>, Class>::new();
+    for (oid, sid, class, destination) in &raw {
+        if let Some(destination) = destination {
+            let base = objects[*oid].sections[*sid]
                 .name
-                .cmp(objects[right.0].sections[right.1].name)
+                .split(|&byte| byte == b'$')
+                .next()
+                .unwrap_or_default();
+            if base == destination.as_slice()
+                && target_classes
+                    .insert(destination.clone(), *class)
+                    .is_some_and(|old| old != *class)
+            {
+                return Err("COFF merge target has incompatible section attributes".into());
+            }
+        }
+    }
+    for (_, _, class, destination) in &raw {
+        if let Some(destination) = destination {
+            target_classes.entry(destination.clone()).or_insert(*class);
+        }
+    }
+    let mut grouped = BTreeMap::<(u32, bool, bool, Vec<u8>), (bool, Vec<(usize, usize)>)>::new();
+    for (oid, sid, original, destination) in raw {
+        let merged = destination.is_some();
+        let class = destination
+            .as_ref()
+            .map_or(original, |name| target_classes[name]);
+        if merged && class.1 && !objects[oid].sections[sid].data.is_empty() {
+            return Err("cannot merge initialized data into an uninitialized COFF section".into());
+        }
+        let name = destination.unwrap_or_else(|| canonical_name(class).to_vec());
+        let entry = grouped
+            .entry((class.0, class.1, class.2, name))
+            .or_default();
+        entry.0 |= merged;
+        entry.1.push((oid, sid));
+    }
+    let mut groups = Vec::with_capacity(grouped.len());
+    for ((permissions, zero_fill, tls, name), (merged, mut members)) in grouped {
+        members.sort_by(|left, right| {
+            let a = objects[left.0].sections[left.1].name;
+            let b = objects[right.0].sections[right.1].name;
+            let priority = |section: &[u8]| {
+                usize::from(
+                    merged && section.split(|&byte| byte == b'$').next() != Some(name.as_slice()),
+                )
+            };
+            priority(a).cmp(&priority(b)).then_with(|| {
+                objects[left.0].sections[left.1]
+                    .name
+                    .cmp(objects[right.0].sections[right.1].name)
+            })
+        });
+        groups.push(Group {
+            name,
+            permissions,
+            zero_fill,
+            tls,
+            members,
         });
     }
     Ok(groups)
 }
 
-pub(super) fn place(
-    objects: &[Object<'_>],
-    groups: &[Vec<(usize, usize)>],
-    header_size: u32,
-) -> Result<Layout> {
+fn canonical_name((permissions, zero_fill, tls): (u32, bool, bool)) -> &'static [u8] {
+    if tls {
+        b".tls"
+    } else if zero_fill {
+        b".bss"
+    } else if permissions & EXECUTE != 0 {
+        b".text"
+    } else if permissions & WRITE != 0 {
+        b".data"
+    } else {
+        b".rdata"
+    }
+}
+
+pub(super) fn place(objects: &[Object<'_>], groups: &[Group], header_size: u32) -> Result<Layout> {
     let mut placements = objects
         .iter()
         .map(|object| vec![None; object.sections.len()])
@@ -114,27 +192,19 @@ pub(super) fn place(
     let mut file = header_size;
     let mut address = VIRTUAL_ALIGN;
     for group in groups {
-        let first = &objects[group[0].0].sections[group[0].1];
-        let tls = is_tls(first.name);
-        let permissions = if tls {
-            READ | WRITE
-        } else {
-            first.characteristics & (READ | WRITE | EXECUTE)
-        };
-        let zero_fill = !tls && first.characteristics & UNINITIALIZED != 0 && first.data.is_empty();
-        let (name, flags) = if tls {
-            (b".tls".as_slice(), INITIALIZED | permissions)
+        let permissions = group.permissions;
+        let zero_fill = group.zero_fill;
+        let flags = if group.tls {
+            INITIALIZED | permissions
         } else if zero_fill {
-            (b".bss".as_slice(), UNINITIALIZED | permissions)
+            UNINITIALIZED | permissions
         } else if permissions & EXECUTE != 0 {
-            (b".text".as_slice(), CODE | permissions)
-        } else if permissions & WRITE != 0 {
-            (b".data".as_slice(), INITIALIZED | permissions)
+            CODE | permissions
         } else {
-            (b".rdata".as_slice(), INITIALIZED | permissions)
+            INITIALIZED | permissions
         };
         let mut cursor = 0u32;
-        for &(oid, sid) in group {
+        for &(oid, sid) in &group.members {
             let section = &objects[oid].sections[sid];
             let alignment_code = (section.characteristics >> 20) & 0xf;
             if alignment_code > 13 {
@@ -167,7 +237,7 @@ pub(super) fn place(
             align(cursor, FILE_ALIGN)?
         };
         segments.push(Segment {
-            name,
+            name: group.name.clone(),
             flags,
             place: Placement {
                 rva: address,

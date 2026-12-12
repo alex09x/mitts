@@ -30,6 +30,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 
 use crate::bytes::Result;
+use crate::pe::image::ImageConfig;
 
 const HELP: &str = "Usage: mitts-link --coff-x64 [/entry:NAME] [/out:PATH] OBJECT...\nLinks AMD64 COFF objects into a Windows PE32+ executable.";
 
@@ -118,7 +119,6 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             && previous_exports == exports.len()
             && previous_aliases == aliases.len()
         {
-            merge::validate(&merges, &objects)?;
             if !options.dll && !exports.is_empty() {
                 return Err("PE exports currently require /DLL".into());
             }
@@ -179,10 +179,13 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 &objects,
                 options.entry.as_bytes(),
                 &imports,
-                options.gc_sections,
-                &forced,
-                dll.as_ref(),
-                &aliases,
+                ImageConfig {
+                    gc_sections: options.gc_sections,
+                    forced: &forced,
+                    dll: dll.as_ref(),
+                    aliases: &aliases,
+                    merges: &merges,
+                },
             )?;
             headers::put(
                 &mut bytes,
