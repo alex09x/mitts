@@ -28,13 +28,13 @@ fn loads_an_exported_dll_function() {
         assert!(result.status.success(), "{result:?}");
         output
     };
-    let dll_obj = assemble("dll", ".text\n.globl DllMain\nDllMain:\n movl $1, %eax\n ret\n.section .text$answer,\"xr\",discard,answer\n.globl answer\nanswer:\n movl $42, %eax\n ret\n.section .drectve,\"yn\"\n.ascii \" /EXPORT:answer\"\n");
+    let dll_obj = assemble("dll", ".text\n.globl DllMain\nDllMain:\n movl $1, %eax\n ret\n.section .text$answer,\"xr\",discard,answer\n.globl answer\nanswer:\n movl $42, %eax\n ret\n.data\n.globl counter\ncounter:\n .long 3\n.section .drectve,\"yn\"\n.ascii \" /EXPORT:answer\"\n");
     let dll = root.join("sample.dll");
     let lib = root.join("import library with spaces.lib");
     let export_def = root.join("exports with spaces.def");
     fs::write(
         &export_def,
-        "LIBRARY sample.dll\r\nEXPORTS\r\napi = answer\r\n",
+        "LIBRARY sample.dll\r\nEXPORTS\r\napi = answer\r\ncounter DATA\r\n",
     )
     .unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
@@ -47,7 +47,7 @@ fn loads_an_exported_dll_function() {
         .unwrap();
     assert!(result.status.success(), "{result:?}");
     assert!(lib.is_file(), "missing generated import library");
-    let main = assemble("main", ".text\n.globl mainCRTStartup\nmainCRTStartup:\n subq $40, %rsp\n call answer\n movl %eax, 32(%rsp)\n call api\n addl 32(%rsp), %eax\n addq $40, %rsp\n ret\n");
+    let main = assemble("main", ".text\n.globl mainCRTStartup\nmainCRTStartup:\n subq $40, %rsp\n call answer\n movl %eax, 32(%rsp)\n call api\n addl 32(%rsp), %eax\n movq __imp_counter(%rip), %rcx\n addl (%rcx), %eax\n addq $40, %rsp\n ret\n");
     let exe = root.join("test.exe");
     let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
         .arg("--coff-x64")
@@ -63,7 +63,7 @@ fn loads_an_exported_dll_function() {
         .env("WINEDEBUG", "-all")
         .output()
         .unwrap();
-    assert_eq!(result.status.code(), Some(84), "{result:?}");
+    assert_eq!(result.status.code(), Some(87), "{result:?}");
     let sysroot = Command::new("rustc")
         .args(["--print", "sysroot"])
         .output()
@@ -102,7 +102,7 @@ fn loads_an_exported_dll_function() {
         .env("WINEDEBUG", "-all")
         .output()
         .unwrap();
-    assert_eq!(result.status.code(), Some(84), "{result:?}");
+    assert_eq!(result.status.code(), Some(87), "{result:?}");
     let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
         .args(["--coff-x64", "/dll", "/noentry", "/opt:ref"])
         .arg(format!("/def:{}", export_def.display()))
@@ -117,6 +117,6 @@ fn loads_an_exported_dll_function() {
         .env("WINEDEBUG", "-all")
         .output()
         .unwrap();
-    assert_eq!(result.status.code(), Some(84), "{result:?}");
+    assert_eq!(result.status.code(), Some(87), "{result:?}");
     fs::remove_dir_all(root).unwrap();
 }

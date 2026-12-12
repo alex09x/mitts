@@ -32,14 +32,20 @@ pub(super) fn mark_dll(bytes: &mut [u8]) {
 pub(super) struct Export {
     pub name: Vec<u8>,
     pub symbol: Vec<u8>,
+    pub data: bool,
 }
 
 impl Export {
     pub fn parse(text: &str) -> Result<Self> {
-        if text.is_empty() || text.contains(',') {
+        let (spec, data) = match text.split_once(',') {
+            Some((spec, attribute)) if attribute.eq_ignore_ascii_case("DATA") => (spec, true),
+            Some(_) => return Err(format!("unsupported PE export {text}")),
+            None => (text, false),
+        };
+        if spec.is_empty() {
             return Err(format!("unsupported PE export {text}"));
         }
-        let (name, symbol) = text.split_once('=').unwrap_or((text, text));
+        let (name, symbol) = spec.split_once('=').unwrap_or((spec, spec));
         if name.is_empty()
             || symbol.is_empty()
             || name.as_bytes().contains(&0)
@@ -50,6 +56,7 @@ impl Export {
         Ok(Self {
             name: name.as_bytes().to_vec(),
             symbol: symbol.as_bytes().to_vec(),
+            data,
         })
     }
 }

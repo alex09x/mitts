@@ -14,7 +14,7 @@ struct Member {
     bytes: Vec<u8>,
 }
 
-fn short_import(name: &[u8], library: &[u8]) -> Result<Vec<u8>> {
+fn short_import(name: &[u8], library: &[u8], data: bool) -> Result<Vec<u8>> {
     let size = name
         .len()
         .checked_add(library.len())
@@ -29,7 +29,7 @@ fn short_import(name: &[u8], library: &[u8]) -> Result<Vec<u8>> {
     bytes.extend(0u32.to_le_bytes());
     bytes.extend(size.to_le_bytes());
     bytes.extend(0u16.to_le_bytes());
-    bytes.extend(4u16.to_le_bytes()); // IMPORT_OBJECT_CODE, IMPORT_OBJECT_NAME
+    bytes.extend((4u16 | u16::from(data)).to_le_bytes()); // IMPORT_OBJECT_NAME and code/data kind
     bytes.extend(name);
     bytes.push(0);
     bytes.extend(library);
@@ -72,9 +72,13 @@ pub(super) fn build(library: &[u8], exports: &[Export]) -> Result<Vec<u8>> {
     for export in exports {
         let mut indirect = b"__imp_".to_vec();
         indirect.extend(&export.name);
+        let mut names = vec![indirect];
+        if !export.data {
+            names.push(export.name.clone());
+        }
         members.push(Member {
-            names: vec![indirect, export.name.clone()],
-            bytes: short_import(&export.name, library)?,
+            names,
+            bytes: short_import(&export.name, library, export.data)?,
         });
     }
     let mut names = std::collections::HashSet::new();

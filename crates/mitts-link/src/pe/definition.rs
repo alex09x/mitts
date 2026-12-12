@@ -30,6 +30,10 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Export>> {
         {
             // The output filename is used in the PE export directory.
         } else if in_exports {
+            let (line, data) = line
+                .rsplit_once(char::is_whitespace)
+                .filter(|(_, word)| word.eq_ignore_ascii_case("DATA"))
+                .map_or((line, false), |(spec, _)| (spec.trim_end(), true));
             let (name, symbol) = line
                 .split_once('=')
                 .map_or((line, line), |(name, symbol)| (name.trim(), symbol.trim()));
@@ -44,8 +48,11 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Export>> {
                 ));
             }
             exports.push(
-                Export::parse(&format!("{name}={symbol}"))
-                    .map_err(|e| format!("line {}: {e}", line_number + 1))?,
+                Export::parse(&format!(
+                    "{name}={symbol}{}",
+                    if data { ",DATA" } else { "" }
+                ))
+                .map_err(|e| format!("line {}: {e}", line_number + 1))?,
             );
         } else {
             return Err(format!(
@@ -70,6 +77,8 @@ mod tests {
             parse(b"LIBRARY sample.dll\r\nEXPORTS\r\n ; note\r\n api = actual\r\n").unwrap();
         assert_eq!(entries[0].name, b"api");
         assert_eq!(entries[0].symbol, b"actual");
+        assert!(parse(b"EXPORTS\ncounter DATA\n").unwrap()[0].data);
+        assert!(super::Export::parse("counter,DATA").unwrap().data);
         assert!(parse(b"EXPORTS\nname @4 NONAME\n").is_err());
         assert!(parse(b"LIBRARY test\n").is_err());
     }
