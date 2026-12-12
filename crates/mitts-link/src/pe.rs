@@ -54,7 +54,9 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
     for library in &options.default_libraries {
-        paths.push(options.library(library)?);
+        if options.default_library_enabled(library) {
+            paths.push(options.library(library)?);
+        }
     }
     let mut forced = options.forced.clone();
     let mut exports = options.exports.clone();
@@ -91,6 +93,9 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 for library in
                     options::directives(section.data, &mut versions, &mut forced, &mut exports)?
                 {
+                    if !options.default_library_enabled(&library) {
+                        continue;
+                    }
                     let path = options.library(&library)?;
                     if !paths.contains(&path) && !discovered.contains(&path) {
                         discovered.push(path);

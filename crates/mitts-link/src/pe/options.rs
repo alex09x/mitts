@@ -20,6 +20,8 @@ pub(super) struct Options {
     pub inputs: Vec<PathBuf>,
     pub library_paths: Vec<PathBuf>,
     pub default_libraries: Vec<OsString>,
+    pub no_default_libraries: bool,
+    pub excluded_libraries: Vec<String>,
     pub forced: Vec<Vec<u8>>,
     pub dll: bool,
     pub exports: Vec<super::exports::Export>,
@@ -89,6 +91,8 @@ impl Options {
                 .map(|paths| std::env::split_paths(&paths).collect())
                 .unwrap_or_default(),
             default_libraries: Vec::new(),
+            no_default_libraries: false,
+            excluded_libraries: Vec::new(),
             forced: Vec::new(),
             dll: false,
             exports: Vec::new(),
@@ -125,6 +129,13 @@ impl Options {
                 options.library_paths.push(text[9..].into());
             } else if lower.starts_with("/defaultlib:") {
                 options.default_libraries.push(text[12..].into());
+            } else if lower == "/nodefaultlib" {
+                options.no_default_libraries = true;
+            } else if let Some(name) = lower.strip_prefix("/nodefaultlib:") {
+                if name.is_empty() {
+                    return Err("/NODEFAULTLIB requires a library name".into());
+                }
+                options.excluded_libraries.push(default_library_name(name));
             } else if lower.starts_with("/include:") {
                 let name = &text.as_bytes()[9..];
                 if name.is_empty() {
@@ -214,6 +225,13 @@ impl Options {
         Ok(options)
     }
 
+    pub fn default_library_enabled(&self, name: &std::ffi::OsStr) -> bool {
+        !self.no_default_libraries
+            && !self
+                .excluded_libraries
+                .contains(&default_library_name(&name.to_string_lossy()))
+    }
+
     pub fn library(&self, name: &std::ffi::OsStr) -> Result<PathBuf> {
         let mut name = PathBuf::from(name);
         if name.extension().is_none() {
@@ -230,6 +248,15 @@ impl Options {
         }
         Err(format!("cannot find COFF library {}", name.display()))
     }
+}
+
+fn default_library_name(name: &str) -> String {
+    let name = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(name)
+        .to_ascii_lowercase();
+    name.strip_suffix(".lib").unwrap_or(&name).to_owned()
 }
 
 fn expand(
