@@ -32,6 +32,7 @@ pub(super) struct Options {
     pub subsystem: u16,
     pub subsystem_version: Option<(u16, u16)>,
     pub debug: bool,
+    pub debug_options: super::pdb_options::DebugOptions,
     pub gc_sections: bool,
     pub help: bool,
 }
@@ -126,32 +127,23 @@ impl Options {
             subsystem: 3,
             subsystem_version: None,
             debug: false,
+            debug_options: super::pdb_options::DebugOptions::default(),
             gc_sections: false,
             help: false,
         };
         let mut files = Vec::new();
         let mut expanded = Vec::new();
-        let mut debug = false;
         let mut entry_set = false;
         let mut no_entry = false;
         expand(args, &mut files, &mut expanded)?;
         for arg in expanded {
             let text = arg.to_str().ok_or("COFF arguments must be UTF-8")?;
             let lower = text.to_ascii_lowercase();
+            if options.debug_options.parse(text)? {
+                continue;
+            }
             if lower == "/?" || lower == "--help" {
                 options.help = true;
-            } else if lower == "/debug" || lower.starts_with("/debug:") && lower != "/debug:none" {
-                debug = true;
-            } else if lower == "/debug:none" {
-                debug = false;
-            } else if lower.starts_with("/pdbaltpath:") {
-                // This option applies only when PDB output is enabled.
-            } else if lower.starts_with("/natvis:") {
-                if text.len() == 8 {
-                    return Err("/NATVIS requires a file path".into());
-                }
-                // Natvis is embedded in the PDB; /DEBUG without a later
-                // /DEBUG:NONE is explicitly rejected below until PDB support exists.
             } else if lower.starts_with("/entry:") {
                 options.entry = text[7..].to_owned();
                 entry_set = true;
@@ -239,7 +231,7 @@ impl Options {
                 options.inputs.push(arg.into());
             }
         }
-        options.debug = debug;
+        options.debug = options.debug_options.enabled;
         if !options.dll
             && (!options.exports.is_empty()
                 || options.definition.is_some()

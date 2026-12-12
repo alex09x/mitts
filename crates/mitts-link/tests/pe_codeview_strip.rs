@@ -9,7 +9,7 @@
 
 #[cfg(target_os = "linux")]
 #[test]
-fn codeview_is_excluded_from_release_images_and_debug_is_explicitly_refused() {
+fn codeview_is_excluded_from_release_and_emitted_to_pdb_on_debug() {
     use std::{fs, process::Command};
     let dir = std::env::temp_dir().join(format!("mitts-cv-strip-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
@@ -46,14 +46,74 @@ fn codeview_is_excluded_from_release_images_and_debug_is_explicitly_refused() {
     let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
         .args(["--coff-x64", "/debug"])
         .arg(format!("/out:{}", debug_exe.display()))
-        .arg(object)
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let pdb = debug_exe.with_extension("pdb");
+    assert!(pdb.is_file());
+    let result = Command::new("llvm-readobj")
+        .arg("--coff-debug-directory")
+        .arg(&debug_exe)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("debug.pdb"));
+    let result = Command::new("llvm-pdbutil")
+        .args(["dump", "--publics", "-l"])
+        .arg(&pdb)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let dump = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        dump.contains("mainCRTStartup") && dump.contains("unique_codeview_source.c"),
+        "{dump}"
+    );
+    let result = Command::new("wine")
+        .arg(&debug_exe)
+        .env("WINEDEBUG", "-all")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+    let custom_pdb = dir.join("custom.pdb");
+    let custom_exe = dir.join("custom.exe");
+    let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/debug:full", "/pdbaltpath:%_PDB%"])
+        .arg(format!("/pdb:{}", custom_pdb.display()))
+        .arg(format!("/out:{}", custom_exe.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(custom_pdb.is_file());
+    let result = Command::new("llvm-readobj")
+        .arg("--coff-debug-directory")
+        .arg(custom_exe)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("PDBFileName: custom.pdb"));
+    let collision = dir.join("collision.exe");
+    let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/debug"])
+        .arg(format!("/pdb:{}", collision.display()))
+        .arg(format!("/out:{}", collision.display()))
+        .arg(&object)
         .output()
         .unwrap();
     assert!(!result.status.success());
-    assert!(
-        String::from_utf8_lossy(&result.stderr).contains("PDB debug output is not yet supported"),
-        "{result:?}"
-    );
-    assert!(!debug_exe.exists());
+    assert!(!collision.exists());
+    let unsupported = dir.join("natvis.exe");
+    let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/debug", "/natvis:fixture.natvis"])
+        .arg(format!("/out:{}", unsupported.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .contains("/NATVIS PDB embedding is not yet supported"));
+    assert!(!unsupported.exists());
     fs::remove_dir_all(dir).unwrap();
 }

@@ -75,6 +75,7 @@ mod pdb_module;
     reason = "PDB string tables are being integrated with debug output"
 )]
 mod pdb_names;
+mod pdb_options;
 #[allow(
     dead_code,
     reason = "PDB public symbol indexes are being integrated with debug output"
@@ -269,6 +270,17 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             } else {
                 None
             };
+            let pdb = if options.debug {
+                let (path, recorded) = options.debug_options.paths(&options.output)?;
+                pdb_options::distinct(&path, &options.output)?;
+                if let Some((library_path, _)) = &library {
+                    pdb_options::distinct(&path, library_path)?;
+                }
+                Some((path, recorded))
+            } else {
+                None
+            };
+            let pdb_result = std::cell::RefCell::new(None);
             let mut bytes = image::link(
                 &objects,
                 options.entry.as_bytes(),
@@ -280,12 +292,12 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                     aliases: &aliases,
                     merges: &merges,
                     debug: options.debug,
-                    pdb: None,
+                    pdb: pdb.as_ref().map(|(_, recorded)| config::PdbOutput {
+                        path: recorded.as_bytes(),
+                        result: &pdb_result,
+                    }),
                 },
             )?;
-            if options.debug {
-                return Err("PDB debug output is not yet supported".into());
-            }
             headers::put(
                 &mut bytes,
                 headers::OPTIONAL + 68,
@@ -294,6 +306,13 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             if let Some((major, minor)) = options.subsystem_version {
                 headers::put(&mut bytes, headers::OPTIONAL + 48, major.to_le_bytes());
                 headers::put(&mut bytes, headers::OPTIONAL + 50, minor.to_le_bytes());
+            }
+            if let Some((path, _)) = pdb {
+                let contents = pdb_result
+                    .into_inner()
+                    .ok_or("PDB output was not generated")?;
+                crate::publish(&path, &[&contents], 0o644, true)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
             }
             crate::publish(&options.output, &[&bytes], 0o755, true)
                 .map_err(|e| format!("{}: {e}", options.output.display()))?;
