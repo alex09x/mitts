@@ -39,8 +39,11 @@ jobs:
           for name in plain base dll consumer; do
             clang --target=x86_64-pc-windows-msvc -c "$root/$name.s" -o "$root/$name.obj"
           done
+          printf 'int mainCRTStartup(void) { return 42; }\n' > "$root/debug.c"
+          clang --target=x86_64-pc-windows-msvc -g -gcodeview -c "$root/debug.c" -o "$root/debug.obj"
           printf 'LIBRARY sample.dll\nEXPORTS\nanswer\ncounter DATA\n' > "$root/exports.def"
           "$linker" --coff-x64 "/out:$root/plain.exe" "$root/plain.obj"
+          "$linker" --coff-x64 /debug "/out:$root/debug.exe" "$root/debug.obj"
           "$linker" --coff-x64 /include:__ImageBase "/out:$root/base.exe" "$root/base.obj"
           "$linker" --coff-x64 /dll /noentry /opt:ref "/def:$root/exports.def" "/out:$root/sample.dll" "$root/dll.obj"
           "$linker" --coff-x64 "/out:$root/consumer.exe" "$root/consumer.obj" "$root/sample.lib"
@@ -49,6 +52,8 @@ jobs:
           name: windows-pe-smoke
           path: |
             ${{ runner.temp }}/pe-smoke/plain.exe
+            ${{ runner.temp }}/pe-smoke/debug.exe
+            ${{ runner.temp }}/pe-smoke/debug.pdb
             ${{ runner.temp }}/pe-smoke/base.exe
             ${{ runner.temp }}/pe-smoke/consumer.exe
             ${{ runner.temp }}/pe-smoke/sample.dll
@@ -73,7 +78,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'pe-smoke'
-          foreach ($case in @(@('plain.exe', 42), @('base.exe', 1), @('consumer.exe', 45))) {
+          if (-not (Test-Path (Join-Path $root 'debug.pdb'))) { throw 'PDB missing from debug build' }
+          foreach ($case in @(@('plain.exe', 42), @('debug.exe', 42), @('base.exe', 1), @('consumer.exe', 45))) {
             Write-Host "Starting $($case[0])"
             try {
               $process = Start-Process -FilePath (Join-Path $root $case[0]) -WorkingDirectory $root -NoNewWindow -PassThru -Wait
