@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::bytes::Result;
@@ -34,6 +34,38 @@ pub(super) fn inputs<'a>(
             );
         } else {
             objects.push(Object::parse(bytes).map_err(|e| format!("{}: {e}", path.display()))?);
+        }
+    }
+    // Index each archive member once. The lowest matching member index preserves
+    // the original archive-order selection even when several symbols are needed.
+    let mut index: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
+    for (member_index, member) in pending.iter().enumerate() {
+        match member.as_ref().unwrap() {
+            Member::Object(data) => {
+                let object = Object::parse(data)?;
+                for symbol in object
+                    .symbols
+                    .iter()
+                    .flatten()
+                    .filter(|symbol| symbol.storage_class == 2 && symbol.section > 0)
+                {
+                    index
+                        .entry(symbol.name.to_vec())
+                        .or_default()
+                        .push(member_index);
+                }
+            }
+            Member::Import(import) => {
+                if import.code {
+                    index
+                        .entry(import.symbol.to_vec())
+                        .or_default()
+                        .push(member_index);
+                }
+                let mut indirect = b"__imp_".to_vec();
+                indirect.extend_from_slice(import.symbol);
+                index.entry(indirect).or_default().push(member_index);
+            }
         }
     }
     let mut imports = Vec::<Import<'a>>::new();
@@ -74,36 +106,16 @@ pub(super) fn inputs<'a>(
             defined.insert(indirect);
         }
         needed.retain(|name| !defined.contains(name));
-        let mut changed = false;
-        for member in &mut pending {
-            let select = match member.as_ref() {
-                Some(Member::Import(import)) => {
-                    (import.code && needed.contains(import.symbol))
-                        || needed
-                            .iter()
-                            .any(|name| name.strip_prefix(b"__imp_") == Some(import.symbol))
-                }
-                Some(Member::Object(data)) => {
-                    let object = Object::parse(data)?;
-                    object.symbols.iter().flatten().any(|symbol| {
-                        symbol.storage_class == 2
-                            && symbol.section > 0
-                            && needed.contains(symbol.name)
-                    })
-                }
-                None => false,
-            };
-            if select {
-                match member.take().unwrap() {
-                    Member::Object(data) => objects.push(Object::parse(data)?),
-                    Member::Import(import) => imports.push(import),
-                }
-                changed = true;
-                break;
-            }
-        }
-        if !changed {
-            return Ok((objects, imports));
+        let selected = needed
+            .iter()
+            .filter_map(|name| index.get(name))
+            .flat_map(|candidates| candidates.iter().copied())
+            .filter(|&candidate| pending[candidate].is_some())
+            .min();
+        match selected.map(|selected| pending[selected].take().unwrap()) {
+            Some(Member::Object(data)) => objects.push(Object::parse(data)?),
+            Some(Member::Import(import)) => imports.push(import),
+            None => return Ok((objects, imports)),
         }
     }
 }
