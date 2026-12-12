@@ -205,3 +205,42 @@ fn merges_writable_data_into_executable_text_with_destination_flags() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("cyclic COFF /MERGE"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn merge_renames_a_section_when_destination_is_absent() {
+    use std::{fs, process::Command};
+    let dir = std::env::temp_dir().join(format!("mitts-pe-rename-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("main.s");
+    let object = dir.join("main.obj");
+    fs::write(&input, ".text\n.globl mainCRTStartup\nmainCRTStartup:\n ret\n.section .source,\"dr\"\n.ascii \"custom-marker\"\n").unwrap();
+    let result = Command::new("clang")
+        .args(["--target=x86_64-pc-windows-msvc", "-c"])
+        .arg(input)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let exe = dir.join("test.exe");
+    let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/merge:.source=.custom"])
+        .arg(format!("/out:{}", exe.display()))
+        .arg(object)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let bytes = fs::read(exe).unwrap();
+    let count = u16::from_le_bytes(bytes[0x86..0x88].try_into().unwrap()) as usize;
+    let header = bytes[0x188..]
+        .as_chunks::<40>()
+        .0
+        .iter()
+        .take(count)
+        .find(|header| &header[..7] == b".custom")
+        .unwrap();
+    let at = u32::from_le_bytes(header[20..24].try_into().unwrap()) as usize;
+    assert_eq!(&bytes[at..at + 13], b"custom-marker");
+    fs::remove_dir_all(dir).unwrap();
+}
