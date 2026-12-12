@@ -125,6 +125,12 @@ impl Options {
                 debug = false;
             } else if lower.starts_with("/pdbaltpath:") {
                 // This option applies only when PDB output is enabled.
+            } else if lower.starts_with("/natvis:") {
+                if text.len() == 8 {
+                    return Err("/NATVIS requires a file path".into());
+                }
+                // Natvis is embedded in the PDB; /DEBUG without a later
+                // /DEBUG:NONE is explicitly rejected below until PDB support exists.
             } else if lower.starts_with("/entry:") {
                 options.entry = text[7..].to_owned();
                 entry_set = true;

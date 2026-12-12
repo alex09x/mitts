@@ -72,7 +72,13 @@ fn links_two_coff_objects_to_a_pe_executable() {
     assert_eq!(result.status.code(), Some(42), "{result:?}");
     let gui = temp.join("gui.exe");
     let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
-        .args(["--coff-x64", "/subsystem:windows,5.2"])
+        .args([
+            "--coff-x64",
+            "/subsystem:windows,5.2",
+            "/DEBUG",
+            "/NATVIS:fixture.natvis",
+            "/DEBUG:NONE",
+        ])
         .arg(format!("/out:{}", gui.display()))
         .args(&objects)
         .output()
