@@ -9,6 +9,51 @@
 
 #[cfg(target_os = "linux")]
 #[test]
+fn protects_function_pointer_table_on_its_own_page() {
+    use std::{fs, process::Command};
+    let dir = std::env::temp_dir().join(format!("mitts-pe-fptable-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("input.s");
+    let object = dir.join("input.obj");
+    let exe = dir.join("test.exe");
+    fs::write(&input, ".text\n.globl mainCRTStartup\nmainCRTStartup:\n ret\n.data\n.long 42\n.section .fptable,\"dw\"\n.space 256\n").unwrap();
+    let output = Command::new("clang")
+        .args(["--target=x86_64-pc-windows-msvc", "-c"])
+        .arg(&input)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let output = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .arg("--coff-x64")
+        .arg(format!("/out:{}", exe.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let bytes = fs::read(&exe).unwrap();
+    let count = u16::from_le_bytes(bytes[0x86..0x88].try_into().unwrap()) as usize;
+    let headers = &bytes[0x188..];
+    let find = |name: &[u8]| {
+        headers
+            .as_chunks::<40>()
+            .0
+            .iter()
+            .take(count)
+            .find(|h| h[..8].split(|b| *b == 0).next() == Some(name))
+            .unwrap()
+    };
+    let data = find(b".data");
+    let table = find(b".fptable");
+    let data_rva = u32::from_le_bytes(data[12..16].try_into().unwrap());
+    let table_rva = u32::from_le_bytes(table[12..16].try_into().unwrap());
+    assert_ne!(data_rva / 4096, table_rva / 4096);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn accepts_equivalent_merges_and_rejects_incompatible_ones() {
     use std::{fs, process::Command};
     let dir = std::env::temp_dir().join(format!("mitts-pe-merge-{}", std::process::id()));
