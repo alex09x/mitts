@@ -274,6 +274,50 @@ fn links_and_runs_a_rust_standard_library_program() {
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("Windows Rust: 42"));
     verify_pdb(&threaded_exe);
+    let full_target = temp.join("full-debug-target");
+    let output = Command::new("mitts")
+        .current_dir(&nested)
+        .args(["build", "--release", "--target", "x86_64-pc-windows-msvc"])
+        .arg("--cache-dir")
+        .arg(temp.join("cache"))
+        .arg("--target-dir")
+        .arg(&full_target)
+        .env("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", &linker)
+        .env("RUSTFLAGS", "-C panic=abort -C debuginfo=2")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let full_exe = full_target.join("x86_64-pc-windows-msvc/release/pe-std-fixture.exe");
+    let output = Command::new("wine")
+        .arg(&full_exe)
+        .env("WINEDEBUG", "-all")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("nested prefix: 0"));
+    verify_pdb(&full_exe);
+    let output = Command::new("llvm-readobj")
+        .arg("--coff-debug-directory")
+        .arg(&full_exe)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let info = String::from_utf8_lossy(&output.stdout);
+    let pdb_name = info
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("PDBFileName: "))
+        .unwrap();
+    let output = Command::new("llvm-pdbutil")
+        .args(["dump", "--types", "--ids"])
+        .arg(full_exe.with_file_name(pdb_name))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let types = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        types.contains("LF_STRUCTURE") && types.contains("LF_FIELDLIST"),
+        "missing Rust structure types in full PDB"
+    );
     let _ = fs::remove_dir_all(temp);
 }
 
