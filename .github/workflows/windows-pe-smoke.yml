@@ -49,6 +49,8 @@ jobs:
             ${{ runner.temp }}/pe-smoke/plain.exe
             ${{ runner.temp }}/pe-smoke/consumer.exe
             ${{ runner.temp }}/pe-smoke/sample.dll
+            ${{ runner.temp }}/pe-smoke/sample.lib
+            ${{ runner.temp }}/pe-smoke/consumer.obj
           if-no-files-found: error
 
   load:
@@ -56,6 +58,9 @@ jobs:
     needs: emit
     runs-on: windows-2022
     steps:
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.98.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-pe-smoke
@@ -75,4 +80,29 @@ jobs:
               Write-Host "Failed to run $($case[0]): $_"
               throw
             }
+          }
+      - name: Link against the generated import library
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'pe-smoke'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or -not $install) { throw 'MSVC installation not found' }
+          $tools = Join-Path $install.Trim() 'VC/Tools/MSVC'
+          $version = Get-ChildItem $tools -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          $msvc = Join-Path $version.FullName 'bin/Hostx64/x64/link.exe'
+          $sysroot = (rustc --print sysroot).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot find the Rust toolchain' }
+          $lld = Join-Path $sysroot 'lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe'
+          foreach ($linker in @($msvc, $lld)) {
+            $out = Join-Path $root ((Split-Path $linker -Leaf) + '-test.exe')
+            $args = @('/nologo', '/entry:mainCRTStartup', '/subsystem:console', '/nodefaultlib', "/out:$out", (Join-Path $root 'consumer.obj'), (Join-Path $root 'sample.lib'))
+            if ($linker -eq $lld) { $args = @('-flavor', 'link') + $args }
+            Write-Host "Linking with $linker"
+            & $linker @args
+            if ($LASTEXITCODE -ne 0) { throw "Link failed: $linker" }
+            $process = Start-Process -FilePath $out -WorkingDirectory $root -NoNewWindow -PassThru -Wait
+            Write-Host "Linked program returned $($process.ExitCode)"
+            if ($process.ExitCode -ne 45) { throw "Unexpected exit code from $linker output" }
           }
