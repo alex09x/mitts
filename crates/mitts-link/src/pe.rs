@@ -57,6 +57,7 @@ mod pdb_debug;
     reason = "PDB field records are not yet integrated into debug output"
 )]
 mod pdb_fields;
+mod pdb_file_static;
 #[allow(
     dead_code,
     reason = "PDB image assembly is being integrated with executable output"

@@ -70,6 +70,14 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
             0x114c => patch(body, 0, Space::Item, map)?,
             0x114d => patch(body, 8, Space::Item, map)?,
             0x1139 => patch(body, 8, Space::Type, map)?,
+            0x115e => patch(body, 8, Space::Type, map)?,
+            0x1153 => {
+                patch(body, 0, Space::Type, map)?;
+                range(0, 11, body.len())?;
+                if !body[10..].contains(&0) {
+                    return Err("unterminated CodeView static variable name".into());
+                }
+            }
             0x113a => {
                 range(0, 8, body.len())?;
             }
@@ -206,20 +214,22 @@ mod tests {
     }
 
     #[test]
-    fn call_site_remaps_its_type_and_rejects_truncation() {
+    fn call_and_heap_sites_remap_types_and_reject_truncation() {
         let map = [super::Index {
             space: Space::Type,
             value: 0x2000,
         }];
-        let mut record = vec![14, 0, 0x39, 0x11, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0x10, 0, 0];
-        rewrite(&mut record, &map, &[]).unwrap();
-        assert_eq!(
-            u32::from_le_bytes(record[12..16].try_into().unwrap()),
-            0x2000
-        );
-        record.pop();
-        record[0] = 13;
-        assert!(rewrite(&mut record, &map, &[]).is_err());
+        for kind in [0x39, 0x5e] {
+            let mut record = vec![14, 0, kind, 0x11, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0x10, 0, 0];
+            rewrite(&mut record, &map, &[]).unwrap();
+            assert_eq!(
+                u32::from_le_bytes(record[12..16].try_into().unwrap()),
+                0x2000
+            );
+            record.pop();
+            record[0] = 13;
+            assert!(rewrite(&mut record, &map, &[]).is_err());
+        }
     }
 
     #[test]

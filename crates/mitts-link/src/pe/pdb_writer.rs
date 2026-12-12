@@ -126,6 +126,13 @@ fn assemble(
             return Err("multiple CodeView checksum tables in one module are unsupported".into());
         }
         let mut files = Vec::new();
+        for (_, data) in subsections.iter().filter(|(kind, _)| *kind == 0xf1) {
+            for name in
+                super::pdb_file_static::names(data, strings.first().copied().unwrap_or(&[]))?
+            {
+                all_sources.push(name);
+            }
+        }
         for (_, data) in subsections.iter().filter(|(kind, _)| *kind == 0xf4) {
             for name in codeview::checksums(data, strings.first().copied().unwrap_or(&[]))? {
                 let text =

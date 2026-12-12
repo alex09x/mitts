@@ -66,6 +66,7 @@ pub(super) fn build(
                     }
                     at = end;
                 }
+                super::pdb_file_static::rewrite(&mut data, strings, names)?;
                 super::pdb_symbols::rewrite(&mut data, type_map, types)?;
                 symbols.extend(data);
             }
