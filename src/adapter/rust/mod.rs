@@ -50,6 +50,7 @@ pub mod doctest;
 pub mod env_macro;
 pub mod env_macro_cache;
 pub mod env_macro_scope;
+mod env_macro_test_only;
 pub mod features;
 pub mod features_helpers;
 pub mod fetch_targets;

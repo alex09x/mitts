@@ -28,6 +28,23 @@ const TARGET_ROOTS: [&str; 4] = ["src", "tests", "examples", "benches"];
 /// because one of `readers` (files of the package that read `CARGO_MANIFEST_DIR`) can
 /// be part of it.
 pub fn unit_reads_manifest_dir(pkg_dir: &Path, src_path: &Path, readers: &[PathBuf]) -> bool {
+    unit_reads_manifest_dir_with(pkg_dir, src_path, readers, true)
+}
+
+/// [`unit_reads_manifest_dir`] for a unit compiled with (`cfg_test`) or without `--test`.
+/// Without it, a reader reached only through `#[cfg(test)] mod name;` is not compiled
+/// and does not lock the unit (see `env_macro_test_only`).
+pub fn unit_reads_manifest_dir_with(
+    pkg_dir: &Path,
+    src_path: &Path,
+    readers: &[PathBuf],
+    cfg_test: bool,
+) -> bool {
+    let readers: Vec<PathBuf> = readers
+        .iter()
+        .filter(|r| cfg_test || !super::env_macro_test_only::is_test_only(src_path, r))
+        .cloned()
+        .collect();
     if readers.is_empty() {
         return false;
     }
