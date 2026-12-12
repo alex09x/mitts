@@ -77,6 +77,11 @@ mod pdb_module;
 mod pdb_names;
 #[allow(
     dead_code,
+    reason = "PDB public symbol indexes are being integrated with debug output"
+)]
+mod pdb_publics;
+#[allow(
+    dead_code,
     reason = "PDB scopes are being integrated with debug output"
 )]
 mod pdb_scope;

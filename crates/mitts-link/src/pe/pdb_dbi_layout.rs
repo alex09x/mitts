@@ -28,6 +28,8 @@ pub(super) struct Layout {
     pub contributions: Vec<u8>,
     pub section_map: Vec<u8>,
     pub debug_headers: Vec<u8>,
+    pub publics: Option<u16>,
+    pub symbols: Option<u16>,
 }
 
 pub(super) fn build(
@@ -94,6 +96,8 @@ pub(super) fn build(
         contributions: data,
         section_map,
         debug_headers,
+        publics: None,
+        symbols: None,
     })
 }
 

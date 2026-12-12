@@ -95,10 +95,12 @@ pub(super) fn build_with_layout(
     dbi.extend((-1i32).to_le_bytes());
     dbi.extend(19990903u32.to_le_bytes());
     dbi.extend(1u32.to_le_bytes());
-    for _ in 0..3 {
-        dbi.extend(u16::MAX.to_le_bytes());
-        dbi.extend(0u16.to_le_bytes());
-    }
+    dbi.extend(u16::MAX.to_le_bytes()); // global symbols
+    dbi.extend(0u16.to_le_bytes());
+    dbi.extend(layout.publics.unwrap_or(u16::MAX).to_le_bytes());
+    dbi.extend(0u16.to_le_bytes());
+    dbi.extend(layout.symbols.unwrap_or(u16::MAX).to_le_bytes());
+    dbi.extend(0u16.to_le_bytes());
     dbi.extend(module_size.to_le_bytes());
     let contrib_size =
         i32::try_from(layout.contributions.len()).map_err(|_| "PDB contributions are too large")?;
