@@ -126,6 +126,13 @@ mod tests {
         let mut missing_item = 0x1001u32.to_le_bytes();
         super::patch_symbol(&mut missing_item, 0, Space::Item, &map).unwrap();
         assert_eq!(u32::from_le_bytes(missing_item), 7);
+        let mut proc = vec![0u8; 39];
+        proc[0..2].copy_from_slice(&37u16.to_le_bytes());
+        proc[2..4].copy_from_slice(&0x1147u16.to_le_bytes());
+        proc[28..32].copy_from_slice(&0x1001u32.to_le_bytes());
+        super::super::pdb_symbols::rewrite(&mut proc, &map, &[]).unwrap();
+        assert_eq!(u16::from_le_bytes(proc[2..4].try_into().unwrap()), 0x1110);
+        assert_eq!(u32::from_le_bytes(proc[28..32].try_into().unwrap()), 7);
     }
 
     #[test]

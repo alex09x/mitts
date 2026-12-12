@@ -52,10 +52,9 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
                 } else {
                     local
                 };
-                let (leaf, definition) = records
-                    .get(record_index)
-                    .ok_or("CodeView function item is out of range")?;
-                if !matches!(leaf, 0x1601 | 0x1602) {
+                let Some(definition) = records.get(record_index).and_then(|(leaf, definition)| {
+                    matches!(leaf, 0x1601 | 0x1602).then_some(*definition)
+                }) else {
                     static NOTED: std::sync::atomic::AtomicBool =
                         std::sync::atomic::AtomicBool::new(false);
                     if !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -70,7 +69,7 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
                         .checked_add(length)
                         .ok_or("CodeView symbol offset overflows")?;
                     continue;
-                }
+                };
                 let function_type = u32_at(definition, 4)?;
                 let destination = range(24, 4, body.len())?;
                 body[destination].copy_from_slice(&function_type.to_le_bytes());
