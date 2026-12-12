@@ -92,10 +92,16 @@ fn collect_impl(
                 .iter()
                 .filter_map(|relocation| {
                     let symbol = object.symbols.get(relocation.symbol)?.as_ref()?;
-                    let index = usize::try_from(symbol.section).ok()?.checked_sub(1)?;
-                    (symbol.storage_class != 2
-                        && placements[oid].get(index).is_some_and(Option::is_none))
-                    .then_some(relocation.offset as usize)
+                    let unavailable = if symbol.section == 0 {
+                        symbol.weak_fallback.is_none()
+                            && !definitions.contains_key(symbol.name)
+                            && !imports.contains_key(symbol.name)
+                    } else {
+                        let index = usize::try_from(symbol.section).ok()?.checked_sub(1)?;
+                        symbol.storage_class != 2
+                            && placements[oid].get(index).is_some_and(Option::is_none)
+                    };
+                    unavailable.then_some(relocation.offset as usize)
                 })
                 .collect::<Vec<_>>();
             let removed = super::codeview_prune::plan(section.data, &dead)?;

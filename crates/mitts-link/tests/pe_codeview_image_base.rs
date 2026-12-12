@@ -110,7 +110,7 @@ dead_group:
 .section .debug$S,"dr"
 .long 4
 .long 0xf1
-.long 40
+.long 60
 .short 18
 .short 0x110d
 .long 0x74
@@ -124,6 +124,14 @@ dead_group:
 .secrel32 mainCRTStartup
 .secidx mainCRTStartup
 .asciz "live"
+.byte 0
+.short 18
+.short 0x110d
+.long 0x74
+.globl unresolved_debug_only
+.secrel32 unresolved_debug_only
+.secidx unresolved_debug_only
+.asciz "lost"
 .byte 0
 "#,
     )
@@ -159,5 +167,33 @@ dead_group:
     let text = String::from_utf8_lossy(&dump.stdout);
     assert!(text.contains("`live`"), "{text}");
     assert!(!text.contains("`dead`"), "{text}");
+    assert!(!text.contains("`lost`"), "{text}");
+    fs::write(
+        &source,
+        ".text\n.globl mainCRTStartup\nmainCRTStartup: call unresolved_debug_only\nret\n",
+    )
+    .unwrap();
+    let compiled = Command::new("clang")
+        .args(["--target=x86_64-pc-windows-msvc", "-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{compiled:?}");
+    let failed = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args([
+            "--coff-x64",
+            "/entry:mainCRTStartup",
+            "/nodefaultlib",
+            "/debug",
+            "/opt:ref",
+        ])
+        .arg(format!("/out:{}", exe.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("unresolved_debug_only"));
     fs::remove_dir_all(dir).unwrap();
 }
