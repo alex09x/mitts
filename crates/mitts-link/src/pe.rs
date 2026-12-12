@@ -135,6 +135,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         let previous_forced = forced.len();
         let previous_exports = exports.len();
         let previous_aliases = aliases.len();
+        aliases::collect_local_weak(&objects, &mut aliases);
         for object in &objects {
             for section in object
                 .sections

@@ -9,6 +9,108 @@
 
 #[cfg(target_os = "linux")]
 #[test]
+fn weak_external_definition_in_archive_resolves_global_reference() {
+    use std::{fs, path::Path, process::Command};
+    let dir = std::env::temp_dir().join(format!("mitts-pe-weak-archive-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let assemble = |name: &str, source: &str| {
+        let input = dir.join(format!("{name}.s"));
+        let output = dir.join(format!("{name}.obj"));
+        fs::write(&input, source).unwrap();
+        let result = Command::new("clang")
+            .args(["--target=x86_64-pc-windows-msvc", "-c"])
+            .arg(input)
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        output
+    };
+    let entry = assemble("entry", ".text\n.globl mainCRTStartup\nmainCRTStartup:\n subq $40, %rsp\n call weak_target\n addq $40, %rsp\n ret\n");
+    let weak = assemble("weak", ".section .text$fallback,\"xr\",discard,fallback\n.globl fallback\nfallback:\n movl $42, %eax\n ret\n.weak weak_target\n.set weak_target, fallback\n");
+    let strong = assemble(
+        "strong",
+        ".text\n.globl weak_target\nweak_target:\n movl $99, %eax\n ret\n",
+    );
+    let archive = dir.join("weak.lib");
+    let result = Command::new("llvm-ar")
+        .arg("rcs")
+        .arg(&archive)
+        .arg(&weak)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let both = dir.join("both.lib");
+    let result = Command::new("llvm-ar")
+        .arg("rcs")
+        .arg(&both)
+        .arg(&weak)
+        .arg(&strong)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .unwrap();
+    let version = Command::new("rustc").arg("-vV").output().unwrap();
+    let version = String::from_utf8(version.stdout).unwrap();
+    let host = version
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .unwrap();
+    let lld = Path::new(std::str::from_utf8(&sysroot.stdout).unwrap().trim())
+        .join("lib/rustlib")
+        .join(host)
+        .join("bin/rust-lld");
+    for reference in [true, false] {
+        for (extra, archive, expected) in [
+            (None, &archive, 42),
+            (Some(&strong), &archive, 99),
+            (None, &both, 42),
+        ] {
+            let exe = dir.join("test.exe");
+            let mut command = if reference {
+                let mut cmd = Command::new(&lld);
+                cmd.args(["-flavor", "link"]);
+                cmd
+            } else {
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_mitts-link"));
+                cmd.arg("--coff-x64");
+                cmd
+            };
+            command
+                .args([
+                    "/entry:mainCRTStartup",
+                    "/subsystem:console",
+                    "/opt:ref",
+                    "/nodefaultlib",
+                ])
+                .arg(format!("/out:{}", exe.display()))
+                .arg(&entry);
+            if let Some(extra) = extra {
+                command.arg(extra);
+            }
+            let result = command.arg(archive).output().unwrap();
+            assert!(result.status.success(), "reference={reference}: {result:?}");
+            let result = Command::new("wine")
+                .arg(exe)
+                .env("WINEDEBUG", "-all")
+                .output()
+                .unwrap();
+            assert_eq!(
+                result.status.code(),
+                Some(expected),
+                "reference={reference}: {result:?}"
+            );
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn alternate_names_follow_archives_and_preserve_strong_definitions() {
     use std::{fs, process::Command};
     let dir = std::env::temp_dir().join(format!("mitts-pe-alias-{}", std::process::id()));

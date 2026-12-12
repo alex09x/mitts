@@ -40,6 +40,7 @@ pub(super) fn inputs<'a>(
     // Index each archive member once. The lowest matching member index preserves
     // the original archive-order selection even when several symbols are needed.
     let mut index: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
+    let mut weak_index: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
     for (member_index, member) in pending.iter().enumerate() {
         match member.as_ref().unwrap() {
             Member::Object(data) => {
@@ -54,6 +55,14 @@ pub(super) fn inputs<'a>(
                         .entry(symbol.name.to_vec())
                         .or_default()
                         .push(member_index);
+                }
+                for symbol in object.symbols.iter().flatten() {
+                    if super::aliases::local_weak_target(&object, symbol).is_some() {
+                        weak_index
+                            .entry(symbol.name.to_vec())
+                            .or_default()
+                            .push(member_index);
+                    }
                 }
             }
             Member::Import(import) => {
@@ -98,6 +107,11 @@ pub(super) fn inputs<'a>(
                     needed.insert(symbol.name.to_vec());
                 }
             }
+            for symbol in object.symbols.iter().flatten() {
+                if super::aliases::local_weak_target(object, symbol).is_some() {
+                    defined.insert(symbol.name.to_vec());
+                }
+            }
         }
         for import in &imports {
             if import.code {
@@ -114,6 +128,13 @@ pub(super) fn inputs<'a>(
             .flat_map(|candidates| candidates.iter().copied())
             .filter(|&candidate| pending[candidate].is_some())
             .min();
+        let weak_selected = needed
+            .iter()
+            .filter_map(|name| weak_index.get(name))
+            .flat_map(|candidates| candidates.iter().copied())
+            .filter(|&candidate| pending[candidate].is_some())
+            .min();
+        let selected = selected.into_iter().chain(weak_selected).min();
         let selected = if selected.is_some() {
             selected
         } else {

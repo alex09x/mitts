@@ -12,6 +12,29 @@ use std::collections::HashMap;
 
 pub(super) type Aliases = HashMap<Vec<u8>, Vec<u8>>;
 
+// An archive member can define a public weak external through a locally
+// defined fallback. This is how Rust's Windows compiler-builtins expose some
+// routines, including 128-bit division.
+pub(super) fn local_weak_target<'a>(
+    object: &crate::coff::Object<'a>,
+    symbol: &crate::coff::Symbol<'a>,
+) -> Option<&'a [u8]> {
+    let fallback = object.symbols.get(symbol.weak_fallback?)?.as_ref()?;
+    (fallback.storage_class == 2 && fallback.section > 0).then_some(fallback.name)
+}
+
+pub(super) fn collect_local_weak(objects: &[crate::coff::Object<'_>], aliases: &mut Aliases) {
+    for object in objects {
+        for symbol in object.symbols.iter().flatten() {
+            if let Some(target) = local_weak_target(object, symbol) {
+                aliases
+                    .entry(symbol.name.to_vec())
+                    .or_insert_with(|| target.to_vec());
+            }
+        }
+    }
+}
+
 pub(super) fn insert(aliases: &mut Aliases, text: &str) -> Result<()> {
     let (name, alternate) = text.split_once('=').ok_or("invalid COFF /ALTERNATENAME")?;
     if name.is_empty() || alternate.is_empty() || alternate.contains('=') {
