@@ -175,6 +175,10 @@ jobs:
           if ($env:PROJECT_BIN -eq 'rg') {
             & $exe --version
             if ($LASTEXITCODE -ne 0) { throw 'ripgrep could not run' }
+            $probe = Join-Path $env:RUNNER_TEMP 'mitts-link-ripgrep-probe.txt'
+            Set-Content -Path $probe -Value @('first line', 'mitts-link finds this line', 'last line')
+            $found = & $exe --fixed-strings --no-heading 'mitts-link' $probe
+            if ($LASTEXITCODE -ne 0 -or $found -ne 'mitts-link finds this line') { throw 'ripgrep search returned the wrong result' }
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
