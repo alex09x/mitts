@@ -1,0 +1,175 @@
+/*
+ * Mitts Build — Rust-first build and package tooling with shared artifact cache
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/mitts
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+//! Experimental: CMake C/C++ projects (docs/decisions/0003-cmake-adapter.md). CMake
+//! configures with the Ninja generator; Mitts reads `build.ninja` and runs the graph
+//! itself, taking compiles, static libraries and links from the shared cache.
+
+pub mod cache;
+pub mod classify;
+pub mod configure;
+pub mod depfile;
+pub mod exec;
+pub mod freshness;
+pub mod graph;
+pub mod hasher;
+pub mod job;
+pub mod ninja;
+pub mod ninja_mode;
+pub mod state;
+pub mod toolchain;
+
+use crate::core::action_cache::ActionCache;
+use crate::core::cache_root;
+use crate::core::cas::ContentAddressedStore;
+use crate::core::lock::FileLock;
+use anyhow::{bail, Context, Result};
+use std::path::PathBuf;
+use std::time::Instant;
+
+#[derive(Debug, Clone, Default)]
+pub struct CmakeBuildOptions {
+    pub source_dir: Option<PathBuf>,
+    pub build_dir: Option<PathBuf>,
+    pub targets: Vec<String>,
+    pub cache_dir: Option<PathBuf>,
+    pub no_cache: bool,
+    pub verbose: u8,
+    /// Arguments for the first configure (`-DCMAKE_BUILD_TYPE=Release`, ...).
+    pub configure_args: Vec<String>,
+}
+
+/// Builds the project; the exit code (0 when every edge succeeded).
+pub fn build(options: &CmakeBuildOptions) -> Result<i32> {
+    if !cfg!(target_os = "linux") {
+        bail!("`mitts cmake build` is experimental and Linux-only for now");
+    }
+    let cwd = std::env::current_dir()?;
+    let source = cwd.join(options.source_dir.clone().unwrap_or_else(|| ".".into()));
+    let build = cwd.join(options.build_dir.clone().unwrap_or_else(|| "build".into()));
+    configure::ensure_configured(&source, &build, &options.configure_args, options.verbose)?;
+    build_directory(&build.canonicalize()?, options)
+}
+
+/// Builds an already configured directory (`options.source_dir` and the configure
+/// arguments are not used).
+pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> Result<i32> {
+    let started = Instant::now();
+    let build = build.to_path_buf();
+    let _lock = FileLock::acquire_exclusive(&build.join(".mitts").join("build.lock"))
+        .context("failed to lock the build directory")?;
+
+    let store = if options.no_cache {
+        None
+    } else {
+        let root = cache_root::resolve(options.cache_dir.as_deref());
+        Some(cache::Store {
+            cas: ContentAddressedStore::new(root.join(cache_root::CAS_DIR))?,
+            ac: ActionCache::new(root.join(cache_root::ACTION_CACHE_DIR))?,
+        })
+    };
+    let mut state = state::State::load(&build);
+    let hasher = hasher::Hasher::with_memo(std::mem::take(&mut state.memo));
+    let jobs = crate::core::jobs::limit()?;
+
+    let mut manifest = ninja::load(&build, "build.ninja")?;
+    let mut counts = exec::Counts::default();
+    // CMake's own rule re-runs configure when a CMakeLists.txt changed; then read again.
+    if manifest
+        .edges
+        .iter()
+        .any(|e| e.generator && e.outputs.iter().any(|o| o == "build.ninja"))
+    {
+        let report = run_targets(
+            &manifest,
+            &build,
+            &["build.ninja".into()],
+            &store,
+            &hasher,
+            &state,
+            jobs,
+            options.verbose,
+        )?;
+        let regenerated = report.counts.ran > 0;
+        add(&mut counts, report.counts);
+        state.edges.extend(report.records);
+        if report.counts.failed > 0 {
+            finish(&mut state, hasher, &build)?;
+            return Ok(1);
+        }
+        if regenerated {
+            manifest = ninja::load(&build, "build.ninja")?;
+        }
+    }
+    let targets = graph::targets(&manifest, &options.targets);
+    let report = run_targets(
+        &manifest,
+        &build,
+        &targets,
+        &store,
+        &hasher,
+        &state,
+        jobs,
+        options.verbose,
+    )?;
+    state.edges.extend(report.records);
+    add(&mut counts, report.counts);
+    finish(&mut state, hasher, &build)?;
+    let status = if counts.failed > 0 {
+        "Failed"
+    } else {
+        "Finished"
+    };
+    eprintln!(
+        "{status:>12} cmake build in {:.2}s ({} ran, {} from cache, {} up to date)",
+        started.elapsed().as_secs_f64(),
+        counts.ran,
+        counts.restored,
+        counts.up_to_date
+    );
+    Ok(i32::from(counts.failed > 0))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_targets(
+    manifest: &ninja::Manifest,
+    build: &std::path::Path,
+    targets: &[String],
+    store: &Option<cache::Store>,
+    hasher: &hasher::Hasher,
+    state: &state::State,
+    jobs: usize,
+    verbose: u8,
+) -> Result<exec::Report> {
+    let producers = graph::producers(manifest)?;
+    let plan = graph::plan(manifest, &producers, targets, build)?;
+    let shared = job::Shared {
+        manifest,
+        producers: &producers,
+        build_dir: build,
+        store: store.as_ref(),
+        hasher,
+        previous: &state.edges,
+        console: false,
+    };
+    Ok(exec::run(&shared, &plan, jobs, verbose))
+}
+
+fn add(total: &mut exec::Counts, more: exec::Counts) {
+    total.ran += more.ran;
+    total.restored += more.restored;
+    total.up_to_date += more.up_to_date;
+    total.failed += more.failed;
+}
+
+fn finish(state: &mut state::State, hasher: hasher::Hasher, build: &std::path::Path) -> Result<()> {
+    state.memo = hasher.into_memo();
+    state.save(build)
+}

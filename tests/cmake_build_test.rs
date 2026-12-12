@@ -1,0 +1,141 @@
+/*
+ * Mitts Build — Rust-first build and package tooling with shared artifact cache
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/mitts
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+//! `mitts cmake build` (experimental, Linux) on a small C/C++ project: a generated header,
+//! a static and a shared library and an executable. Cold, no-op, a header change, a clean
+//! build directory from the cache, a source change and its revert, and a CMakeLists.txt
+//! change that makes CMake configure again. Skipped where CMake or a C++ compiler is missing.
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+fn have(program: &str) -> bool {
+    Command::new(program)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Runs `mitts cmake build ARGS` in `project` and returns its combined output.
+fn build(project: &Path, cache: &Path, args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_mitts"))
+        .args(["cmake", "build"])
+        .args(args)
+        .current_dir(project)
+        .env("MITTS_CACHE_DIR", cache)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .output()
+        .expect("run mitts");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "mitts cmake build failed:\n{text}");
+    text
+}
+
+fn summary(text: &str) -> &str {
+    let line = text
+        .lines()
+        .rfind(|l| l.contains("cmake build in"))
+        .expect("summary line");
+    &line[line.find('(').expect("counts")..]
+}
+
+fn run(binary: &Path) -> String {
+    let out = Command::new(binary).output().expect("run built program");
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn write_project(dir: &Path) {
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::create_dir_all(dir.join("include")).unwrap();
+    let files = [
+        (
+            "CMakeLists.txt",
+            "cmake_minimum_required(VERSION 3.16)\nproject(demo C CXX)\n\
+             add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen.h\n  \
+             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/gen.h.in ${CMAKE_BINARY_DIR}/gen.h\n  \
+             DEPENDS ${CMAKE_SOURCE_DIR}/gen.h.in)\n\
+             add_library(core STATIC src/core.cpp src/util.c ${CMAKE_BINARY_DIR}/gen.h)\n\
+             target_include_directories(core PUBLIC include ${CMAKE_BINARY_DIR})\n\
+             add_library(shared SHARED src/shared.cpp)\n\
+             add_executable(app src/main.cpp)\n\
+             target_link_libraries(app core shared pthread)\n",
+        ),
+        ("gen.h.in", "#define GEN 7\n"),
+        ("include/core.h", "int core_value();\nextern \"C\" int util_value();\n"),
+        (
+            "src/core.cpp",
+            "#include \"core.h\"\n#include \"gen.h\"\n#include <string>\n\
+             int core_value() { return std::string(\"abc\").size() + GEN; }\n",
+        ),
+        ("src/util.c", "int util_value(void) { return 5; }\n"),
+        ("src/shared.cpp", "int shared_value() { return 100; }\n"),
+        (
+            "src/main.cpp",
+            "#include <cstdio>\n#include \"core.h\"\nint shared_value();\n\
+             int main() { std::printf(\"%d\\n\", core_value() + util_value() + shared_value()); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fs::write(dir.join(name), text).unwrap();
+    }
+}
+
+#[test]
+fn cmake_project_builds_and_reuses_the_cache() {
+    if !have("cmake") || !have("c++") || !have("cc") {
+        eprintln!("skipped: cmake or a C/C++ compiler is not installed");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("p");
+    let cache = tmp.path().join("cache");
+    write_project(&project);
+    let app = project.join("build/app");
+
+    build(&project, &cache, &[]);
+    assert_eq!(run(&app), "115");
+    assert!(summary(&build(&project, &cache, &[])).starts_with("(0 ran, 0 from cache"));
+
+    // An unused define changes two compiles; their objects are the same, so nothing links.
+    let header = project.join("include/core.h");
+    let mut text = fs::read_to_string(&header).unwrap();
+    text.push_str("#define EXTRA 1\n");
+    fs::write(&header, text).unwrap();
+    assert!(summary(&build(&project, &cache, &[])).starts_with("(2 ran, 0 from cache"));
+
+    // A new build directory of the same project: only the custom command runs.
+    fs::remove_dir_all(project.join("build")).unwrap();
+    let out = build(&project, &cache, &[]);
+    assert!(summary(&out).starts_with("(1 ran, 7 from cache"), "{out}");
+    assert_eq!(run(&app), "115");
+
+    let util = project.join("src/util.c");
+    fs::write(&util, "int util_value(void) { return 6; }\n").unwrap();
+    build(&project, &cache, &[]);
+    assert_eq!(run(&app), "116");
+    fs::write(&util, "int util_value(void) { return 5; }\n").unwrap();
+    assert!(summary(&build(&project, &cache, &[])).starts_with("(0 ran, 3 from cache"));
+    assert_eq!(run(&app), "115");
+
+    // CMake's own rule configures again and the new target is built.
+    let lists = project.join("CMakeLists.txt");
+    let mut text = fs::read_to_string(&lists).unwrap();
+    text.push_str("add_executable(app2 src/main.cpp)\ntarget_link_libraries(app2 core shared)\n");
+    fs::write(&lists, text).unwrap();
+    build(&project, &cache, &[]);
+    assert_eq!(run(&project.join("build/app2")), "115");
+}

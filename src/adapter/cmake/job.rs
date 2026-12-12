@@ -1,0 +1,265 @@
+/*
+ * Mitts Build — Rust-first build and package tooling with shared artifact cache
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/mitts
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+//! One edge of the build: skip it when nothing it depends on changed, restore it from the
+//! cache when the store has its key, otherwise run its command and publish the result.
+
+use super::cache::{self, Store};
+use super::classify::{self, Cacheable, Kind};
+use super::hasher::Hasher;
+use super::ninja::{Edge, Manifest};
+use super::state::{output_stamps, EdgeRecord};
+use super::{depfile, freshness};
+use crate::core::hash::Sha256;
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// What happened to an edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    UpToDate,
+    Restored,
+    Ran,
+    Failed,
+}
+
+pub struct Done {
+    pub outcome: Outcome,
+    pub record: Option<EdgeRecord>,
+    /// Compiler output (warnings) or the failure report.
+    pub log: String,
+    /// Why a compile, archive or link ran uncached, with `-v`.
+    pub uncached: Option<String>,
+}
+
+pub struct Shared<'a> {
+    pub manifest: &'a Manifest,
+    pub producers: &'a HashMap<String, usize>,
+    pub build_dir: &'a Path,
+    pub store: Option<&'a Store>,
+    pub hasher: &'a Hasher,
+    pub previous: &'a HashMap<String, EdgeRecord>,
+    pub console: bool,
+}
+
+pub fn command_digest(edge: &Edge) -> String {
+    Sha256::digest(format!("{}\n{}", edge.command, edge.rspfile_content).as_bytes())
+}
+
+pub fn process(shared: &Shared<'_>, index: usize) -> Done {
+    let edge = &shared.manifest.edges[index];
+    let previous = shared.previous.get(&edge.outputs[0]);
+    let plan = classify::classify(edge, shared.build_dir);
+    let base = plan
+        .as_ref()
+        .ok()
+        .and_then(|p| cache::base_key(edge, p, shared.build_dir, shared.hasher).map(|b| (p, b)));
+    let reason = match (&plan, &base) {
+        (Err(why), _) if classify::kind(&edge.rule) != Kind::Other => Some(why.clone()),
+        (Ok(_), None) => Some("an input cannot be hashed".to_string()),
+        _ => None,
+    };
+    let mut done = match &base {
+        Some((plan, base)) => cached_edge(shared, edge, plan, base, previous),
+        None => plain_edge(shared, edge, previous),
+    };
+    done.uncached = reason;
+    done
+}
+
+fn cached_edge(
+    shared: &Shared<'_>,
+    edge: &Edge,
+    plan: &Cacheable,
+    base: &str,
+    previous: Option<&EdgeRecord>,
+) -> Done {
+    let dir = shared.build_dir;
+    let command = command_digest(edge);
+    // Up to date: same key as last time and the outputs untouched since.
+    if let Some(record) = previous.filter(|r| r.command == command) {
+        let key_now = if plan.kind == Kind::Compile {
+            cache::still_matches(&record.discovered, dir, shared.hasher)
+                .then(|| cache::result_key(base, &paths(&record.discovered), dir, shared.hasher))
+                .flatten()
+                .map(|(k, _)| k)
+        } else {
+            Some(base.to_string())
+        };
+        let outputs_intact = output_stamps(dir, &edge.outputs).as_ref() == Some(&record.outputs);
+        if key_now.is_some() && key_now == record.key && outputs_intact {
+            return done(Outcome::UpToDate, Some(record.clone()), String::new());
+        }
+    }
+    if let Some(store) = shared.store {
+        if let Some((key, entry, discovered)) =
+            cache::lookup(store, plan.kind, base, dir, shared.hasher)
+        {
+            if cache::restore(store, &entry, dir, shared.hasher).is_ok() {
+                let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
+                    command,
+                    key: Some(key),
+                    discovered,
+                    outputs,
+                    input_time: None,
+                });
+                return done(Outcome::Restored, record, entry.stdout);
+            }
+        }
+    }
+    let (ok, log) = run(shared, edge);
+    if !ok {
+        return done(Outcome::Failed, None, log);
+    }
+    let discovered = match read_depfile(dir, edge) {
+        Ok(found) => found,
+        Err(message) => return done(Outcome::Ran, None, format!("{log}{message}\n")),
+    };
+    let keyed = if plan.kind == Kind::Compile {
+        cache::result_key(base, &discovered, dir, shared.hasher)
+    } else {
+        Some((base.to_string(), Vec::new()))
+    };
+    let Some((key, hashed)) = keyed else {
+        return done(Outcome::Ran, None, log);
+    };
+    if let Some(store) = shared.store {
+        if let Err(error) = cache::publish(store, edge, base, &key, &hashed, &log, dir) {
+            eprintln!("warning: not cached: {error:#}");
+        }
+    }
+    let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
+        command,
+        key: Some(key),
+        discovered: hashed,
+        outputs,
+        input_time: None,
+    });
+    done(Outcome::Ran, record, log)
+}
+
+fn plain_edge(shared: &Shared<'_>, edge: &Edge, previous: Option<&EdgeRecord>) -> Done {
+    let dir = shared.build_dir;
+    let command = command_digest(edge);
+    if !freshness::dirty(
+        shared.manifest,
+        shared.producers,
+        dir,
+        edge,
+        previous,
+        &command,
+    ) {
+        return done(Outcome::UpToDate, previous.cloned(), String::new());
+    }
+    // Taken before the command runs: an input changed while it ran reruns it next time.
+    let input_time = freshness::newest_input(shared.manifest, shared.producers, dir, edge, None)
+        .map(freshness::nanos);
+    let (ok, log) = run(shared, edge);
+    if !ok {
+        return done(Outcome::Failed, None, log);
+    }
+    let discovered = read_depfile(dir, edge).unwrap_or_default();
+    // Outputs a command did not write (restat-style generators) keep no stamp.
+    let outputs = edge
+        .outputs
+        .iter()
+        .filter_map(|o| super::hasher::Stamp::of(&dir.join(o)).map(|s| (o.clone(), s)))
+        .collect();
+    let record = EdgeRecord {
+        command,
+        key: None,
+        discovered: discovered.into_iter().map(|p| (p, String::new())).collect(),
+        outputs,
+        input_time,
+    };
+    done(Outcome::Ran, Some(record), log)
+}
+
+fn done(outcome: Outcome, record: Option<EdgeRecord>, log: String) -> Done {
+    Done {
+        outcome,
+        record,
+        log,
+        uncached: None,
+    }
+}
+
+fn paths(hashed: &[(String, String)]) -> Vec<String> {
+    hashed.iter().map(|(p, _)| p.clone()).collect()
+}
+
+fn read_depfile(dir: &Path, edge: &Edge) -> Result<Vec<String>, String> {
+    if edge.depfile.is_empty() {
+        return Ok(Vec::new());
+    }
+    let file = dir.join(&edge.depfile);
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| format!("depfile {} not readable: {e}", file.display()))?;
+    let found = depfile::prerequisites(&text).map_err(|e| format!("{e:#}"))?;
+    Ok(found
+        .into_iter()
+        .map(|p| super::ninja::canonicalize(&p))
+        .collect())
+}
+
+/// Runs the command in the build directory with stderr merged into stdout, as Ninja does.
+fn run(shared: &Shared<'_>, edge: &Edge) -> (bool, String) {
+    let dir = shared.build_dir;
+    for output in &edge.outputs {
+        if let Some(parent) = dir.join(output).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    if !edge.depfile.is_empty() {
+        let _ = std::fs::remove_file(dir.join(&edge.depfile));
+    }
+    if !edge.rspfile.is_empty() {
+        if let Err(e) = std::fs::write(dir.join(&edge.rspfile), &edge.rspfile_content) {
+            return (false, format!("failed to write {}: {e}\n", edge.rspfile));
+        }
+    }
+    let console = edge.pool == "console";
+    let mut command = Command::new("/bin/sh");
+    command.current_dir(dir).stdin(Stdio::null());
+    if console || shared.console {
+        command.arg("-c").arg(&edge.command);
+        let status = command.status();
+        let ok = status.as_ref().is_ok_and(|s| s.success());
+        return (ok, failure(edge, ok, String::new(), status.err()));
+    }
+    command
+        .arg("-c")
+        .arg(format!("exec 2>&1\n{}", edge.command));
+    let output = command.output();
+    let (ok, text) = match &output {
+        Ok(out) => (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        ),
+        Err(_) => (false, String::new()),
+    };
+    if ok && !edge.rspfile.is_empty() {
+        let _ = std::fs::remove_file(dir.join(&edge.rspfile));
+    }
+    (ok, failure(edge, ok, text, output.err()))
+}
+
+fn failure(edge: &Edge, ok: bool, text: String, error: Option<std::io::Error>) -> String {
+    if ok {
+        return text;
+    }
+    let mut report = format!("FAILED: {}\n{}\n", edge.outputs.join(" "), edge.command);
+    if let Some(error) = error {
+        report.push_str(&format!("could not start /bin/sh: {error}\n"));
+    }
+    report.push_str(&text);
+    report
+}
