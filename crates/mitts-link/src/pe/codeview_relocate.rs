@@ -105,7 +105,13 @@ fn collect_impl(
                     imports,
                     oid,
                     relocation.symbol,
-                )?;
+                )
+                .map_err(|e| {
+                    format!(
+                        "{e} (CodeView object {oid}, section {sid}, offset {:#x})",
+                        relocation.offset
+                    )
+                })?;
                 let value = match relocation.kind {
                     3 => {
                         i128::from(rva)

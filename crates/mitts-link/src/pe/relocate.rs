@@ -211,7 +211,12 @@ pub(super) fn symbol_rva(
             } else if reference.storage_class == 2 {
                 definitions.get(reference.name).copied()
             } else {
-                return Err("COFF relocation targets a discarded local symbol".into());
+                let section = &object.sections[(reference.section - 1) as usize];
+                return Err(format!(
+                    "COFF relocation targets discarded local symbol {} in {}",
+                    String::from_utf8_lossy(reference.name),
+                    String::from_utf8_lossy(section.name),
+                ));
             }
         } else if reference.section == 0 {
             if let Some(rva) = imports.get(reference.name) {
