@@ -92,7 +92,10 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index]) -> Result<()> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use crate::{coff::Object, pe::codeview};
+    use crate::{
+        coff::Object,
+        pe::{codeview, pdb_type_merge},
+    };
     use std::{fs, process::Command};
 
     #[test]
@@ -130,6 +133,18 @@ mod tests {
             changed,
             "the fixture must contain a field referring to a user-defined type"
         );
+        let merged = pdb_type_merge::merge(&[records.clone(), records.clone()]).unwrap();
+        let (index, (_, original)) = records
+            .iter()
+            .enumerate()
+            .find(|(_, (kind, _))| *kind == 0x1606)
+            .unwrap();
+        let item = &merged.items[(merged.maps[1][index].value - 0x1000) as usize].1;
+        for offset in [0, 4] {
+            let old = u32::from_le_bytes(original[offset..offset + 4].try_into().unwrap());
+            let new = u32::from_le_bytes(item[offset..offset + 4].try_into().unwrap());
+            assert_eq!(new, merged.maps[1][(old - 0x1000) as usize].value);
+        }
         assert!(rewrite(&mut [0xff, 0xff], &[]).is_err());
         fs::remove_dir_all(dir).unwrap();
     }

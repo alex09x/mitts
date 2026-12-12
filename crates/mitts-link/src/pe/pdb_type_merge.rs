@@ -31,7 +31,7 @@ fn space(kind: u16) -> Result<Space> {
     match kind {
         0x1001 | 0x1002 | 0x1008 | 0x1009 | 0x1201 | 0x1203 | 0x1205 | 0x1503 | 0x1504 | 0x1505
         | 0x1506 | 0x1507 | 0x1519 => Ok(Space::Type),
-        0x1601..=0x1605 => Ok(Space::Item),
+        0x1601..=0x1607 => Ok(Space::Item),
         _ => Err(format!("unsupported CodeView type record {kind:#x}")),
     }
 }
@@ -126,6 +126,11 @@ fn rewrite(kind: u16, body: &mut [u8], map: &[Index]) -> Result<()> {
             array(body, 4, count, Item, map)?;
         }
         0x1605 => patch(body, 0, Item, map)?,
+        0x1606 => {
+            patch(body, 0, Type, map)?;
+            patch(body, 4, Item, map)?;
+        }
+        0x1607 => patch(body, 0, Type, map)?,
         _ => return Err(format!("unsupported CodeView type record {kind:#x}")),
     }
     Ok(())
