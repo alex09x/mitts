@@ -12,6 +12,10 @@ use crate::{
     coff::Object,
 };
 
+pub(super) fn is_section(name: &[u8]) -> bool {
+    matches!(name, b".debug$S" | b".debug$T" | b".debug$P" | b".debug$F")
+}
+
 fn signature(bytes: &[u8]) -> Result<()> {
     if u32_at(bytes, 0)? != 4 {
         return Err("unsupported CodeView signature".into());

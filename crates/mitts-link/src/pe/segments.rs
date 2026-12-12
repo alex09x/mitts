@@ -29,7 +29,7 @@ pub(super) struct Group {
     permissions: u32,
     zero_fill: bool,
     tls: bool,
-    members: Vec<(usize, usize)>,
+    pub members: Vec<(usize, usize)>,
 }
 
 pub(super) struct Layout {
@@ -77,6 +77,7 @@ pub(super) fn groups(
         for (sid, section) in object.sections.iter().enumerate() {
             if !live[oid][sid]
                 || section.characteristics & (CODE | INITIALIZED | UNINITIALIZED) == 0
+                || super::codeview::is_section(section.name)
             {
                 continue;
             }

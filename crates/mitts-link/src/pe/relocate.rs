@@ -167,7 +167,7 @@ pub(super) fn apply(
     Ok(())
 }
 
-fn symbol_rva(
+pub(super) fn symbol_rva(
     objects: &[Object<'_>],
     placements: &[Vec<Option<Placement>>],
     definitions: &HashMap<&[u8], (usize, usize)>,

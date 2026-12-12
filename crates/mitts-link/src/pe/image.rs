@@ -14,6 +14,7 @@ use crate::{bytes::Result, coff::Object};
 
 use super::headers::{put, write_section, OPTIONAL};
 use super::{comdat, headers, imports, relocate, segments, unwind};
+use crate::pe::config::ImageConfig;
 use crate::pe::placement::Placement;
 
 pub(super) const IMAGE_BASE: u64 = 0x140_000_000;
@@ -25,15 +26,6 @@ pub(super) const UNINITIALIZED: u32 = 0x80;
 pub(super) const EXECUTE: u32 = 0x2000_0000;
 pub(super) const READ: u32 = 0x4000_0000;
 pub(super) const WRITE: u32 = 0x8000_0000;
-
-/// The parameters `link` takes together.
-pub struct ImageConfig<'a> {
-    pub gc_sections: bool,
-    pub forced: &'a [Vec<u8>],
-    pub dll: Option<&'a super::exports::Table>,
-    pub aliases: &'a super::aliases::Aliases,
-    pub merges: &'a [super::merge::Rule],
-}
 
 pub(super) fn link(
     objects: &[Object<'_>],
@@ -57,20 +49,19 @@ pub(super) fn link(
             live[oid][sid] && (section.name == b".tls" || section.name.starts_with(b".tls$"))
         })
     });
+    let groups = segments::groups(objects, &live, config.merges)?;
     let has_base_relocations = config.dll.is_some()
         || has_tls
-        || objects.iter().enumerate().any(|(oid, object)| {
-            object.sections.iter().enumerate().any(|(sid, section)| {
-                live[oid][sid]
-                    && section.characteristics & (CODE | INITIALIZED | UNINITIALIZED) != 0
-                    && section
-                        .relocations
-                        .iter()
-                        .any(|relocation| relocation.kind == 1)
-            })
-        });
+        || groups
+            .iter()
+            .flat_map(|group| &group.members)
+            .any(|&(oid, sid)| {
+                objects[oid].sections[sid]
+                    .relocations
+                    .iter()
+                    .any(|relocation| relocation.kind == 1)
+            });
     let exception_size = unwind::size(objects, &live)?;
-    let groups = segments::groups(objects, &live, config.merges)?;
     let sections = groups.len()
         + usize::from(imports.data_size != 0)
         + usize::from(imports.thunk_size != 0)
@@ -376,6 +367,16 @@ pub(super) fn link(
     }
     super::entry::add_image_base(&definitions, &mut imported);
     super::aliases::add_imports(config.aliases, &definitions, &mut imported)?;
+    if config.debug {
+        super::codeview_relocate::collect(
+            objects,
+            &placements,
+            &definitions,
+            &imported,
+            &layout.segments,
+            &live,
+        )?;
+    }
     relocate::apply(
         &mut bytes,
         objects,

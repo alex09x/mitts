@@ -11,7 +11,9 @@
 mod aliases;
 mod archive;
 mod codeview;
+mod codeview_relocate;
 mod comdat;
+mod config;
 mod definition;
 mod entry;
 mod exports;
@@ -47,7 +49,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 
 use crate::bytes::Result;
-use crate::pe::image::ImageConfig;
+use crate::pe::config::ImageConfig;
 
 const HELP: &str = "Usage: mitts-link --coff-x64 [/entry:NAME] [/out:PATH] OBJECT...\nLinks AMD64 COFF objects into a Windows PE32+ executable.";
 
@@ -140,7 +142,6 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         {
             if options.debug {
                 codeview::validate(&objects)?;
-                return Err("PDB debug output is not yet supported".into());
             }
             if !options.dll && !exports.is_empty() {
                 return Err("PE exports currently require /DLL".into());
@@ -211,8 +212,12 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                     dll: dll.as_ref(),
                     aliases: &aliases,
                     merges: &merges,
+                    debug: options.debug,
                 },
             )?;
+            if options.debug {
+                return Err("PDB debug output is not yet supported".into());
+            }
             headers::put(
                 &mut bytes,
                 headers::OPTIONAL + 68,

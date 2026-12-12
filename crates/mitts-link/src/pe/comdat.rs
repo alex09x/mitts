@@ -140,7 +140,10 @@ pub(super) fn garbage_collect(
             }
         }
         for (sid, section) in object.sections.iter().enumerate() {
-            if selected[oid][sid] && section.characteristics & COMDAT == 0 {
+            if selected[oid][sid]
+                && section.characteristics & COMDAT == 0
+                && !super::codeview::is_section(section.name)
+            {
                 queue.push_back((oid, sid));
             }
         }
