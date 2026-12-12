@@ -21,6 +21,11 @@ mod import_library;
 mod import_object;
 mod imports;
 mod merge;
+#[allow(
+    dead_code,
+    reason = "MSF serialization is used by the PDB writer under development"
+)]
+mod msf;
 mod options;
 mod relocate;
 mod segments;
