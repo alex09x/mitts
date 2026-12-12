@@ -27,6 +27,11 @@ mod merge;
 )]
 mod msf;
 mod options;
+#[allow(
+    dead_code,
+    reason = "PDB stream serialization is being integrated with debug output"
+)]
+mod pdb_info;
 mod relocate;
 mod segments;
 mod select;
