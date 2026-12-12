@@ -170,7 +170,10 @@ pub(super) fn merge(modules: &[Vec<(u16, &[u8])>]) -> Result<Merged> {
     let mut maps = Vec::with_capacity(modules.len());
     for records in modules {
         let mut map = Vec::with_capacity(records.len());
-        for &(kind, _) in records {
+        for &(kind, body) in records {
+            if kind == 0x1515 {
+                return Err(super::pdb_type_server::unsupported(body)?);
+            }
             let space = space(kind)?;
             let counter = if space == Space::Type {
                 &mut type_count

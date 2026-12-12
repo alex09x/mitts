@@ -104,6 +104,7 @@ mod pdb_symbols;
     reason = "PDB type index merging is being integrated with debug output"
 )]
 mod pdb_type_merge;
+mod pdb_type_server;
 #[allow(
     dead_code,
     reason = "PDB type streams are being integrated with debug output"

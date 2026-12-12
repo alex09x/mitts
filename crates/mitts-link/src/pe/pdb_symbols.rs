@@ -75,6 +75,11 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
                     pos += value + 1;
                 }
             }
+            0x1124 => {
+                if !body.contains(&0) {
+                    return Err("unterminated CodeView namespace".into());
+                }
+            }
             0x1105 => {
                 range(0, 7, body.len())?;
                 if !body[7..].contains(&0) {
@@ -155,6 +160,16 @@ mod tests {
         assert_eq!(record, original);
         record.pop();
         record[0] = 7;
+        assert!(rewrite(&mut record, &[], &[]).is_err());
+    }
+
+    #[test]
+    fn preserves_namespace_and_rejects_missing_terminator() {
+        let mut record = vec![5, 0, 0x24, 0x11, b'n', b's', 0];
+        let original = record.clone();
+        rewrite(&mut record, &[], &[]).unwrap();
+        assert_eq!(record, original);
+        record[6] = b'x';
         assert!(rewrite(&mut record, &[], &[]).is_err());
     }
 
