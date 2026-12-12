@@ -15,7 +15,7 @@ fn image_base_points_to_the_loaded_pe_header() {
     fs::create_dir_all(&dir).unwrap();
     let input = dir.join("main.s");
     let object = dir.join("main.obj");
-    fs::write(&input, ".text\n.globl mainCRTStartup\nmainCRTStartup:\n movq pointer(%rip), %rax\n cmpw $0x5a4d, (%rax)\n sete %al\n movzbl %al, %eax\n ret\n.data\npointer:\n .quad __ImageBase\n").unwrap();
+    fs::write(&input, ".text\n.globl mainCRTStartup\nmainCRTStartup:\n movq pointer(%rip), %rax\n cmpw $0x5a4d, (%rax)\n sete %al\n movzbl %al, %eax\n ret\n.data\npointer:\n .quad __ImageBase\n.section .debug$S,\"dr\"\n.long 4\n.long 0xf1\n.long 6\n.secrel32 __ImageBase\n.secidx __ImageBase\n.p2align 2\n").unwrap();
     let result = Command::new("clang")
         .args(["--target=x86_64-pc-windows-msvc", "-c"])
         .arg(input)
