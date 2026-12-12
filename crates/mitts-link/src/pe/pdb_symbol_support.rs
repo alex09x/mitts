@@ -35,20 +35,37 @@ pub(super) fn diagnose(
     Ok(None)
 }
 
-pub(super) fn patch_constant(body: &mut [u8], map: &[super::pdb_type_merge::Index]) -> Result<()> {
+pub(super) fn patch_symbol(
+    body: &mut [u8],
+    at: usize,
+    expected: super::pdb_type_merge::Space,
+    map: &[super::pdb_type_merge::Index],
+) -> Result<()> {
     use super::pdb_type_merge::{patch, Space};
-    let index = crate::bytes::u32_at(body, 0)?;
+    let index = crate::bytes::u32_at(body, at)?;
     if let Some(server) = map.first().filter(|entry| entry.space == Space::Server) {
-        if index >= 0x1000 && index - 0x1000 >= server.value {
+        let types = usize::try_from(server.value).map_err(|_| "invalid type-server size")?;
+        let items = map
+            .len()
+            .checked_sub(1)
+            .and_then(|n| n.checked_sub(types))
+            .ok_or("invalid type-server size")?;
+        let count = match expected {
+            Space::Type => types,
+            Space::Item => items,
+            Space::Server => return Err("invalid type-server index kind".into()),
+        };
+        if index >= 0x1000 && (index - 0x1000) as usize >= count {
             static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!("note: PDB contains a constant without a translatable type");
+                eprintln!("note: PDB contains a symbol without a translatable type or item");
             }
-            body[..4].copy_from_slice(&7u32.to_le_bytes()); // T_NOTTRANS
+            let destination = range(at, 4, body.len())?;
+            body[destination].copy_from_slice(&7u32.to_le_bytes()); // T_NOTTRANS
             return Ok(());
         }
     }
-    patch(body, 0, Space::Type, map)
+    patch(body, at, expected, map)
 }
 
 pub(super) fn collect(data: &[u8], unknown: &mut BTreeSet<u16>) -> Result<()> {
@@ -100,6 +117,15 @@ mod tests {
         let mut valid = [6, 0, 7, 0x11, 0, 0x10, 0, 0];
         super::super::pdb_symbols::rewrite(&mut valid, &map, &[]).unwrap();
         assert_eq!(u32::from_le_bytes(valid[4..8].try_into().unwrap()), 0x2000);
+        let mut variable = [6, 0, 0x0c, 0x11, 1, 0x10, 0, 0];
+        super::super::pdb_symbols::rewrite(&mut variable, &map, &[]).unwrap();
+        assert_eq!(u32::from_le_bytes(variable[4..8].try_into().unwrap()), 7);
+        let mut item = 0x1000u32.to_le_bytes();
+        super::patch_symbol(&mut item, 0, Space::Item, &map).unwrap();
+        assert_eq!(u32::from_le_bytes(item), 0x3000);
+        let mut missing_item = 0x1001u32.to_le_bytes();
+        super::patch_symbol(&mut missing_item, 0, Space::Item, &map).unwrap();
+        assert_eq!(u32::from_le_bytes(missing_item), 7);
     }
 
     #[test]
