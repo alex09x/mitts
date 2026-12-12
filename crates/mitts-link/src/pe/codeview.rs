@@ -23,7 +23,7 @@ fn signature(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn symbols(bytes: &[u8]) -> Result<Vec<(u32, &[u8])>> {
+pub(super) fn symbols(bytes: &[u8]) -> Result<Vec<(u32, &[u8])>> {
     signature(bytes)?;
     let mut at = 4usize;
     let mut sections = Vec::new();
@@ -68,7 +68,7 @@ pub(super) fn types(bytes: &[u8]) -> Result<Vec<(u16, &[u8])>> {
     Ok(records)
 }
 
-fn checksums<'a>(bytes: &[u8], strings: &'a [u8]) -> Result<Vec<&'a [u8]>> {
+pub(super) fn checksums<'a>(bytes: &[u8], strings: &'a [u8]) -> Result<Vec<&'a [u8]>> {
     let mut at = 0usize;
     let mut files = Vec::new();
     while at < bytes.len() {

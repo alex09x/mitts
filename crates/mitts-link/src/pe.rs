@@ -36,6 +36,11 @@ mod options;
 mod pdb_info;
 #[allow(
     dead_code,
+    reason = "PDB module streams are being integrated with debug output"
+)]
+mod pdb_module;
+#[allow(
+    dead_code,
     reason = "PDB string tables are being integrated with debug output"
 )]
 mod pdb_names;
