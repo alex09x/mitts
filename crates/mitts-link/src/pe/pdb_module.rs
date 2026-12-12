@@ -68,9 +68,8 @@ pub(super) fn build(
                 }
                 super::pdb_file_static::rewrite(&mut data, strings, names)?;
                 if let Err(error) = super::pdb_symbols::rewrite(&mut data, type_map, types) {
-                    return Err(
-                        super::pdb_symbols::diagnose(bytes, type_map, types)?.unwrap_or(error)
-                    );
+                    return Err(super::pdb_symbol_support::diagnose(bytes, type_map, types)?
+                        .unwrap_or(error));
                 }
                 symbols.extend(data);
             }
