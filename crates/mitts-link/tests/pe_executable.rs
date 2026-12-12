@@ -14,6 +14,40 @@ use std::fs;
 use std::process::Command;
 
 #[test]
+fn undefined_symbol_names_its_referencing_function() {
+    let temp = std::env::temp_dir().join(format!("mitts-pe-undefined-{}", std::process::id()));
+    fs::create_dir_all(&temp).unwrap();
+    let source = temp.join("entry.s");
+    let object = temp.join("entry.obj");
+    fs::write(
+        &source,
+        ".text\n.globl mainCRTStartup\nmainCRTStartup:\n call missing_function\n ret\n",
+    )
+    .unwrap();
+    let output = Command::new("clang")
+        .args(["--target=x86_64-pc-windows-msvc", "-c"])
+        .arg(source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let output = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .arg("--coff-x64")
+        .arg(format!("/out:{}", temp.join("test.exe").display()))
+        .arg(object)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("missing_function") && error.contains("mainCRTStartup"),
+        "{error}"
+    );
+    fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
 fn links_two_coff_objects_to_a_pe_executable() {
     let temp = std::env::temp_dir().join(format!("mitts-pe-test-{}", std::process::id()));
     fs::create_dir_all(&temp).unwrap();

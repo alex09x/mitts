@@ -103,7 +103,30 @@ pub(super) fn apply(
                     imports,
                     oid,
                     relocation.symbol,
-                )?;
+                )
+                .map_err(|error| {
+                    let owner = object
+                        .symbols
+                        .iter()
+                        .flatten()
+                        .filter(|symbol| {
+                            symbol.storage_class == 2
+                                && symbol.section == sid as i32 + 1
+                                && symbol.value <= relocation.offset
+                        })
+                        .max_by_key(|symbol| symbol.value);
+                    match owner {
+                        Some(symbol) => format!(
+                            "{error} (referenced by {} in {})",
+                            String::from_utf8_lossy(symbol.name),
+                            String::from_utf8_lossy(section.name)
+                        ),
+                        None => format!(
+                            "{error} (referenced in {})",
+                            String::from_utf8_lossy(section.name)
+                        ),
+                    }
+                })?;
                 let addend = if width == 8 {
                     i64::from_le_bytes(image[dest.clone()].try_into().unwrap()) as i128
                 } else if width == 2 {
