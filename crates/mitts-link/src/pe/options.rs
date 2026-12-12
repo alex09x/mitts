@@ -42,6 +42,7 @@ pub(super) fn directives(
     exports: &mut Vec<super::exports::Export>,
     aliases: &mut super::aliases::Aliases,
     merges: &mut Vec<super::merge::Rule>,
+    excluded: &mut Vec<String>,
 ) -> Result<Vec<OsString>> {
     let text = std::str::from_utf8(data).map_err(|_| "invalid COFF directive encoding")?;
     let mut libraries = Vec::new();
@@ -50,6 +51,19 @@ pub(super) fn directives(
         let lower = text.to_ascii_lowercase();
         if lower.starts_with("/defaultlib:") || lower.starts_with("-defaultlib:") {
             libraries.push(text[12..].into());
+        } else if lower.starts_with("/disallowlib:")
+            || lower.starts_with("-disallowlib:")
+            || lower.starts_with("/nodefaultlib:")
+            || lower.starts_with("-nodefaultlib:")
+        {
+            let name = text.split_once(':').unwrap().1;
+            if name.is_empty() {
+                return Err("empty COFF default-library exclusion".into());
+            }
+            let name = default_library_name(name);
+            if !excluded.contains(&name) {
+                excluded.push(name);
+            }
         } else if lower.starts_with("/include:") || lower.starts_with("-include:") {
             let name = &text.as_bytes()[9..];
             if name.is_empty() {

@@ -35,12 +35,12 @@ use crate::pe::image::ImageConfig;
 const HELP: &str = "Usage: mitts-link --coff-x64 [/entry:NAME] [/out:PATH] OBJECT...\nLinks AMD64 COFF objects into a Windows PE32+ executable.";
 
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
-    let options = options::Options::parse(args)?;
+    let mut options = options::Options::parse(args)?;
     if options.help {
         println!("{HELP}");
         return Ok(());
     }
-    let mut paths = options
+    let explicit_paths = options
         .inputs
         .iter()
         .map(|path| {
@@ -56,11 +56,8 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    for library in &options.default_libraries {
-        if options.default_library_enabled(library) {
-            paths.push(options.library(library)?);
-        }
-    }
+    let mut paths = explicit_paths.clone();
+    let mut default_libraries = options.default_libraries.clone();
     let mut forced = options.forced.clone();
     let mut exports = options.exports.clone();
     let mut aliases = options.aliases.clone();
@@ -85,7 +82,6 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             .collect::<Result<Vec<_>>>()?;
         let (objects, selected) =
             select::inputs(&inputs, &paths, options.entry.as_bytes(), &forced, &aliases)?;
-        let mut discovered = Vec::new();
         let mut versions = HashMap::new();
         let previous_forced = forced.len();
         let previous_exports = exports.len();
@@ -103,18 +99,24 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                     &mut exports,
                     &mut aliases,
                     &mut merges,
+                    &mut options.excluded_libraries,
                 )? {
-                    if !options.default_library_enabled(&library) {
-                        continue;
-                    }
-                    let path = options.library(&library)?;
-                    if !paths.contains(&path) && !discovered.contains(&path) {
-                        discovered.push(path);
+                    if !default_libraries.contains(&library) {
+                        default_libraries.push(library);
                     }
                 }
             }
         }
-        if discovered.is_empty()
+        let mut next_paths = explicit_paths.clone();
+        for library in &default_libraries {
+            if options.default_library_enabled(library) {
+                let path = options.library(library)?;
+                if !next_paths.contains(&path) {
+                    next_paths.push(path);
+                }
+            }
+        }
+        if next_paths == paths
             && previous_forced == forced.len()
             && previous_exports == exports.len()
             && previous_aliases == aliases.len()
@@ -204,6 +206,6 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             }
             return Ok(());
         }
-        paths.extend(discovered);
+        paths = next_paths;
     }
 }
