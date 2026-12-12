@@ -100,6 +100,34 @@ fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
         .output()
         .unwrap();
     if !output.status.success() {
+        let deps = real_target.join("release/deps");
+        if let Ok(entries) = fs::read_dir(deps) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("libring-") && name.ends_with(".rlib") {
+                    if let Ok(bytes) = fs::read(entry.path()) {
+                        let suffix = b"_LIMB_is_zero";
+                        let mut names = std::collections::BTreeSet::new();
+                        for (at, window) in bytes.windows(suffix.len()).enumerate() {
+                            if window != suffix {
+                                continue;
+                            }
+                            let start = bytes[..at]
+                                .iter()
+                                .rposition(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
+                                .map_or(0, |index| index + 1);
+                            if at - start <= 128 {
+                                names.insert(
+                                    String::from_utf8_lossy(&bytes[start..at + suffix.len()])
+                                        .into_owned(),
+                                );
+                            }
+                        }
+                        eprintln!("ring archive {name}: LIMB_is_zero symbol names: {names:?}");
+                    }
+                }
+            }
+        }
         // Compare the same project and cache with the system linker. This is
         // diagnostic only: the custom-linker failure still fails the test.
         let reference = Command::new(&mitts)
