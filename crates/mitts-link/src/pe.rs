@@ -69,6 +69,11 @@ mod pdb_type_merge;
     reason = "PDB type streams are being integrated with debug output"
 )]
 mod pdb_types;
+#[allow(
+    dead_code,
+    reason = "PDB writer still needs executable debug-directory integration"
+)]
+mod pdb_writer;
 mod placement;
 mod relocate;
 mod segments;
