@@ -99,9 +99,11 @@ fn a_watched_variable_from_config_env_makes_the_run_stale_when_it_changes() {
 
 #[test]
 fn watched_environment_round_trips_set_and_unset_values() {
-    let mut directives = BuildScriptDirectives::default();
-    directives.rerun_if_env_changed = vec!["SET".into(), "UNSET".into()];
-    directives.watched_env = Some([("SET".into(), "value".into())].into_iter().collect());
+    let mut directives = BuildScriptDirectives {
+        rerun_if_env_changed: vec!["SET".into(), "UNSET".into()],
+        watched_env: Some([("SET".into(), "value".into())].into_iter().collect()),
+        ..Default::default()
+    };
     let text = toml::to_string(&directives).unwrap();
     let restored: BuildScriptDirectives = toml::from_str(&text).unwrap();
     assert_eq!(restored.watched_env, directives.watched_env);
