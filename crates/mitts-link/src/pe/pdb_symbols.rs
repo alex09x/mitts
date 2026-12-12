@@ -54,11 +54,20 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
                     .get(record_index)
                     .ok_or("CodeView function item is out of range")?;
                 if !matches!(leaf, 0x1601 | 0x1602) {
-                    return Err(format!(
-                        "CodeView procedure item {id:#x} has leaf {leaf:#x} (type server: {})",
-                        map.first()
-                            .is_some_and(|entry| entry.space == Space::Server)
-                    ));
+                    static NOTED: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        eprintln!(
+                            "note: PDB contains a procedure without a translatable function type"
+                        );
+                    }
+                    body[24..28].copy_from_slice(&7u32.to_le_bytes()); // T_NOTTRANS
+                    let replacement = if kind == 0x1146 { 0x110fu16 } else { 0x1110u16 };
+                    record[..2].copy_from_slice(&replacement.to_le_bytes());
+                    at = start
+                        .checked_add(length)
+                        .ok_or("CodeView symbol offset overflows")?;
+                    continue;
                 }
                 let function_type = u32_at(definition, 4)?;
                 let destination = range(24, 4, body.len())?;
@@ -218,13 +227,14 @@ mod tests {
     }
 
     #[test]
-    fn procedure_reports_non_function_item_kind() {
+    fn procedure_with_non_function_item_is_marked_untranslated() {
         let mut record = vec![0; 32];
         record[..2].copy_from_slice(&30u16.to_le_bytes());
         record[2..4].copy_from_slice(&0x1147u16.to_le_bytes());
         record[28..32].copy_from_slice(&0x1000u32.to_le_bytes());
-        let error = rewrite(&mut record, &[], &[(0x1605, &[])]).unwrap_err();
-        assert!(error.contains("0x1000") && error.contains("0x1605"));
+        rewrite(&mut record, &[], &[(0x1605, &[])]).unwrap();
+        assert_eq!(u16::from_le_bytes(record[2..4].try_into().unwrap()), 0x1110);
+        assert_eq!(u32::from_le_bytes(record[28..32].try_into().unwrap()), 7);
     }
 
     #[test]
