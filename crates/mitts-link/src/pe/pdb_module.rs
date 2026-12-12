@@ -42,6 +42,7 @@ pub(super) fn build(
         match kind {
             0xf1 => {
                 let mut at = 0usize;
+                let mut data = Vec::new();
                 while at < bytes.len() {
                     let size = usize::from(u16_at(bytes, at)?);
                     if size < 2 {
@@ -51,11 +52,20 @@ pub(super) fn build(
                         .checked_add(2)
                         .ok_or("CodeView symbol offset overflows")?;
                     range(start, size, bytes.len())?;
-                    at = start
+                    let end = start
                         .checked_add(size)
                         .ok_or("CodeView symbol offset overflows")?;
+                    if u16_at(bytes, start)? == 0x1176 {
+                        static NOTED: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(false);
+                        if !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            eprintln!("note: PDB omits unsupported CodeView S_STATICLOCAL records");
+                        }
+                    } else {
+                        data.extend_from_slice(&bytes[at..end]);
+                    }
+                    at = end;
                 }
-                let mut data = bytes.to_vec();
                 super::pdb_symbols::rewrite(&mut data, type_map, types)?;
                 symbols.extend(data);
             }
@@ -115,6 +125,20 @@ mod tests {
         pe::{codeview, pdb_names},
     };
     use std::{collections::HashMap, fs, process::Command};
+
+    #[test]
+    fn omits_only_undocumented_static_local_records() {
+        let mut section = 4u32.to_le_bytes().to_vec();
+        section.extend_from_slice(&0xf1u32.to_le_bytes());
+        section.extend_from_slice(&10u32.to_le_bytes());
+        section.extend_from_slice(&[2, 0, 0x76, 0x11, 4, 0, 0x24, 0x11, 0, 0]);
+        section.extend_from_slice(&[0, 0]);
+        let module = build(&[&section], &HashMap::new(), &[], &[]).unwrap();
+        assert_eq!(module.symbol_bytes, 10);
+        assert_eq!(&module.bytes[4..10], &[4, 0, 0x24, 0x11, 0, 0]);
+        section[14] = 0x77;
+        assert!(build(&[&section], &HashMap::new(), &[], &[]).is_err());
+    }
 
     #[test]
     fn builds_module_stream_from_clang_codeview() {
