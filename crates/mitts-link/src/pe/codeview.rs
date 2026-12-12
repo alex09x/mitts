@@ -19,18 +19,19 @@ fn signature(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn symbols(bytes: &[u8]) -> Result<usize> {
+fn symbols(bytes: &[u8]) -> Result<Vec<(u32, &[u8])>> {
     signature(bytes)?;
     let mut at = 4usize;
-    let mut count = 0usize;
+    let mut sections = Vec::new();
     while at < bytes.len() {
+        let kind = u32_at(bytes, at)?;
         let length = usize::try_from(u32_at(
             bytes,
             at.checked_add(4).ok_or("CodeView offset overflows")?,
         )?)
         .map_err(|_| "CodeView subsection length overflows")?;
         let start = at.checked_add(8).ok_or("CodeView offset overflows")?;
-        range(start, length, bytes.len())?;
+        let data = &bytes[range(start, length, bytes.len())?];
         at = start
             .checked_add(length)
             .and_then(|end| end.checked_add(3))
@@ -39,43 +40,81 @@ fn symbols(bytes: &[u8]) -> Result<usize> {
         if at > bytes.len() {
             return Err("truncated CodeView subsection padding".into());
         }
-        count += 1;
+        sections.push((kind, data));
     }
-    Ok(count)
+    Ok(sections)
 }
 
-fn types(bytes: &[u8]) -> Result<usize> {
+fn types(bytes: &[u8]) -> Result<Vec<(u16, &[u8])>> {
     signature(bytes)?;
     let mut at = 4usize;
-    let mut count = 0usize;
+    let mut records = Vec::new();
     while at < bytes.len() {
         let length = usize::from(u16_at(bytes, at)?);
         if length < 2 {
             return Err("invalid CodeView type record length".into());
         }
         let start = at.checked_add(2).ok_or("CodeView offset overflows")?;
-        range(start, length, bytes.len())?;
+        let record = &bytes[range(start, length, bytes.len())?];
         at = start
             .checked_add(length)
             .ok_or("CodeView offset overflows")?;
-        count += 1;
+        records.push((u16_at(record, 0)?, &record[2..]));
     }
-    Ok(count)
+    Ok(records)
+}
+
+fn checksums<'a>(bytes: &[u8], strings: &'a [u8]) -> Result<Vec<&'a [u8]>> {
+    let mut at = 0usize;
+    let mut files = Vec::new();
+    while at < bytes.len() {
+        let header = &bytes[range(at, 6, bytes.len())?];
+        let name =
+            usize::try_from(u32_at(header, 0)?).map_err(|_| "CodeView string offset overflows")?;
+        let tail = strings
+            .get(name..)
+            .ok_or("invalid CodeView source filename offset")?;
+        let length = tail
+            .iter()
+            .position(|&byte| byte == 0)
+            .ok_or("unterminated CodeView source filename")?;
+        files.push(&tail[..length]);
+        let next = at
+            .checked_add(6)
+            .and_then(|n| n.checked_add(usize::from(header[4])))
+            .and_then(|n| n.checked_add(3))
+            .map(|n| n & !3)
+            .ok_or("CodeView checksum offset overflows")?;
+        if next > bytes.len() {
+            return Err("truncated CodeView checksum record".into());
+        }
+        at = next;
+    }
+    Ok(files)
 }
 
 pub(super) fn validate(objects: &[Object<'_>]) -> Result<()> {
-    for section in objects.iter().flat_map(|object| &object.sections) {
-        if section.data.is_empty() {
-            continue;
+    for object in objects {
+        let mut subsections = Vec::new();
+        for section in &object.sections {
+            if section.data.is_empty() {
+                continue;
+            }
+            match section.name {
+                b".debug$S" => subsections.extend(symbols(section.data)?),
+                b".debug$T" => {
+                    types(section.data)?;
+                }
+                _ => {}
+            }
         }
-        match section.name {
-            b".debug$S" => {
-                symbols(section.data)?;
-            }
-            b".debug$T" => {
-                types(section.data)?;
-            }
-            _ => {}
+        let strings = subsections
+            .iter()
+            .find(|(kind, _)| *kind == 0xf3)
+            .map(|(_, data)| *data);
+        for (_, data) in subsections.iter().filter(|(kind, _)| *kind == 0xf4) {
+            let strings = strings.ok_or("CodeView checksum table has no string table")?;
+            checksums(data, strings)?;
         }
     }
     Ok(())
@@ -83,7 +122,7 @@ pub(super) fn validate(objects: &[Object<'_>]) -> Result<()> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::{symbols, types};
+    use super::{checksums, symbols, types};
     use crate::coff::Object;
     use std::{fs, process::Command};
 
@@ -114,8 +153,16 @@ mod tests {
             .iter()
             .find(|section| section.name == b".debug$T")
             .unwrap();
-        assert!(symbols(symbols_section.data).unwrap() > 0);
-        assert!(types(types_section.data).unwrap() > 0);
+        let sections = symbols(symbols_section.data).unwrap();
+        assert!(!sections.is_empty());
+        assert!(!types(types_section.data).unwrap().is_empty());
+        let strings = sections.iter().find(|(kind, _)| *kind == 0xf3).unwrap().1;
+        let files = sections.iter().find(|(kind, _)| *kind == 0xf4).unwrap().1;
+        assert!(checksums(files, strings)
+            .unwrap()
+            .iter()
+            .any(|name| name.ends_with(b"sample.c")));
+        assert!(checksums(files, &[]).is_err());
         assert!(symbols(&symbols_section.data[..symbols_section.data.len() - 1]).is_err());
         assert!(types(&types_section.data[..types_section.data.len() - 1]).is_err());
         assert!(symbols(&[0, 0, 0, 0]).is_err());
