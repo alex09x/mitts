@@ -14,6 +14,9 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+#[path = "support/windows_mitts_link_dll.rs"]
+mod windows_mitts_link_dll;
+
 #[test]
 fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
     let temp = tempfile::tempdir().unwrap();
@@ -41,6 +44,7 @@ fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
         bin.join("mitts-link.exe"),
     )
     .unwrap();
+    windows_mitts_link_dll::check(&bin.join("mitts-link.exe"), root);
     let project = root.join("project");
     fs::create_dir_all(project.join("src")).unwrap();
     fs::write(
