@@ -87,3 +87,77 @@ fn debug_symbol_can_reference_the_image_base() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn debug_records_for_dead_sections_do_not_hide_live_symbols() {
+    let dir = std::env::temp_dir().join(format!("mitts-cv-dead-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("main.s");
+    let object = dir.join("main.obj");
+    fs::write(
+        &source,
+        r#"
+.text
+.globl mainCRTStartup
+mainCRTStartup: movl $42, %eax
+ret
+.section .text$dead,"xr",discard,dead_group
+.globl dead_group
+dead_group:
+.Ldead: ret
+.section .debug$T,"dr"
+.long 4
+.section .debug$S,"dr"
+.long 4
+.long 0xf1
+.long 40
+.short 18
+.short 0x110d
+.long 0x74
+.secrel32 .Ldead
+.secidx .Ldead
+.asciz "dead"
+.byte 0
+.short 18
+.short 0x110d
+.long 0x74
+.secrel32 mainCRTStartup
+.secidx mainCRTStartup
+.asciz "live"
+.byte 0
+"#,
+    )
+    .unwrap();
+    let output = Command::new("clang")
+        .args(["--target=x86_64-pc-windows-msvc", "-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let exe = dir.join("mitts.exe");
+    let output = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args([
+            "--coff-x64",
+            "/entry:mainCRTStartup",
+            "/nodefaultlib",
+            "/debug",
+            "/opt:ref",
+        ])
+        .arg(format!("/out:{}", exe.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let dump = Command::new("llvm-pdbutil")
+        .args(["dump", "--symbols"])
+        .arg(exe.with_extension("pdb"))
+        .output()
+        .unwrap();
+    assert!(dump.status.success(), "{dump:?}");
+    let text = String::from_utf8_lossy(&dump.stdout);
+    assert!(text.contains("`live`"), "{text}");
+    assert!(!text.contains("`dead`"), "{text}");
+    fs::remove_dir_all(dir).unwrap();
+}

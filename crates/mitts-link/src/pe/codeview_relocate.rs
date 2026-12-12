@@ -87,8 +87,26 @@ fn collect_impl(
             if owner != sid && !live[oid][owner] {
                 continue;
             }
+            let dead = section
+                .relocations
+                .iter()
+                .filter_map(|relocation| {
+                    let symbol = object.symbols.get(relocation.symbol)?.as_ref()?;
+                    let index = usize::try_from(symbol.section).ok()?.checked_sub(1)?;
+                    (symbol.storage_class != 2
+                        && placements[oid].get(index).is_some_and(Option::is_none))
+                    .then_some(relocation.offset as usize)
+                })
+                .collect::<Vec<_>>();
+            let removed = super::codeview_prune::plan(section.data, &dead)?;
             let mut bytes = section.data.to_vec();
             for relocation in &section.relocations {
+                if removed
+                    .iter()
+                    .any(|part| part.contains(&(relocation.offset as usize)))
+                {
+                    continue;
+                }
                 if relocation.kind == 0 {
                     continue;
                 }
@@ -152,7 +170,7 @@ fn collect_impl(
                     );
                 }
             }
-            result.push((oid, sid, bytes));
+            result.push((oid, sid, super::codeview_prune::apply(&bytes, &removed)?));
         }
     }
     Ok(result)

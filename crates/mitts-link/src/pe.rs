@@ -11,6 +11,7 @@
 mod aliases;
 mod archive;
 mod codeview;
+mod codeview_prune;
 mod codeview_relocate;
 mod comdat;
 mod config;
