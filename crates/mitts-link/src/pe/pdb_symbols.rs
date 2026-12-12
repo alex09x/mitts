@@ -51,6 +51,30 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
             0x110b | 0x1111 => patch(body, 4, Space::Type, map)?,
             0x114c => patch(body, 0, Space::Item, map)?,
             0x114d => patch(body, 8, Space::Item, map)?,
+            0x113d => {
+                let mut pos = 1;
+                loop {
+                    let tail = body
+                        .get(pos..)
+                        .ok_or("truncated CodeView environment block")?;
+                    let key = tail
+                        .iter()
+                        .position(|&byte| byte == 0)
+                        .ok_or("unterminated CodeView environment key")?;
+                    if key == 0 {
+                        break;
+                    }
+                    pos += key + 1;
+                    let tail = body
+                        .get(pos..)
+                        .ok_or("truncated CodeView environment block")?;
+                    let value = tail
+                        .iter()
+                        .position(|&byte| byte == 0)
+                        .ok_or("unterminated CodeView environment value")?;
+                    pos += value + 1;
+                }
+            }
             0x1105 => {
                 range(0, 7, body.len())?;
                 if !body[7..].contains(&0) {
@@ -122,6 +146,17 @@ mod tests {
         },
     };
     use std::{fs, process::Command};
+
+    #[test]
+    fn preserves_environment_block_and_rejects_missing_terminator() {
+        let mut record = vec![8, 0, 0x3d, 0x11, 0, b'k', 0, b'v', 0, 0];
+        let original = record.clone();
+        rewrite(&mut record, &[], &[]).unwrap();
+        assert_eq!(record, original);
+        record.pop();
+        record[0] = 7;
+        assert!(rewrite(&mut record, &[], &[]).is_err());
+    }
 
     #[test]
     fn rewrites_call_graph_item_indices_and_rejects_truncation() {
