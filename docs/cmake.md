@@ -1,0 +1,48 @@
+# CMake projects (experimental)
+
+`mitts cmake build` builds a CMake C/C++ project and keeps its compiles, static libraries,
+shared libraries and executables in the Mitts cache. It is an experiment: Linux only, and
+the command may change. The design and the plan are in
+[decisions/0003-cmake-adapter.md](decisions/0003-cmake-adapter.md).
+
+```sh
+mitts cmake build                                   # source ., build directory ./build
+mitts cmake build -S . -B build -- -DCMAKE_BUILD_TYPE=Release
+mitts cmake build -B build --target fmt -j 16
+mitts cmake build -v                                # commands, and why an edge ran uncached
+```
+
+## How it works
+
+1. The first build configures the project with `cmake -G Ninja` (arguments after `--` go
+   to that configure). Ninja does not need to be installed: without it, CMake's make program
+   is a small script in `build/.mitts/bin` that runs `mitts cmake ninja`, so configure checks
+   and `cmake --build build` also go through Mitts.
+2. Mitts reads `build.ninja` and runs the graph itself, as Ninja would.
+3. A compile, archive or link whose inputs did not change is skipped. Otherwise Mitts looks
+   up its key in the cache and restores the outputs, or runs the command and stores them.
+4. When a `CMakeLists.txt` changes, CMake's own rule configures again before the build.
+
+## What makes a cache key
+
+| Edge | Key |
+|---|---|
+| Compile | command, source, compiler (driver, `cc1`/`cc1plus`, `--version`), environment such as `CPATH`, and every header the compiler reported with `-MD` |
+| Static library | command, every object, the archiver |
+| Link | command, every object and library on the line (`-l` resolved as the linker would), the C runtime files and the linker |
+
+The key also contains the build directory, so for now a hit needs the same build directory
+path (another clone or directory builds again). Removing and recreating the build directory,
+switching branches back and forth, or reverting a change all restore from the cache.
+
+## What runs uncached
+
+Custom commands and code generators, compiles behind a launcher (`ccache`, `clang-tidy`),
+compiles with `-MMD`, links with pre- or post-build steps, commands with shell expansions or
+redirections, and PCH, C++20 modules and `dyndep`. Ninja's rules decide when they run: a
+missing output, a newer input, or a changed command. `-v` prints the reason per edge.
+
+## Not yet
+
+Windows and macOS, keys independent of the build directory, Mitts Link for C++ links,
+`cmake --install`, and CTest integration.

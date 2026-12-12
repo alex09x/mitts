@@ -1,0 +1,145 @@
+/*
+ * Mitts Build — Rust-first build and package tooling with shared artifact cache
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/mitts
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+//! Content hashes of files with a stat memo: a file whose size, modification time, inode
+//! and change time are the ones recorded keeps its recorded hash, so a no-op build reads
+//! nothing it already knows. The memo persists in the build directory's state file.
+
+use crate::core::hash::Sha256;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stamp {
+    pub len: u64,
+    pub mtime_ns: i128,
+    pub ctime_ns: i128,
+    pub ino: u64,
+}
+
+impl Stamp {
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        Some(Self::from_metadata(&meta))
+    }
+
+    #[cfg(unix)]
+    fn from_metadata(meta: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Stamp {
+            len: meta.len(),
+            mtime_ns: i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec()),
+            ctime_ns: i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
+            ino: meta.ino(),
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn from_metadata(meta: &std::fs::Metadata) -> Self {
+        let mtime_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as i128)
+            .unwrap_or(0);
+        Stamp {
+            len: meta.len(),
+            mtime_ns,
+            ctime_ns: mtime_ns,
+            ino: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Memo {
+    pub stamp: Stamp,
+    pub hash: String,
+}
+
+/// Thread-safe file hasher keyed by absolute path.
+#[derive(Debug, Default)]
+pub struct Hasher {
+    memo: Mutex<HashMap<PathBuf, Memo>>,
+}
+
+impl Hasher {
+    pub fn with_memo(memo: HashMap<PathBuf, Memo>) -> Self {
+        Hasher {
+            memo: Mutex::new(memo),
+        }
+    }
+
+    /// The content hash of `path`, or `None` when it is not a readable regular file.
+    pub fn hash(&self, path: &Path) -> Option<String> {
+        let stamp = Stamp::of(path)?;
+        if let Some(memo) = self.memo.lock().ok()?.get(path) {
+            if memo.stamp == stamp {
+                return Some(memo.hash.clone());
+            }
+        }
+        let hash = Sha256::digest_file(path).ok()?;
+        // Re-stat after reading: a file rewritten while hashed is not memoized.
+        if Stamp::of(path) == Some(stamp) && !recent(stamp) {
+            self.memo.lock().ok()?.insert(
+                path.to_path_buf(),
+                Memo {
+                    stamp,
+                    hash: hash.clone(),
+                },
+            );
+        }
+        Some(hash)
+    }
+
+    /// Forgets `path` (its content is about to change).
+    pub fn forget(&self, path: &Path) {
+        if let Ok(mut memo) = self.memo.lock() {
+            memo.remove(path);
+        }
+    }
+
+    pub fn into_memo(self) -> HashMap<PathBuf, Memo> {
+        self.memo.into_inner().unwrap_or_default()
+    }
+}
+
+/// Modified within the last two seconds: a second write in the same clock tick could leave
+/// the stamp unchanged, so such a file is hashed again next time rather than memoized.
+fn recent(stamp: Stamp) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as i128)
+        .unwrap_or(0);
+    now - stamp.mtime_ns < 2_000_000_000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Hasher;
+
+    #[test]
+    fn changed_content_changes_the_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.h");
+        std::fs::write(&file, "one").unwrap();
+        let hasher = Hasher::default();
+        let first = hasher.hash(&file).unwrap();
+        std::fs::write(&file, "two").unwrap();
+        assert_ne!(hasher.hash(&file).unwrap(), first);
+        assert!(hasher.hash(&dir.path().join("missing")).is_none());
+        assert!(hasher.hash(dir.path()).is_none());
+    }
+}
