@@ -193,6 +193,7 @@ pub fn resolve_unit_dependencies_with_manifests(
                         &unit.features,
                         is_test,
                         has_build_script,
+                        unit.for_host,
                         explicit_target,
                         start_dir,
                         &mut cfg_cache,

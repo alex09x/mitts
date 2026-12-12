@@ -218,6 +218,7 @@ fn any_active_manifest_dep<F>(
     dep_spec_or_name: &str,
     include_build: bool,
     is_test: bool,
+    for_host: bool,
     explicit_target: Option<&str>,
     start_dir: &Path,
     cfg_cache: &mut TargetCfgCache,
@@ -254,10 +255,15 @@ where
         return Ok(true);
     }
     for (target_spec, target) in &pkg_toml.target {
-        let is_target_incompat =
-            eval_target_cfg_incompat(target_spec, false, explicit_target, start_dir, cfg_cache)?;
         let is_host_incompat =
             eval_target_cfg_incompat(target_spec, true, explicit_target, start_dir, cfg_cache)?;
+        // A unit built for the host (a build dependency, a proc macro and what they pull in)
+        // takes its platform-specific dependencies by the host's cfg, as under Cargo (#283).
+        let is_target_incompat = if for_host {
+            is_host_incompat
+        } else {
+            eval_target_cfg_incompat(target_spec, false, explicit_target, start_dir, cfg_cache)?
+        };
         if !is_target_incompat && target.dependencies.iter().any(|(a, d)| check_dep(a, d)) {
             return Ok(true);
         }
@@ -302,6 +308,7 @@ pub fn has_active_dependency(
         unit_features,
         is_test,
         has_build_script,
+        false,
         explicit_target,
         start_dir,
         &mut cache,
@@ -316,6 +323,7 @@ pub fn has_active_dependency_cached(
     unit_features: &[String],
     is_test: bool,
     has_build_script: bool,
+    for_host: bool,
     explicit_target: Option<&str>,
     start_dir: &Path,
     cfg_cache: &mut TargetCfgCache,
@@ -325,6 +333,7 @@ pub fn has_active_dependency_cached(
         dep_name,
         has_build_script,
         is_test,
+        for_host,
         explicit_target,
         start_dir,
         cfg_cache,
@@ -401,6 +410,7 @@ pub fn is_declared_dependency_cached(
         dep_name,
         !build_disabled,
         is_test,
+        false,
         explicit_target,
         start_dir,
         cfg_cache,
