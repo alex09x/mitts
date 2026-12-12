@@ -11,6 +11,46 @@
 use crate::bytes::{range, u16_at, Result};
 use std::collections::BTreeSet;
 
+pub(super) fn diagnose(
+    bytes: &[u8],
+    map: &[super::pdb_type_merge::Index],
+    records: &[(u16, &[u8])],
+) -> Result<Option<String>> {
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let size = usize::from(u16_at(bytes, at)?);
+        if size < 2 {
+            return Err("invalid CodeView symbol record length".into());
+        }
+        let whole = range(at, size + 2, bytes.len())?;
+        let kind = u16_at(bytes, at + 2)?;
+        if kind != 0x1176 {
+            let mut record = bytes[whole.clone()].to_vec();
+            if let Err(error) = super::pdb_symbols::rewrite(&mut record, map, records) {
+                return Ok(Some(format!("{error} (symbol record {kind:#x})")));
+            }
+        }
+        at = whole.end;
+    }
+    Ok(None)
+}
+
+pub(super) fn patch_constant(body: &mut [u8], map: &[super::pdb_type_merge::Index]) -> Result<()> {
+    use super::pdb_type_merge::{patch, Space};
+    let index = crate::bytes::u32_at(body, 0)?;
+    if let Some(server) = map.first().filter(|entry| entry.space == Space::Server) {
+        if index >= 0x1000 && index - 0x1000 >= server.value {
+            static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("note: PDB contains a constant without a translatable type");
+            }
+            body[..4].copy_from_slice(&7u32.to_le_bytes()); // T_NOTTRANS
+            return Ok(());
+        }
+    }
+    patch(body, 0, Space::Type, map)
+}
+
 pub(super) fn collect(data: &[u8], unknown: &mut BTreeSet<u16>) -> Result<()> {
     let mut at = 0;
     while at < data.len() {
@@ -37,6 +77,46 @@ pub(super) fn collect(data: &[u8], unknown: &mut BTreeSet<u16>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn external_constant_outside_type_stream_is_not_translated() {
+        use super::super::pdb_type_merge::{Index, Space};
+        let map = [
+            Index {
+                space: Space::Server,
+                value: 1,
+            },
+            Index {
+                space: Space::Type,
+                value: 0x2000,
+            },
+            Index {
+                space: Space::Item,
+                value: 0x3000,
+            },
+        ];
+        let mut record = [6, 0, 7, 0x11, 1, 0x10, 0, 0];
+        super::super::pdb_symbols::rewrite(&mut record, &map, &[]).unwrap();
+        assert_eq!(u32::from_le_bytes(record[4..8].try_into().unwrap()), 7);
+        let mut valid = [6, 0, 7, 0x11, 0, 0x10, 0, 0];
+        super::super::pdb_symbols::rewrite(&mut valid, &map, &[]).unwrap();
+        assert_eq!(u32::from_le_bytes(valid[4..8].try_into().unwrap()), 0x2000);
+    }
+
+    #[test]
+    fn diagnoses_symbol_kind_on_type_stream_mismatch() {
+        use super::super::pdb_type_merge::{Index, Space};
+        let map = [Index {
+            space: Space::Item,
+            value: 0x2000,
+        }];
+        let bytes = [10, 0, 0x11, 0x11, 0, 0, 0, 0, 0, 0x10, 0, 0];
+        let error = super::diagnose(&bytes, &map, &[]).unwrap().unwrap();
+        assert!(
+            error.contains("0x1111") && error.contains("0x1000"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn reports_all_unknown_symbols_and_rejects_truncation() {
         let mut unknown = std::collections::BTreeSet::new();
