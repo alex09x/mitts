@@ -40,7 +40,7 @@ jobs:
         with:
           toolchain: 1.98.0
       # Setup Mitts (GitHub Marketplace) restores the dependencies the native job last saved.
-      - uses: alex09x/mitts@v0.5.21
+      - uses: alex09x/mitts@v0
         with:
           cache-key: driver
           cache-dir: ${{ runner.temp }}/mitts-build-cache
@@ -85,7 +85,7 @@ jobs:
           targets: wasm32-unknown-unknown
       # Setup Mitts (GitHub Marketplace): the latest stable release and the cache of the
       # driver's dependencies, saved at the end of this job (the isolated suite has its own).
-      - uses: alex09x/mitts@v0.5.21
+      - uses: alex09x/mitts@v0
         with:
           cache-key: driver
           cache-dir: ${{ runner.temp }}/mitts-ci-cache
@@ -157,7 +157,7 @@ jobs:
         working-directory: source
         run: git diff --exit-code -- Cargo.toml Cargo.lock
       # The driver and Clippy reuse what this run compiled on the next run of this OS.
-      - uses: alex09x/mitts/save@v0.5.21
+      - uses: alex09x/mitts/save@v0
         if: always()
   # The per-target isolation probe builds and runs every test target alone, which used to be
   # a 45 minute serial tail of the native job on Linux. Shards run in parallel with the full
@@ -198,7 +198,7 @@ jobs:
           components: rustfmt, clippy, llvm-tools-preview
           targets: wasm32-unknown-unknown
       # Restores the driver cache the native job of this OS saved; shards do not save.
-      - uses: alex09x/mitts@v0.5.21
+      - uses: alex09x/mitts@v0
         with:
           cache-key: driver
           cache-dir: ${{ runner.temp }}/mitts-ci-cache
