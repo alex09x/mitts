@@ -36,7 +36,7 @@ fn space(kind: u16) -> Result<Space> {
     }
 }
 
-fn patch(body: &mut [u8], at: usize, expected: Space, map: &[Index]) -> Result<()> {
+pub(super) fn patch(body: &mut [u8], at: usize, expected: Space, map: &[Index]) -> Result<()> {
     let old = u32_at(body, at)?;
     if old < 0x1000 {
         return Ok(());

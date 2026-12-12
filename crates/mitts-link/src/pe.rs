@@ -46,6 +46,11 @@ mod pdb_module;
 mod pdb_names;
 #[allow(
     dead_code,
+    reason = "PDB symbol rewriting is being integrated with debug output"
+)]
+mod pdb_symbols;
+#[allow(
+    dead_code,
     reason = "PDB type index merging is being integrated with debug output"
 )]
 mod pdb_type_merge;
