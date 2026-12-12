@@ -9,7 +9,7 @@
 
 use crate::bytes::Result;
 
-fn hash(name: &[u8]) -> u32 {
+pub(super) fn hash(name: &[u8]) -> u32 {
     let mut value = 0u32;
     let (chunks, remainder) = name.as_chunks::<4>();
     for &chunk in chunks {
@@ -95,7 +95,7 @@ pub(super) fn build(guid: [u8; 16], signature: u32, names: &[(&[u8], u32)]) -> R
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::build;
-    use crate::pe::msf;
+    use crate::pe::{msf, pdb_names};
     use std::{fs, process::Command};
 
     #[test]
@@ -196,6 +196,10 @@ mod tests {
             ],
         )
         .unwrap();
+        let (names, offsets) =
+            pdb_names::build(&[b"src/main.rs", b"dir/util.rs", b"src/main.rs"]).unwrap();
+        assert_eq!(offsets[0], offsets[2]);
+        streams[index("/names") as usize] = names;
         streams[1] = info;
         streams.push(b"first".to_vec());
         streams.push(b"second".to_vec());
@@ -223,6 +227,17 @@ mod tests {
             assert!(result.status.success(), "{result:?}");
             assert_eq!(fs::read(output).unwrap(), expected);
         }
+        let result = Command::new("llvm-pdbutil")
+            .args(["dump", "--string-table"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let listing = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            listing.contains("src/main.rs") && listing.contains("dir/util.rs"),
+            "{listing}"
+        );
         assert!(build([0; 16], 0, &[(b"a", 1), (b"a", 2)]).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
