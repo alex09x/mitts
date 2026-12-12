@@ -8,10 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use crate::bytes::Result;
 use std::path::{Path, PathBuf};
 use std::{collections::HashMap, ffi::OsString};
-
-use crate::bytes::Result;
 
 pub(super) struct Options {
     pub output: PathBuf,
@@ -100,7 +99,8 @@ pub(super) fn directives(
                     return Err(format!("conflicting COFF failifmismatch values for {name}"));
                 }
             }
-        } else {
+        // With CFG disabled, lld likewise accepts this directive without emitting a guard table.
+        } else if !lower.starts_with("/guardsym:") && !lower.starts_with("-guardsym:") {
             return Err(format!("unsupported COFF linker directive {text}"));
         }
     }

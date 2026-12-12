@@ -67,11 +67,25 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index]) -> Result<()> {
                 patch(bytes, at + 2, Space::Type, map)?;
                 at = string_end(bytes, at + 6)?;
             }
-            0x1404 => {
-                // LF_INDEX: padding and continuation type
+            0x1404 | 0x1409 => {
+                // LF_INDEX or LF_VFUNCTAB: padding and type
                 range(at, 6, bytes.len())?;
                 patch(bytes, at + 2, Space::Type, map)?;
                 at += 6;
+            }
+            0x150f => {
+                // LF_METHOD: overload count, method-list type and name
+                range(at, 6, bytes.len())?;
+                patch(bytes, at + 2, Space::Type, map)?;
+                at = string_end(bytes, at + 6)?;
+            }
+            0x1511 => {
+                // LF_ONEMETHOD: attributes, type, optional virtual offset and name
+                let attributes = u16_at(bytes, at)?;
+                patch(bytes, at + 2, Space::Type, map)?;
+                let kind = (attributes >> 2) & 7;
+                let offset = if matches!(kind, 4 | 6) { 10 } else { 6 };
+                at = string_end(bytes, at + offset)?;
             }
             _ => return Err(format!("unsupported CodeView field record {leaf:#x}")),
         }

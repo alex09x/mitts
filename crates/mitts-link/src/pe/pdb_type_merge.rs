@@ -29,8 +29,8 @@ pub(super) struct Merged {
 
 fn space(kind: u16) -> Result<Space> {
     match kind {
-        0x000e | 0x1001 | 0x1002 | 0x1008 | 0x1009 | 0x1201 | 0x1203 | 0x1205 | 0x1503 | 0x1504
-        | 0x1505 | 0x1506 | 0x1507 | 0x1519 => Ok(Space::Type),
+        0x000a | 0x000e | 0x1001 | 0x1002 | 0x1008 | 0x1009 | 0x1201 | 0x1203 | 0x1205 | 0x1206
+        | 0x1503 | 0x1504 | 0x1505 | 0x1506 | 0x1507 | 0x1519 => Ok(Space::Type),
         0x1601..=0x1607 => Ok(Space::Item),
         _ => Err(format!("unsupported CodeView type record {kind:#x}")),
     }
@@ -73,6 +73,10 @@ fn array(
 fn rewrite(kind: u16, body: &mut [u8], map: &[Index]) -> Result<()> {
     use Space::{Item, Type};
     match kind {
+        0x000a => {
+            let count = usize::from(u16_at(body, 0)?);
+            crate::bytes::range(2, count.div_ceil(2), body.len())?;
+        }
         0x000e => {
             u16_at(body, 0)?;
         }
@@ -98,6 +102,18 @@ fn rewrite(kind: u16, body: &mut [u8], map: &[Index]) -> Result<()> {
             array(body, 4, count, Type, map)?;
         }
         0x1203 => super::pdb_fields::rewrite(body, map)?,
+        0x1206 => {
+            let mut at = 0;
+            while at < body.len() {
+                let attributes = u16_at(body, at)?;
+                patch(body, at + 4, Type, map)?;
+                let kind = (attributes >> 2) & 7;
+                at += if matches!(kind, 4 | 6) { 12 } else { 8 };
+                if at > body.len() {
+                    return Err("truncated CodeView method list".into());
+                }
+            }
+        }
         0x1503 => {
             patch(body, 0, Type, map)?;
             patch(body, 4, Type, map)?;
@@ -179,7 +195,7 @@ pub(super) fn merge(modules: &[Vec<(u16, &[u8])>]) -> Result<Merged> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::{merge, rewrite, space, Space};
+    use super::{merge, rewrite, space, Index, Space};
     use crate::{
         coff::Object,
         pe::{codeview, pdb_types},
@@ -193,6 +209,62 @@ mod tests {
         rewrite(0x000e, &mut record, &[]).unwrap();
         assert_eq!(record, [1, 0]);
         assert!(rewrite(0x000e, &mut [1], &[]).is_err());
+    }
+
+    #[test]
+    fn codeview_method_list_remaps_types_and_preserves_virtual_offsets() {
+        let map = [
+            Index {
+                space: Space::Type,
+                value: 0x2000,
+            },
+            Index {
+                space: Space::Type,
+                value: 0x2001,
+            },
+        ];
+        let mut body = [
+            0, 0, 0, 0, 0, 0x10, 0, 0, 0x10, 0, 0, 0, 1, 0x10, 0, 0, 16, 0, 0, 0,
+        ];
+        assert!(matches!(space(0x1206).unwrap(), Space::Type));
+        rewrite(0x1206, &mut body, &map).unwrap();
+        assert_eq!(u32::from_le_bytes(body[4..8].try_into().unwrap()), 0x2000);
+        assert_eq!(u32::from_le_bytes(body[12..16].try_into().unwrap()), 0x2001);
+        assert_eq!(u32::from_le_bytes(body[16..20].try_into().unwrap()), 16);
+        assert!(rewrite(0x1206, &mut body[..19], &map).is_err());
+    }
+
+    #[test]
+    fn codeview_cpp_virtual_overloads_merge() {
+        let dir = std::env::temp_dir().join(format!("mitts-pdb-cpp-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("virtual.cc");
+        let object = dir.join("virtual.obj");
+        fs::write(&source, "struct A { virtual int f(int); virtual int f(double); virtual int g(); }; int A::f(int x) { return x; } int A::f(double) { return 1; } int A::g() { return 2; } extern \"C\" int mainCRTStartup() { A a; return a.g(); }").unwrap();
+        let result = Command::new("clang++")
+            .args([
+                "--target=x86_64-pc-windows-msvc",
+                "-g",
+                "-gcodeview",
+                "-O0",
+                "-c",
+            ])
+            .arg(source)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let bytes = fs::read(&object).unwrap();
+        let parsed = Object::parse(&bytes).unwrap();
+        let section = parsed
+            .sections
+            .iter()
+            .find(|section| section.name == b".debug$T")
+            .unwrap();
+        let records = codeview::types(section.data).unwrap();
+        merge(&[records]).unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

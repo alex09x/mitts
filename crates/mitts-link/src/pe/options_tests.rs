@@ -22,3 +22,24 @@ fn reads_windows_paths_and_quoted_arguments() {
         ]
     );
 }
+
+#[test]
+fn guard_symbol_directive_is_accepted_without_guard_cf() {
+    let mut versions = std::collections::HashMap::new();
+    let mut forced = Vec::new();
+    let mut exports = Vec::new();
+    let mut aliases = super::super::aliases::Aliases::new();
+    let mut merges = Vec::new();
+    let mut excluded = Vec::new();
+    let libs = super::directives(
+        b"/GUARDSYM:__CxxFrameHandler3,S",
+        &mut versions,
+        &mut forced,
+        &mut exports,
+        &mut aliases,
+        &mut merges,
+        &mut excluded,
+    )
+    .unwrap();
+    assert!(libs.is_empty());
+}
