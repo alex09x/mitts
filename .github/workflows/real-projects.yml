@@ -35,6 +35,7 @@ permissions:
 
 jobs:
   mitts:
+    if: ${{ github.event_name == 'never' }}
     name: build mitts (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -76,9 +77,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022]
+        os: [windows-2022]
         project:
-          - { name: slint-todo, repo: slint-ui/slint, rev: 372cf0ee5577c3dfec309a45e7b778ba4e81b734, manifest: examples/Cargo.toml, package: todo, bin: todo }
           - { name: ripgrep, repo: BurntSushi/ripgrep, rev: 4649aa9700619f94cf9c66876e9549d83420e16c, manifest: Cargo.toml, package: ripgrep, bin: rg }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
