@@ -116,6 +116,7 @@ mod placement;
 mod relocate;
 mod segments;
 mod select;
+mod stack;
 mod unwind;
 
 use std::collections::HashMap;
@@ -313,6 +314,10 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 headers::OPTIONAL + 68,
                 options.subsystem.to_le_bytes(),
             );
+            if let Some((reserve, commit)) = options.stack {
+                headers::put(&mut bytes, headers::OPTIONAL + 72, reserve.to_le_bytes());
+                headers::put(&mut bytes, headers::OPTIONAL + 80, commit.to_le_bytes());
+            }
             if let Some((major, minor)) = options.subsystem_version {
                 headers::put(&mut bytes, headers::OPTIONAL + 48, major.to_le_bytes());
                 headers::put(&mut bytes, headers::OPTIONAL + 50, minor.to_le_bytes());

@@ -31,6 +31,7 @@ pub(super) struct Options {
     pub import_library: Option<PathBuf>,
     pub subsystem: u16,
     pub subsystem_version: Option<(u16, u16)>,
+    pub stack: Option<(u64, u64)>,
     pub debug: bool,
     pub debug_options: super::pdb_options::DebugOptions,
     pub gc_sections: bool,
@@ -126,6 +127,7 @@ impl Options {
             import_library: None,
             subsystem: 3,
             subsystem_version: None,
+            stack: None,
             debug: false,
             debug_options: super::pdb_options::DebugOptions::default(),
             gc_sections: false,
@@ -188,6 +190,8 @@ impl Options {
                 let export = super::exports::Export::parse(&text[8..])?;
                 options.forced.push(export.symbol.clone());
                 options.exports.push(export);
+            } else if let Some(value) = lower.strip_prefix("/stack:") {
+                options.stack = Some(super::stack::parse(value)?);
             } else if let Some(value) = lower.strip_prefix("/subsystem:") {
                 let (name, version) = value
                     .split_once(',')
@@ -380,20 +384,5 @@ fn tokenize(text: &str) -> Result<Vec<OsString>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::tokenize;
-
-    #[test]
-    fn reads_windows_paths_and_quoted_arguments() {
-        let words =
-            tokenize(r#"/OUT:"C:\Program Files\app.exe" "C:\dir\file.obj" /NOLOGO"#).unwrap();
-        assert_eq!(
-            words,
-            [
-                r"/OUT:C:\Program Files\app.exe",
-                r"C:\dir\file.obj",
-                "/NOLOGO"
-            ]
-        );
-    }
-}
+#[path = "options_tests.rs"]
+mod tests;

@@ -29,8 +29,8 @@ pub(super) struct Merged {
 
 fn space(kind: u16) -> Result<Space> {
     match kind {
-        0x1001 | 0x1002 | 0x1008 | 0x1009 | 0x1201 | 0x1203 | 0x1205 | 0x1503 | 0x1504 | 0x1505
-        | 0x1506 | 0x1507 | 0x1519 => Ok(Space::Type),
+        0x000e | 0x1001 | 0x1002 | 0x1008 | 0x1009 | 0x1201 | 0x1203 | 0x1205 | 0x1503 | 0x1504
+        | 0x1505 | 0x1506 | 0x1507 | 0x1519 => Ok(Space::Type),
         0x1601..=0x1607 => Ok(Space::Item),
         _ => Err(format!("unsupported CodeView type record {kind:#x}")),
     }
@@ -73,6 +73,9 @@ fn array(
 fn rewrite(kind: u16, body: &mut [u8], map: &[Index]) -> Result<()> {
     use Space::{Item, Type};
     match kind {
+        0x000e => {
+            u16_at(body, 0)?;
+        }
         0x1001 | 0x1205 => patch(body, 0, Type, map)?,
         0x1002 => {
             patch(body, 0, Type, map)?;
@@ -176,12 +179,21 @@ pub(super) fn merge(modules: &[Vec<(u16, &[u8])>]) -> Result<Merged> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::{merge, Space};
+    use super::{merge, rewrite, space, Space};
     use crate::{
         coff::Object,
         pe::{codeview, pdb_types},
     };
     use std::{fs, process::Command};
+
+    #[test]
+    fn codeview_label_type_is_preserved_and_requires_its_mode() {
+        assert!(matches!(space(0x000e).unwrap(), Space::Type));
+        let mut record = [1, 0];
+        rewrite(0x000e, &mut record, &[]).unwrap();
+        assert_eq!(record, [1, 0]);
+        assert!(rewrite(0x000e, &mut [1], &[]).is_err());
+    }
 
     #[test]
     fn remaps_type_and_item_indices_from_two_clang_objects() {
