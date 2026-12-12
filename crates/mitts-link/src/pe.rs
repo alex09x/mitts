@@ -41,6 +41,11 @@ mod pdb_dbi;
 mod pdb_dbi_layout;
 #[allow(
     dead_code,
+    reason = "PE CodeView directory is being integrated with PDB output"
+)]
+mod pdb_debug;
+#[allow(
+    dead_code,
     reason = "PDB field records are not yet integrated into debug output"
 )]
 mod pdb_fields;
