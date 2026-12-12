@@ -29,8 +29,8 @@ pub(super) struct Merged {
 
 fn space(kind: u16) -> Result<Space> {
     match kind {
-        0x1001 | 0x1002 | 0x1008 | 0x1009 | 0x1201 | 0x1205 | 0x1503 | 0x1504 | 0x1505 | 0x1506
-        | 0x1507 | 0x1519 => Ok(Space::Type),
+        0x1001 | 0x1002 | 0x1008 | 0x1009 | 0x1201 | 0x1203 | 0x1205 | 0x1503 | 0x1504 | 0x1505
+        | 0x1506 | 0x1507 | 0x1519 => Ok(Space::Type),
         0x1601..=0x1605 => Ok(Space::Item),
         _ => Err(format!("unsupported CodeView type record {kind:#x}")),
     }
@@ -94,6 +94,7 @@ fn rewrite(kind: u16, body: &mut [u8], map: &[Index]) -> Result<()> {
             let count = u32_at(body, 0)? as usize;
             array(body, 4, count, Type, map)?;
         }
+        0x1203 => super::pdb_fields::rewrite(body, map)?,
         0x1503 => {
             patch(body, 0, Type, map)?;
             patch(body, 4, Type, map)?;
