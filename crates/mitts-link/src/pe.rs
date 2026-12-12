@@ -31,6 +31,11 @@ mod msf;
 mod options;
 #[allow(
     dead_code,
+    reason = "PDB attachment is being integrated with executable output"
+)]
+mod pdb_attach;
+#[allow(
+    dead_code,
     reason = "PDB DBI streams are being integrated with debug output"
 )]
 mod pdb_dbi;
