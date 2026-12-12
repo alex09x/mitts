@@ -88,6 +88,11 @@ mod pdb_publics;
 mod pdb_scope;
 #[allow(
     dead_code,
+    reason = "PDB injected sources are being integrated with debug output"
+)]
+mod pdb_source;
+#[allow(
+    dead_code,
     reason = "PDB symbol rewriting is being integrated with debug output"
 )]
 mod pdb_symbols;
