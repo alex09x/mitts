@@ -19,6 +19,7 @@ mod image;
 mod import_library;
 mod import_object;
 mod imports;
+mod merge;
 mod options;
 mod relocate;
 mod segments;
@@ -62,6 +63,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let mut forced = options.forced.clone();
     let mut exports = options.exports.clone();
     let mut aliases = options.aliases.clone();
+    let mut merges = options.merges.clone();
     if let Some(path) = &options.definition {
         let contents = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         for export in
@@ -99,6 +101,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                     &mut forced,
                     &mut exports,
                     &mut aliases,
+                    &mut merges,
                 )? {
                     if !options.default_library_enabled(&library) {
                         continue;
@@ -115,6 +118,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             && previous_exports == exports.len()
             && previous_aliases == aliases.len()
         {
+            merge::validate(&merges, &objects)?;
             if !options.dll && !exports.is_empty() {
                 return Err("PE exports currently require /DLL".into());
             }

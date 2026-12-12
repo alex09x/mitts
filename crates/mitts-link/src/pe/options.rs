@@ -23,6 +23,7 @@ pub(super) struct Options {
     pub no_default_libraries: bool,
     pub excluded_libraries: Vec<String>,
     pub aliases: super::aliases::Aliases,
+    pub merges: Vec<super::merge::Rule>,
     pub forced: Vec<Vec<u8>>,
     pub dll: bool,
     pub exports: Vec<super::exports::Export>,
@@ -40,6 +41,7 @@ pub(super) fn directives(
     forced: &mut Vec<Vec<u8>>,
     exports: &mut Vec<super::exports::Export>,
     aliases: &mut super::aliases::Aliases,
+    merges: &mut Vec<super::merge::Rule>,
 ) -> Result<Vec<OsString>> {
     let text = std::str::from_utf8(data).map_err(|_| "invalid COFF directive encoding")?;
     let mut libraries = Vec::new();
@@ -66,6 +68,8 @@ pub(super) fn directives(
             }
         } else if lower.starts_with("/alternatename:") || lower.starts_with("-alternatename:") {
             super::aliases::insert(aliases, &text[15..])?;
+        } else if lower.starts_with("/merge:") || lower.starts_with("-merge:") {
+            super::merge::insert(merges, &text[7..])?;
         } else if lower.starts_with("/failifmismatch:") || lower.starts_with("-failifmismatch:") {
             let (name, value) = text[16..]
                 .split_once('=')
@@ -98,6 +102,7 @@ impl Options {
             no_default_libraries: false,
             excluded_libraries: Vec::new(),
             aliases: super::aliases::Aliases::new(),
+            merges: Vec::new(),
             forced: Vec::new(),
             dll: false,
             exports: Vec::new(),
@@ -157,6 +162,8 @@ impl Options {
                 options.dll = true;
             } else if lower.starts_with("/alternatename:") {
                 super::aliases::insert(&mut options.aliases, &text[15..])?;
+            } else if lower.starts_with("/merge:") {
+                super::merge::insert(&mut options.merges, &text[7..])?;
             } else if lower == "/noentry" {
                 no_entry = true;
             } else if lower.starts_with("/def:") {
