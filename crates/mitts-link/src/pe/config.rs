@@ -19,5 +19,6 @@ pub struct ImageConfig<'a> {
 
 pub struct PdbOutput<'a> {
     pub path: &'a [u8],
+    pub sources: &'a [super::pdb_source::Source],
     pub result: &'a std::cell::RefCell<Option<Vec<u8>>>,
 }

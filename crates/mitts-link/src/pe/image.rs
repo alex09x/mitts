@@ -384,6 +384,7 @@ pub(super) fn link(
             segments: &layout.segments,
             live: &live,
             section_headers: &[],
+            sources: pdb.sources,
         };
         let data = super::pdb_attach::attach(&mut bytes, &input, pdb.path)?;
         *pdb.result.borrow_mut() = Some(data);

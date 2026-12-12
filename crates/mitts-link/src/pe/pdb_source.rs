@@ -107,7 +107,7 @@ pub(super) fn header(sources: &[Source], names: &HashMap<Vec<u8>, u32>) -> Resul
         table.extend(jam_crc(&source.data).to_le_bytes());
         table.extend(file_size.to_le_bytes());
         table.extend(original.to_le_bytes());
-        table.extend(0u32.to_le_bytes()); // empty object name
+        table.extend(1u32.to_le_bytes()); // empty object name in /names
         table.extend(normalized.to_le_bytes());
         table.extend([0u8; 12]); // compression, virtual flag, padding and reserved
     }

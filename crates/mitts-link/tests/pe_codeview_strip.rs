@@ -104,16 +104,61 @@ fn codeview_is_excluded_from_release_and_emitted_to_pdb_on_debug() {
         .unwrap();
     assert!(!result.status.success());
     assert!(!collision.exists());
-    let unsupported = dir.join("natvis.exe");
+    let natvis = dir.join("types.natvis");
+    let content = b"<AutoVisualizer><Type Name=\"Item\"/></AutoVisualizer>\n";
+    fs::write(&natvis, content).unwrap();
+    let second_natvis = dir.join("other.natvis");
+    let second_content = b"<AutoVisualizer><Type Name=\"Other\"/></AutoVisualizer>\n";
+    fs::write(&second_natvis, second_content).unwrap();
+    let natvis_exe = dir.join("natvis.exe");
     let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
-        .args(["--coff-x64", "/debug", "/natvis:fixture.natvis"])
-        .arg(format!("/out:{}", unsupported.display()))
+        .args(["--coff-x64", "/debug"])
+        .arg(format!("/natvis:{}", natvis.display()))
+        .arg(format!("/natvis:{}", natvis.display()))
+        .arg(format!("/natvis:{}", second_natvis.display()))
+        .arg(format!("/out:{}", natvis_exe.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let normalized = natvis
+        .to_str()
+        .unwrap()
+        .to_ascii_lowercase()
+        .replace('/', "\\");
+    let extracted = dir.join("extracted.natvis");
+    let result = Command::new("llvm-pdbutil")
+        .arg("export")
+        .arg(format!("--stream=/src/files/{normalized}"))
+        .arg(format!("--out={}", extracted.display()))
+        .arg(natvis_exe.with_extension("pdb"))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(extracted).unwrap(), content);
+    let normalized = second_natvis
+        .to_str()
+        .unwrap()
+        .to_ascii_lowercase()
+        .replace('/', "\\");
+    let extracted = dir.join("extracted-second.natvis");
+    let result = Command::new("llvm-pdbutil")
+        .arg("export")
+        .arg(format!("--stream=/src/files/{normalized}"))
+        .arg(format!("--out={}", extracted.display()))
+        .arg(natvis_exe.with_extension("pdb"))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read(extracted).unwrap(), second_content);
+    let missing_exe = dir.join("missing.exe");
+    let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/debug", "/natvis:missing-file.natvis"])
+        .arg(format!("/out:{}", missing_exe.display()))
         .arg(&object)
         .output()
         .unwrap();
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr)
-        .contains("/NATVIS PDB embedding is not yet supported"));
-    assert!(!unsupported.exists());
+    assert!(!missing_exe.exists());
     fs::remove_dir_all(dir).unwrap();
 }

@@ -23,6 +23,7 @@ pub(super) struct Input<'a, 'b> {
     pub segments: &'a [Segment],
     pub live: &'a [Vec<bool>],
     pub section_headers: &'a [u8],
+    pub sources: &'a [super::pdb_source::Source],
 }
 
 pub(super) struct Output {
@@ -181,6 +182,7 @@ pub(super) fn build(
         contributions: &contributions,
         section_headers: input.section_headers,
         publics: &publics,
+        injected: input.sources,
     };
     let provisional = pdb_writer::build_with_layout(&modules, [0; 16], &layout)?;
     let mut hash = blake3::Hasher::new();
@@ -253,6 +255,7 @@ mod tests {
             segments: &layout.segments,
             live: &live,
             section_headers: &headers,
+            sources: &[],
         };
         let result = build(&input, b"sample.pdb", b"linked image", 0x1234, 0x5678).unwrap();
         assert_eq!(&result.codeview[..4], b"RSDS");

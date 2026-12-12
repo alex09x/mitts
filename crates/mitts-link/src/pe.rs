@@ -281,7 +281,8 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 if let Some((library_path, _)) = &library {
                     pdb_options::distinct(&path, library_path)?;
                 }
-                Some((path, recorded))
+                let sources = options.debug_options.sources()?;
+                Some((path, recorded, sources))
             } else {
                 None
             };
@@ -297,10 +298,13 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                     aliases: &aliases,
                     merges: &merges,
                     debug: options.debug,
-                    pdb: pdb.as_ref().map(|(_, recorded)| config::PdbOutput {
-                        path: recorded.as_bytes(),
-                        result: &pdb_result,
-                    }),
+                    pdb: pdb
+                        .as_ref()
+                        .map(|(_, recorded, sources)| config::PdbOutput {
+                            path: recorded.as_bytes(),
+                            sources,
+                            result: &pdb_result,
+                        }),
                 },
             )?;
             headers::put(
@@ -312,7 +316,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 headers::put(&mut bytes, headers::OPTIONAL + 48, major.to_le_bytes());
                 headers::put(&mut bytes, headers::OPTIONAL + 50, minor.to_le_bytes());
             }
-            if let Some((path, _)) = pdb {
+            if let Some((path, _, _)) = pdb {
                 let contents = pdb_result
                     .into_inner()
                     .ok_or("PDB output was not generated")?;

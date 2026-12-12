@@ -172,6 +172,7 @@ mod tests {
                 debug: true,
                 pdb: Some(crate::pe::config::PdbOutput {
                     path: b"sample.pdb",
+                    sources: &[],
                     result: &pdb,
                 }),
             },
@@ -241,6 +242,7 @@ mod tests {
             segments: &layout.segments,
             live: &live,
             section_headers: &[],
+            sources: &[],
         };
         let before = image.clone();
         assert!(attach(&mut image, &input, b"bad\0path").is_err());

@@ -53,9 +53,6 @@ impl DebugOptions {
     }
 
     pub fn paths(&self, output: &Path) -> Result<(PathBuf, String)> {
-        if !self.natvis.is_empty() {
-            return Err("/NATVIS PDB embedding is not yet supported".into());
-        }
         let pdb = self
             .output
             .clone()
@@ -75,6 +72,26 @@ impl DebugOptions {
             return Err("invalid PDB debug path".into());
         }
         Ok((pdb, recorded))
+    }
+
+    pub fn sources(&self) -> Result<Vec<super::pdb_source::Source>> {
+        let mut sources: Vec<super::pdb_source::Source> = Vec::new();
+        for path in &self.natvis {
+            let name = path.to_str().ok_or("Natvis path is not valid UTF-8")?;
+            let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let source = super::pdb_source::Source::new(name.to_owned(), data)?;
+            if let Some(previous) = sources
+                .iter()
+                .find(|old| old.normalized == source.normalized)
+            {
+                if previous.data != source.data {
+                    return Err("conflicting Natvis paths normalize to the same name".into());
+                }
+            } else {
+                sources.push(source);
+            }
+        }
+        Ok(sources)
     }
 }
 
