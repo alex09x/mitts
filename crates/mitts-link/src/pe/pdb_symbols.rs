@@ -70,6 +70,9 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
             0x114c => patch(body, 0, Space::Item, map)?,
             0x114d => patch(body, 8, Space::Item, map)?,
             0x1139 => patch(body, 8, Space::Type, map)?,
+            0x113a => {
+                range(0, 8, body.len())?;
+            }
             0x113d => {
                 let mut pos = 1;
                 loop {
@@ -217,6 +220,17 @@ mod tests {
         record.pop();
         record[0] = 13;
         assert!(rewrite(&mut record, &map, &[]).is_err());
+    }
+
+    #[test]
+    fn frame_cookie_is_preserved_and_requires_all_fields() {
+        let mut record = vec![10, 0, 0x3a, 0x11, 1, 2, 3, 4, 5, 6, 7, 8];
+        let original = record.clone();
+        rewrite(&mut record, &[], &[]).unwrap();
+        assert_eq!(record, original);
+        record.pop();
+        record[0] = 9;
+        assert!(rewrite(&mut record, &[], &[]).is_err());
     }
 
     #[test]

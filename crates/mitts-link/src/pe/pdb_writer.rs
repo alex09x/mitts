@@ -83,6 +83,7 @@ fn assemble(
     let mut records = Vec::new();
     let mut sources = Vec::new();
     let mut all_sources = Vec::new();
+    let mut unsupported_symbols = std::collections::BTreeSet::new();
     for (input, server) in inputs.iter().zip(&servers) {
         let module_records = if let Some(server) = server {
             let mut module = vec![(0xfffe, server.marker.as_slice())];
@@ -110,6 +111,9 @@ fn assemble(
         for section in &input.symbols {
             subsections.extend(codeview::symbols(section)?);
         }
+        for (_, data) in subsections.iter().filter(|(kind, _)| *kind == 0xf1) {
+            super::pdb_symbol_support::collect(data, &mut unsupported_symbols)?;
+        }
         let strings = subsections
             .iter()
             .filter(|(kind, _)| *kind == 0xf3)
@@ -131,6 +135,14 @@ fn assemble(
             }
         }
         sources.push(files);
+    }
+    if !unsupported_symbols.is_empty() {
+        let kinds = unsupported_symbols
+            .iter()
+            .map(|kind| format!("{kind:#x}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!("unsupported CodeView symbol records: {kinds}"));
     }
     let injected = layout.map_or(&[][..], |layout| layout.injected);
     for source in injected {
