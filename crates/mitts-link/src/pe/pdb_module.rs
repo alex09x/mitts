@@ -17,8 +17,13 @@ pub(super) struct Module {
     pub c13_bytes: u32,
 }
 
-// Inputs must already have address relocations and type indices remapped.
-pub(super) fn build(sections: &[&[u8]], names: &HashMap<Vec<u8>, u32>) -> Result<Module> {
+// Inputs must already have their address relocations applied.
+pub(super) fn build(
+    sections: &[&[u8]],
+    names: &HashMap<Vec<u8>, u32>,
+    type_map: &[super::pdb_type_merge::Index],
+    types: &[(u16, &[u8])],
+) -> Result<Module> {
     let mut subsections = Vec::new();
     for section in sections {
         subsections.extend(codeview::symbols(section)?);
@@ -50,7 +55,9 @@ pub(super) fn build(sections: &[&[u8]], names: &HashMap<Vec<u8>, u32>) -> Result
                         .checked_add(size)
                         .ok_or("CodeView symbol offset overflows")?;
                 }
-                symbols.extend(bytes);
+                let mut data = bytes.to_vec();
+                super::pdb_symbols::rewrite(&mut data, type_map, types)?;
+                symbols.extend(data);
             }
             0xf3 => {} // Object-local strings are replaced by the PDB /names stream.
             0xf2 | 0xf4 | 0xf6 => {
@@ -70,6 +77,8 @@ pub(super) fn build(sections: &[&[u8]], names: &HashMap<Vec<u8>, u32>) -> Result
                             .map(|n| n & !3)
                             .ok_or("CodeView checksum offset overflows")?;
                     }
+                } else if kind == 0xf6 {
+                    super::pdb_symbols::rewrite_inlinees(&mut data, type_map)?;
                 }
                 c13.extend(kind.to_le_bytes());
                 c13.extend(
@@ -150,14 +159,26 @@ mod tests {
             .zip(offsets)
             .map(|(name, offset)| (name.to_vec(), offset))
             .collect::<HashMap<_, _>>();
-        let module = build(&sections, &names).unwrap();
+        let type_section = object
+            .sections
+            .iter()
+            .find(|s| s.name == b".debug$T")
+            .unwrap();
+        let types = codeview::types(type_section.data).unwrap();
+        let merged = super::super::pdb_type_merge::merge(&[types.clone(), types.clone()]).unwrap();
+        let module = build(&sections, &names, &merged.maps[1], &types).unwrap();
         assert_eq!(&module.bytes[..4], &4u32.to_le_bytes());
         assert!(module.symbol_bytes > 4 && module.c13_bytes > 0);
+        let build_info = types.iter().position(|(kind, _)| *kind == 0x1603).unwrap();
+        let expected = merged.maps[1][build_info].value.to_le_bytes();
+        assert!(module.bytes[4..module.symbol_bytes as usize]
+            .windows(6)
+            .any(|record| record[..2] == 0x114cu16.to_le_bytes() && record[2..] == expected));
         assert_eq!(
             module.bytes.len(),
             (module.symbol_bytes + module.c13_bytes + 4) as usize
         );
-        assert!(build(&sections, &HashMap::new()).is_err());
+        assert!(build(&sections, &HashMap::new(), &merged.maps[1], &types).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }
