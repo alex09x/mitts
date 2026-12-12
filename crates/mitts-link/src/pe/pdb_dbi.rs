@@ -30,7 +30,10 @@ pub(super) fn build_with_layout(
     let count = u16::try_from(modules.len()).map_err(|_| "too many PDB modules")?;
     let mut module_info = Vec::new();
     let mut source_count = 0usize;
-    for module in modules {
+    if !layout.first_contributions.is_empty() && layout.first_contributions.len() != modules.len() {
+        return Err("PDB module contribution count does not match modules".into());
+    }
+    for (index, module) in modules.iter().enumerate() {
         if module.name.contains('\0')
             || module.object.contains('\0')
             || module.sources.iter().any(|name| name.contains('\0'))
@@ -42,7 +45,14 @@ pub(super) fn build_with_layout(
         source_count = source_count
             .checked_add(module.sources.len())
             .ok_or("PDB source file count overflows")?;
-        module_info.extend([0u8; 32]);
+        module_info.extend(0u32.to_le_bytes());
+        module_info.extend(
+            layout
+                .first_contributions
+                .get(index)
+                .and_then(|part| *part)
+                .unwrap_or([0u8; 28]),
+        );
         module_info.extend(0u16.to_le_bytes());
         module_info.extend(module.stream.to_le_bytes());
         module_info.extend(module.symbol_bytes.to_le_bytes());
@@ -240,7 +250,7 @@ mod tests {
         let path = dir.join("result.pdb");
         fs::write(&path, pdb).unwrap();
         let output = Command::new("llvm-pdbutil")
-            .args(["dump", "--modules"])
+            .args(["dump", "--modules", "--section-contribs"])
             .arg(&path)
             .output()
             .unwrap();
@@ -251,6 +261,10 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("mitts-object.obj"));
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains("SC[???]"),
+            "{output:?}"
+        );
         let sections = Command::new("llvm-pdbutil")
             .args([
                 "dump",

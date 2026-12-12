@@ -28,6 +28,7 @@ pub(super) struct Layout {
     pub contributions: Vec<u8>,
     pub section_map: Vec<u8>,
     pub debug_headers: Vec<u8>,
+    pub first_contributions: Vec<Option<[u8; 28]>>,
     pub publics: Option<u16>,
     pub symbols: Option<u16>,
 }
@@ -40,6 +41,9 @@ pub(super) fn build(
 ) -> Result<Layout> {
     if headers_stream == u16::MAX {
         return Err("invalid PDB section header stream".into());
+    }
+    if modules > usize::from(u16::MAX) {
+        return Err("too many PDB modules".into());
     }
     let count = u16::try_from(
         sections
@@ -60,6 +64,7 @@ pub(super) fn build(
     }
     entry(&mut section_map, 0x208, count, u32::MAX);
     let mut data = Vec::new();
+    let mut first_contributions = vec![None; modules];
     if !contributions.is_empty() {
         data.extend(0xf12eba2du32.to_le_bytes());
         for part in contributions {
@@ -78,6 +83,7 @@ pub(super) fn build(
             {
                 return Err("invalid PDB section contribution".into());
             }
+            let start = data.len();
             data.extend(part.section.to_le_bytes());
             data.extend(0u16.to_le_bytes());
             data.extend(part.offset.to_le_bytes());
@@ -86,6 +92,10 @@ pub(super) fn build(
             data.extend(part.module.to_le_bytes());
             data.extend(0u16.to_le_bytes());
             data.extend(0u64.to_le_bytes());
+            if first_contributions[usize::from(part.module)].is_none() {
+                first_contributions[usize::from(part.module)] =
+                    Some(data[start..start + 28].try_into().unwrap());
+            }
         }
     }
     let mut debug_headers = Vec::new();
@@ -96,6 +106,7 @@ pub(super) fn build(
         contributions: data,
         section_map,
         debug_headers,
+        first_contributions,
         publics: None,
         symbols: None,
     })
