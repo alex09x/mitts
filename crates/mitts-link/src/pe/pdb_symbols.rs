@@ -7,7 +7,8 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use super::pdb_type_merge::{patch, Index, Space};
+use super::pdb_symbol_support::patch_symbol as patch;
+use super::pdb_type_merge::{Index, Space};
 
 use crate::bytes::{range, u16_at, u32_at, Result};
 
@@ -77,8 +78,7 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
                 let replacement = if kind == 0x1146 { 0x110fu16 } else { 0x1110u16 };
                 record[..2].copy_from_slice(&replacement.to_le_bytes());
             }
-            0x1107 => super::pdb_symbol_support::patch_constant(body, map)?,
-            0x1106 | 0x1108 | 0x110c | 0x110d | 0x1112 | 0x1113 | 0x113e => {
+            0x1106 | 0x1107 | 0x1108 | 0x110c | 0x110d | 0x1112 | 0x1113 | 0x113e => {
                 patch(body, 0, Space::Type, map)?
             }
             0x110b | 0x1111 => patch(body, 4, Space::Type, map)?,
