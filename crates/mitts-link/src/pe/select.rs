@@ -21,6 +21,7 @@ pub(super) fn inputs<'a>(
     paths: &[PathBuf],
     entry: &[u8],
     forced: &[Vec<u8>],
+    aliases: &super::aliases::Aliases,
 ) -> Result<(Vec<Object<'a>>, Vec<Import<'a>>)> {
     let mut objects = Vec::new();
     let mut pending = Vec::new();
@@ -112,6 +113,33 @@ pub(super) fn inputs<'a>(
             .flat_map(|candidates| candidates.iter().copied())
             .filter(|&candidate| pending[candidate].is_some())
             .min();
+        let selected = if selected.is_some() {
+            selected
+        } else {
+            let mut fallback = None;
+            for name in &needed {
+                if let Some(target) = super::aliases::resolve(aliases, name, |candidate| {
+                    defined.contains(candidate)
+                        || index.get(candidate).is_some_and(|indices| {
+                            indices.iter().any(|&index| pending[index].is_some())
+                        })
+                })? {
+                    if defined.contains(target) {
+                        continue;
+                    }
+                    if let Some(candidate) = index.get(target).and_then(|indices| {
+                        indices
+                            .iter()
+                            .copied()
+                            .find(|&index| pending[index].is_some())
+                    }) {
+                        fallback =
+                            Some(fallback.map_or(candidate, |old: usize| old.min(candidate)));
+                    }
+                }
+            }
+            fallback
+        };
         match selected.map(|selected| pending[selected].take().unwrap()) {
             Some(Member::Object(data)) => objects.push(Object::parse(data)?),
             Some(Member::Import(import)) => imports.push(import),

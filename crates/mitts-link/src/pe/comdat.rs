@@ -121,6 +121,8 @@ pub(super) fn garbage_collect(
     selected: &mut [Vec<bool>],
     entry: &[u8],
     forced: &[Vec<u8>],
+    aliases: &super::aliases::Aliases,
+    imports: Option<&super::imports::Table<'_>>,
 ) -> Result<()> {
     let mut definitions = HashMap::<&[u8], (usize, usize)>::new();
     let mut reachable = objects
@@ -143,6 +145,7 @@ pub(super) fn garbage_collect(
             }
         }
     }
+    super::aliases::add_definitions(aliases, &mut definitions, imports)?;
     if !entry.is_empty() {
         let entry = definitions
             .get(entry)

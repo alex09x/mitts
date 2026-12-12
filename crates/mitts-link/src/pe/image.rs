@@ -41,10 +41,11 @@ pub(super) fn link(
     gc_sections: bool,
     forced: &[Vec<u8>],
     dll: Option<&super::exports::Table>,
+    aliases: &super::aliases::Aliases,
 ) -> Result<Vec<u8>> {
     let mut live = comdat::select(objects)?;
     if gc_sections {
-        comdat::garbage_collect(objects, &mut live, entry, forced)?;
+        comdat::garbage_collect(objects, &mut live, entry, forced, aliases, Some(imports))?;
     }
     let has_tls = objects.iter().enumerate().any(|(oid, object)| {
         object.sections.iter().enumerate().any(|(sid, section)| {
@@ -196,22 +197,8 @@ pub(super) fn link(
     if file > 512 * 1024 * 1024 {
         return Err("PE output exceeds 512 MiB".into());
     }
-    let mut definitions = HashMap::<&[u8], (usize, usize)>::new();
-    for (oid, object) in objects.iter().enumerate() {
-        for (sid, symbol) in object.symbols.iter().enumerate() {
-            let Some(symbol) = symbol else { continue };
-            if symbol.storage_class == 2
-                && symbol.section > 0
-                && live[oid][(symbol.section - 1) as usize]
-                && definitions.insert(symbol.name, (oid, sid)).is_some()
-            {
-                return Err(format!(
-                    "duplicate COFF symbol {}",
-                    String::from_utf8_lossy(symbol.name)
-                ));
-            }
-        }
-    }
+    let mut definitions = super::entry::definitions(objects, &live)?;
+    super::aliases::add_definitions(aliases, &mut definitions, Some(imports))?;
     let entry_rva = if entry.is_empty() {
         0
     } else {
@@ -376,6 +363,7 @@ pub(super) fn link(
         put(&mut bytes, optional + 156, place.size.to_le_bytes());
         bytes[place.file..place.file + base_relocations.len()].copy_from_slice(&base_relocations);
     }
+    super::aliases::add_imports(aliases, &definitions, &mut imported)?;
     relocate::apply(
         &mut bytes,
         objects,

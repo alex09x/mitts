@@ -26,6 +26,16 @@ struct Group<'a> {
 }
 
 impl<'a> Table<'a> {
+    pub fn contains(&self, name: &[u8]) -> bool {
+        self.groups
+            .iter()
+            .flat_map(|group| &group.members)
+            .any(|import| {
+                (import.code && import.symbol == name)
+                    || name.strip_prefix(b"__imp_") == Some(import.symbol)
+            })
+    }
+
     pub fn new(imports: Vec<Import<'a>>) -> Result<Self> {
         let mut groups = Vec::<Group<'a>>::new();
         for import in imports {

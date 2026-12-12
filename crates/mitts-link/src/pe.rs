@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+mod aliases;
 mod archive;
 mod comdat;
 mod definition;
@@ -60,6 +61,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     }
     let mut forced = options.forced.clone();
     let mut exports = options.exports.clone();
+    let mut aliases = options.aliases.clone();
     if let Some(path) = &options.definition {
         let contents = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         for export in
@@ -79,20 +81,25 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             .map(|path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display())))
             .collect::<Result<Vec<_>>>()?;
         let (objects, selected) =
-            select::inputs(&inputs, &paths, options.entry.as_bytes(), &forced)?;
+            select::inputs(&inputs, &paths, options.entry.as_bytes(), &forced, &aliases)?;
         let mut discovered = Vec::new();
         let mut versions = HashMap::new();
         let previous_forced = forced.len();
         let previous_exports = exports.len();
+        let previous_aliases = aliases.len();
         for object in &objects {
             for section in object
                 .sections
                 .iter()
                 .filter(|section| section.name == b".drectve")
             {
-                for library in
-                    options::directives(section.data, &mut versions, &mut forced, &mut exports)?
-                {
+                for library in options::directives(
+                    section.data,
+                    &mut versions,
+                    &mut forced,
+                    &mut exports,
+                    &mut aliases,
+                )? {
                     if !options.default_library_enabled(&library) {
                         continue;
                     }
@@ -106,27 +113,30 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         if discovered.is_empty()
             && previous_forced == forced.len()
             && previous_exports == exports.len()
+            && previous_aliases == aliases.len()
         {
             if !options.dll && !exports.is_empty() {
                 return Err("PE exports currently require /DLL".into());
             }
             for name in &forced {
-                let defined = objects.iter().any(|object| {
-                    object.symbols.iter().flatten().any(|symbol| {
-                        symbol.storage_class == 2
-                            && symbol.section > 0
-                            && symbol.name == name.as_slice()
-                    })
-                }) || selected.iter().any(|import| {
-                    (import.code && import.symbol == name.as_slice())
-                        || name.strip_prefix(b"__imp_") == Some(import.symbol)
-                }) || (name.as_slice() == b"_tls_index"
-                    && objects.iter().any(|object| {
-                        object.sections.iter().any(|section| {
-                            section.name == b".tls" || section.name.starts_with(b".tls$")
+                let defined = |candidate: &[u8]| {
+                    objects.iter().any(|object| {
+                        object.symbols.iter().flatten().any(|symbol| {
+                            symbol.storage_class == 2
+                                && symbol.section > 0
+                                && symbol.name == candidate
                         })
-                    }));
-                if !defined {
+                    }) || selected.iter().any(|import| {
+                        (import.code && import.symbol == candidate)
+                            || candidate.strip_prefix(b"__imp_") == Some(import.symbol)
+                    }) || (candidate == b"_tls_index"
+                        && objects.iter().any(|object| {
+                            object.sections.iter().any(|section| {
+                                section.name == b".tls" || section.name.starts_with(b".tls$")
+                            })
+                        }))
+                };
+                if aliases::resolve(&aliases, name, defined)?.is_none() {
                     return Err(format!(
                         "unresolved COFF /INCLUDE symbol {}",
                         String::from_utf8_lossy(name)
@@ -168,6 +178,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 options.gc_sections,
                 &forced,
                 dll.as_ref(),
+                &aliases,
             )?;
             headers::put(
                 &mut bytes,

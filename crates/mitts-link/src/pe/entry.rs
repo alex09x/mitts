@@ -13,6 +13,29 @@ use super::{
     image::{Placement, EXECUTE},
     Result,
 };
+
+pub(super) fn definitions<'a>(
+    objects: &[Object<'a>],
+    live: &[Vec<bool>],
+) -> Result<HashMap<&'a [u8], (usize, usize)>> {
+    let mut definitions = HashMap::new();
+    for (oid, object) in objects.iter().enumerate() {
+        for (sid, symbol) in object.symbols.iter().enumerate() {
+            let Some(symbol) = symbol else { continue };
+            if symbol.storage_class == 2
+                && symbol.section > 0
+                && live[oid][(symbol.section - 1) as usize]
+                && definitions.insert(symbol.name, (oid, sid)).is_some()
+            {
+                return Err(format!(
+                    "duplicate COFF symbol {}",
+                    String::from_utf8_lossy(symbol.name)
+                ));
+            }
+        }
+    }
+    Ok(definitions)
+}
 use crate::coff::Object;
 
 pub(super) fn resolve(
