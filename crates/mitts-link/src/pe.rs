@@ -51,6 +51,11 @@ mod pdb_debug;
 mod pdb_fields;
 #[allow(
     dead_code,
+    reason = "PDB image assembly is being integrated with executable output"
+)]
+mod pdb_image;
+#[allow(
+    dead_code,
     reason = "PDB stream serialization is being integrated with debug output"
 )]
 mod pdb_info;
