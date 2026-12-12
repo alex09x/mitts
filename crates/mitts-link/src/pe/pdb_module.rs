@@ -67,7 +67,11 @@ pub(super) fn build(
                     at = end;
                 }
                 super::pdb_file_static::rewrite(&mut data, strings, names)?;
-                super::pdb_symbols::rewrite(&mut data, type_map, types)?;
+                if let Err(error) = super::pdb_symbols::rewrite(&mut data, type_map, types) {
+                    return Err(
+                        super::pdb_symbols::diagnose(bytes, type_map, types)?.unwrap_or(error)
+                    );
+                }
                 symbols.extend(data);
             }
             0xf3 => {} // Object-local strings are replaced by the PDB /names stream.
