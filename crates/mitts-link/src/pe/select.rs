@@ -40,7 +40,9 @@ pub(super) fn inputs<'a>(
     loop {
         let mut defined = HashSet::new();
         let mut needed = HashSet::new();
-        needed.insert(entry.to_vec());
+        if !entry.is_empty() {
+            needed.insert(entry.to_vec());
+        }
         needed.extend(forced.iter().cloned());
         for object in &objects {
             if object

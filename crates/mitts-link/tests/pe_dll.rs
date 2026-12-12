@@ -40,7 +40,7 @@ fn loads_an_exported_dll_function() {
         .args(["--coff-x64", "/dll", "/entry:DllMain", "/opt:ref"])
         .arg(format!("/def:{}", export_def.display()))
         .arg(format!("/out:{}", dll.display()))
-        .arg(dll_obj)
+        .arg(&dll_obj)
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
@@ -62,6 +62,21 @@ fn loads_an_exported_dll_function() {
         .arg(format!("/out:{}", exe.display()))
         .arg(main)
         .arg(lib)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let result = Command::new("wine")
+        .arg(&exe)
+        .current_dir(&root)
+        .env("WINEDEBUG", "-all")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(84), "{result:?}");
+    let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/dll", "/noentry", "/opt:ref"])
+        .arg(format!("/def:{}", export_def.display()))
+        .arg(format!("/out:{}", dll.display()))
+        .arg(dll_obj)
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");

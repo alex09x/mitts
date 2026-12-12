@@ -97,6 +97,7 @@ impl Options {
         let mut expanded = Vec::new();
         let mut debug = false;
         let mut entry_set = false;
+        let mut no_entry = false;
         expand(args, &mut files, &mut expanded)?;
         for arg in expanded {
             let text = arg.to_str().ok_or("COFF arguments must be UTF-8")?;
@@ -126,6 +127,8 @@ impl Options {
                 options.forced.push(name.to_vec());
             } else if lower == "/dll" {
                 options.dll = true;
+            } else if lower == "/noentry" {
+                no_entry = true;
             } else if lower.starts_with("/def:") {
                 if text.len() == 5 || options.definition.is_some() {
                     return Err("/DEF requires one non-empty definition file".into());
@@ -163,10 +166,13 @@ impl Options {
         if !options.dll && (!options.exports.is_empty() || options.definition.is_some()) {
             return Err("PE exports currently require /DLL".into());
         }
-        if options.dll && !entry_set {
-            options.entry = "DllMainCRTStartup".into();
+        if no_entry && (!options.dll || entry_set) {
+            return Err("/NOENTRY requires /DLL and cannot be combined with /ENTRY".into());
         }
-        if !options.help && (options.entry.is_empty() || options.inputs.is_empty()) {
+        if options.dll && !entry_set {
+            options.entry = if no_entry { "" } else { "DllMainCRTStartup" }.into();
+        }
+        if !options.help && ((!no_entry && options.entry.is_empty()) || options.inputs.is_empty()) {
             return Err("COFF linking requires an entry symbol and input objects".into());
         }
         Ok(options)

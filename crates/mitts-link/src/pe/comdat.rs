@@ -143,11 +143,13 @@ pub(super) fn garbage_collect(
             }
         }
     }
-    let entry = definitions
-        .get(entry)
-        .copied()
-        .ok_or("missing COFF entry symbol")?;
-    queue.push_back(entry);
+    if !entry.is_empty() {
+        let entry = definitions
+            .get(entry)
+            .copied()
+            .ok_or("missing COFF entry symbol")?;
+        queue.push_back(entry);
+    }
     for name in forced {
         if let Some(&section) = definitions.get(name.as_slice()) {
             queue.push_back(section);

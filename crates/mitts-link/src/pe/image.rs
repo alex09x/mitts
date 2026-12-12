@@ -212,7 +212,11 @@ pub(super) fn link(
             }
         }
     }
-    let entry_rva = super::entry::resolve(entry, &definitions, objects, &placements)?;
+    let entry_rva = if entry.is_empty() {
+        0
+    } else {
+        super::entry::resolve(entry, &definitions, objects, &placements)?
+    };
     let mut bytes = vec![0; file as usize];
     headers::initialize(
         &mut bytes,
