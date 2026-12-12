@@ -93,6 +93,28 @@ fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
     let output = success(output);
     assert!(String::from_utf8_lossy(&output.stdout).contains("Windows Mitts Link: 42"));
     windows_mitts_link_debug::check(&debug_target.join("release/windows-link-test.exe"));
+    let repeat = Command::new(&mitts)
+        .current_dir(&project)
+        .args(["run", "-v", "--release", "--linker=mitts", "--cache-dir"])
+        .arg(&cache)
+        .arg("--target-dir")
+        .arg(&debug_target)
+        .env("MITTS_FAST_LOCK", "1")
+        .env("RUSTFLAGS", "-C debuginfo=1")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .output()
+        .unwrap();
+    let repeat = success(repeat);
+    let log = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&repeat.stdout),
+        String::from_utf8_lossy(&repeat.stderr)
+    );
+    assert!(
+        log.contains("[mitts::compile] package=windows-link-test"),
+        "{log}"
+    );
+    assert!(!log.contains("fast_lock=1"), "{log}");
 
     // Exercise a real multi-dependency project after the small diagnostic fixture.
     let source = Path::new(env!("CARGO_MANIFEST_DIR"));

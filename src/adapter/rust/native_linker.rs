@@ -247,6 +247,14 @@ pub(super) fn applies(unit: &PlannedCompilationUnit) -> bool {
         )
 }
 
+pub(super) fn untracked_windows_link_inputs(
+    windows: bool,
+    enabled: bool,
+    unit: &PlannedCompilationUnit,
+) -> bool {
+    windows && enabled && applies(unit)
+}
+
 pub(super) fn validate_build(
     opt: &RustBuildOptions,
     toolchain: &ToolchainInfo,
@@ -332,7 +340,7 @@ pub(super) fn check_conflicts(
 
 #[cfg(test)]
 mod tests {
-    use super::check_conflicts;
+    use super::{check_conflicts, untracked_windows_link_inputs};
 
     #[test]
     fn link_arg_is_one_argument_even_with_spaces() {
@@ -340,5 +348,27 @@ mod tests {
         assert!(check_conflicts(None, &direct, &[]).is_ok());
         let split = ["link-args=archive.a @flags".to_owned()];
         assert!(check_conflicts(None, &split, &[]).is_err());
+    }
+
+    #[test]
+    fn windows_linked_units_with_external_inputs_are_uncached() {
+        let bin = super::PlannedCompilationUnit {
+            kind: "bin".into(),
+            ..Default::default()
+        };
+        let lib = super::PlannedCompilationUnit {
+            kind: "lib".into(),
+            ..Default::default()
+        };
+        let host = super::PlannedCompilationUnit {
+            kind: "bin".into(),
+            for_host: true,
+            ..Default::default()
+        };
+        assert!(untracked_windows_link_inputs(true, true, &bin));
+        assert!(!untracked_windows_link_inputs(false, true, &bin));
+        assert!(!untracked_windows_link_inputs(true, false, &bin));
+        assert!(!untracked_windows_link_inputs(true, true, &lib));
+        assert!(!untracked_windows_link_inputs(true, true, &host));
     }
 }

@@ -72,6 +72,7 @@ mod pdb_info;
     reason = "PDB module streams are being integrated with debug output"
 )]
 mod pdb_module;
+mod pdb_msf_read;
 #[allow(
     dead_code,
     reason = "PDB string tables are being integrated with debug output"

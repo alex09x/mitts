@@ -28,12 +28,30 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
             0x110f | 0x1110 => patch(body, 24, Space::Type, map)?,
             0x1146 | 0x1147 => {
                 let id = u32_at(body, 24)?;
+                if id == 0 {
+                    // T_NOTYPE carries no function signature; keep the sentinel in the PDB.
+                    let replacement = if kind == 0x1146 { 0x110fu16 } else { 0x1110u16 };
+                    record[..2].copy_from_slice(&replacement.to_le_bytes());
+                    at = start
+                        .checked_add(length)
+                        .ok_or("CodeView symbol offset overflows")?;
+                    continue;
+                }
                 let local = id
                     .checked_sub(0x1000)
                     .ok_or_else(|| format!("invalid CodeView function item index {id:#x}"))?
                     as usize;
+                let record_index = if let Some(marker) =
+                    map.first().filter(|entry| entry.space == Space::Server)
+                {
+                    local
+                        .checked_add(1 + marker.value as usize)
+                        .ok_or("CodeView function item index overflows")?
+                } else {
+                    local
+                };
                 let (leaf, definition) = records
-                    .get(local)
+                    .get(record_index)
                     .ok_or("CodeView function item is out of range")?;
                 if !matches!(leaf, 0x1601 | 0x1602) {
                     return Err("CodeView procedure does not reference a function item".into());
@@ -171,6 +189,16 @@ mod tests {
         assert_eq!(record, original);
         record[6] = b'x';
         assert!(rewrite(&mut record, &[], &[]).is_err());
+    }
+
+    #[test]
+    fn procedure_without_type_preserves_no_type_sentinel() {
+        let mut record = vec![0; 32];
+        record[..2].copy_from_slice(&30u16.to_le_bytes());
+        record[2..4].copy_from_slice(&0x1147u16.to_le_bytes());
+        rewrite(&mut record, &[], &[]).unwrap();
+        assert_eq!(u16::from_le_bytes(record[2..4].try_into().unwrap()), 0x1110);
+        assert_eq!(u32::from_le_bytes(record[28..32].try_into().unwrap()), 0);
     }
 
     #[test]

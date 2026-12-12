@@ -49,14 +49,63 @@ fn assemble(
     guid: [u8; 16],
     layout: Option<&ImageLayout<'_>>,
 ) -> Result<Vec<u8>> {
+    let mut servers = Vec::with_capacity(inputs.len());
+    let mut loaded = std::collections::HashMap::new();
+    for input in inputs {
+        let records = match input.types {
+            Some(types) => codeview::types(types)?,
+            None => Vec::new(),
+        };
+        if records.iter().any(|(kind, _)| *kind == 0xfffe) {
+            return Err("unsupported CodeView type record 0xfffe".into());
+        }
+        let server = if let Some(&(0x1515, body)) = records.first() {
+            if records.len() != 1 {
+                return Err("mixed CodeView type-server records are unsupported".into());
+            }
+            let identity = body
+                .get(..20)
+                .ok_or("truncated CodeView type-server record")?
+                .to_vec();
+            let server = if let Some(server) = loaded.get(&identity) {
+                std::sync::Arc::clone(server)
+            } else {
+                let server = std::sync::Arc::new(super::pdb_type_server::load(body)?);
+                loaded.insert(identity, std::sync::Arc::clone(&server));
+                server
+            };
+            Some(server)
+        } else {
+            None
+        };
+        servers.push(server);
+    }
     let mut records = Vec::new();
     let mut sources = Vec::new();
     let mut all_sources = Vec::new();
-    for input in inputs {
-        records.push(match input.types {
-            Some(types) => codeview::types(types)?,
-            None => Vec::new(),
-        });
+    for (input, server) in inputs.iter().zip(&servers) {
+        let module_records = if let Some(server) = server {
+            let mut module = vec![(0xfffe, server.marker.as_slice())];
+            module.extend(
+                server
+                    .types
+                    .iter()
+                    .map(|(kind, body)| (*kind, body.as_slice())),
+            );
+            module.extend(
+                server
+                    .items
+                    .iter()
+                    .map(|(kind, body)| (*kind, body.as_slice())),
+            );
+            module
+        } else {
+            match input.types {
+                Some(types) => codeview::types(types)?,
+                None => Vec::new(),
+            }
+        };
+        records.push(module_records);
         let mut subsections = Vec::new();
         for section in &input.symbols {
             subsections.extend(codeview::symbols(section)?);
