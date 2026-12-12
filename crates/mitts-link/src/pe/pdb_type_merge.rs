@@ -30,7 +30,7 @@ pub(super) struct Merged {
 fn space(kind: u16) -> Result<Space> {
     match kind {
         0x000a | 0x000e | 0x1001 | 0x1002 | 0x1008 | 0x1009 | 0x1201 | 0x1203 | 0x1205 | 0x1206
-        | 0x1503 | 0x1504 | 0x1505 | 0x1506 | 0x1507 | 0x1519 => Ok(Space::Type),
+        | 0x1503 | 0x1504 | 0x1505 | 0x1506 | 0x1507 | 0x1519 | 0x151d => Ok(Space::Type),
         0x1601..=0x1607 => Ok(Space::Item),
         _ => Err(format!("unsupported CodeView type record {kind:#x}")),
     }
@@ -128,6 +128,15 @@ fn rewrite(kind: u16, body: &mut [u8], map: &[Index]) -> Result<()> {
             patch(body, 4, Type, map)?;
             patch(body, 8, Type, map)?;
         }
+        0x151d => {
+            patch(body, 0, Type, map)?;
+            patch(body, 4, Type, map)?;
+            let names = u32_at(body, 12)? as usize;
+            let bytes = crate::bytes::range(16, names, body.len())?;
+            if names == 0 || body[bytes.end - 1] != 0 {
+                return Err("invalid CodeView virtual table names".into());
+            }
+        }
         0x1601 => {
             patch(body, 0, Item, map)?;
             patch(body, 4, Type, map)?;
@@ -209,6 +218,30 @@ mod tests {
         rewrite(0x000e, &mut record, &[]).unwrap();
         assert_eq!(record, [1, 0]);
         assert!(rewrite(0x000e, &mut [1], &[]).is_err());
+    }
+
+    #[test]
+    fn codeview_virtual_function_table_remaps_types_and_validates_names() {
+        let map = [
+            Index {
+                space: Space::Type,
+                value: 0x2000,
+            },
+            Index {
+                space: Space::Type,
+                value: 0x2001,
+            },
+        ];
+        let mut body = [
+            0, 0x10, 0, 0, 1, 0x10, 0, 0, 8, 0, 0, 0, 2, 0, 0, 0, b'A', 0,
+        ];
+        assert!(matches!(space(0x151d).unwrap(), Space::Type));
+        rewrite(0x151d, &mut body, &map).unwrap();
+        assert_eq!(u32::from_le_bytes(body[0..4].try_into().unwrap()), 0x2000);
+        assert_eq!(u32::from_le_bytes(body[4..8].try_into().unwrap()), 0x2001);
+        body[..8].fill(0);
+        body[17] = b'X';
+        assert!(rewrite(0x151d, &mut body, &map).is_err());
     }
 
     #[test]
