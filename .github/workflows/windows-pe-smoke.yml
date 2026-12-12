@@ -120,3 +120,10 @@ jobs:
             Write-Host "Linked program returned $($process.ExitCode)"
             if ($process.ExitCode -ne 45) { throw "Unexpected exit code from $linker output" }
           }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: windows-pe-reference-outputs
+          path: ${{ runner.temp }}/pe-smoke/*-test.exe
+          if-no-files-found: ignore
+          retention-days: 7
