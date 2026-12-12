@@ -14,4 +14,10 @@ pub struct ImageConfig<'a> {
     pub aliases: &'a super::aliases::Aliases,
     pub merges: &'a [super::merge::Rule],
     pub debug: bool,
+    pub pdb: Option<PdbOutput<'a>>,
+}
+
+pub struct PdbOutput<'a> {
+    pub path: &'a [u8],
+    pub result: &'a std::cell::RefCell<Option<Vec<u8>>>,
 }

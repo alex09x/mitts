@@ -19,6 +19,7 @@ mod entry;
 mod exports;
 mod headers;
 mod image;
+mod image_relocations;
 mod import_library;
 mod import_object;
 mod imports;
@@ -274,6 +275,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                     aliases: &aliases,
                     merges: &merges,
                     debug: options.debug,
+                    pdb: None,
                 },
             )?;
             if options.debug {

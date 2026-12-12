@@ -73,7 +73,14 @@ pub(super) fn link(
         return Err("PE output requires between 1 and 96 loadable sections".into());
     }
     let section_headers = 0x80 + 4 + 20 + 240;
-    let header_size = align((section_headers + sections * 40) as u32, FILE_ALIGN)?;
+    let reserved_sections = sections + usize::from(config.pdb.is_some());
+    if reserved_sections > 96 {
+        return Err("PE output cannot reserve a debug section beyond 96 sections".into());
+    }
+    let header_size = align(
+        (section_headers + reserved_sections * 40) as u32,
+        FILE_ALIGN,
+    )?;
     let layout = segments::place(objects, &groups, header_size)?;
     let placements = layout.placements;
     let mut file = layout.file_end;
@@ -173,29 +180,8 @@ pub(super) fn link(
     if config.dll.is_some() {
         super::exports::make_relocatable(&mut base_relocations);
     }
-    let relocation_section = if !base_relocations.is_empty() {
-        let size =
-            u32::try_from(base_relocations.len()).map_err(|_| "PE relocation table overflows")?;
-        let place = Placement {
-            rva: virtual_address,
-            file: file as usize,
-            size,
-            raw_size: align(size, FILE_ALIGN)?,
-            section: 0,
-        };
-        file = file
-            .checked_add(place.raw_size)
-            .ok_or("PE file size overflows")?;
-        virtual_address = align(
-            virtual_address
-                .checked_add(size)
-                .ok_or("PE virtual address overflows")?,
-            VIRTUAL_ALIGN,
-        )?;
-        Some(place)
-    } else {
-        None
-    };
+    let relocation_section =
+        super::image_relocations::place(&base_relocations, &mut file, &mut virtual_address)?;
     if file > 512 * 1024 * 1024 {
         return Err("PE output exceeds 512 MiB".into());
     }
@@ -388,6 +374,19 @@ pub(super) fn link(
     )?;
     if let Some(place) = exception_table {
         unwind::write(&mut bytes, objects, &placements, place)?;
+    }
+    if let Some(pdb) = config.pdb {
+        let input = super::pdb_image::Input {
+            objects,
+            placements: &placements,
+            definitions: &definitions,
+            imports: &imported,
+            segments: &layout.segments,
+            live: &live,
+            section_headers: &[],
+        };
+        let data = super::pdb_attach::attach(&mut bytes, &input, pdb.path)?;
+        *pdb.result.borrow_mut() = Some(data);
     }
     Ok(bytes)
 }

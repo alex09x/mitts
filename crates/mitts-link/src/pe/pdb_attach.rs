@@ -140,6 +140,59 @@ mod tests {
     use std::{collections::HashMap, fs, process::Command};
 
     #[test]
+    fn image_pipeline_reserves_header_space_for_pdb_section() {
+        let dir = std::env::temp_dir().join(format!("mitts-pdb-reserve-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("input.s");
+        let object = dir.join("input.obj");
+        fs::write(&source, ".text\n.globl mainCRTStartup\nmainCRTStartup:\n movl $42, %eax\n ret\n.data\n.byte 1\n.section .rdata,\"dr\"\n.byte 2\n.section .debug$S,\"dr\"\n.long 4\n").unwrap();
+        let output = Command::new("clang")
+            .args(["--target=x86_64-pc-windows-msvc", "-c"])
+            .arg(source)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let raw = fs::read(object).unwrap();
+        let objects = [Object::parse(&raw).unwrap()];
+        let imports = imports::Table::new(Vec::new()).unwrap();
+        let aliases = HashMap::new();
+        let pdb = std::cell::RefCell::new(None);
+        let image = pe_image::link(
+            &objects,
+            b"mainCRTStartup",
+            &imports,
+            ImageConfig {
+                gc_sections: false,
+                forced: &[],
+                dll: None,
+                aliases: &aliases,
+                merges: &[],
+                debug: true,
+                pdb: Some(crate::pe::config::PdbOutput {
+                    path: b"sample.pdb",
+                    result: &pdb,
+                }),
+            },
+        )
+        .unwrap();
+        let pe = u32_at(&image, 0x3c).unwrap() as usize;
+        assert_eq!(u16_at(&image, pe + 4 + 2).unwrap(), 4);
+        assert_eq!(u32_at(&image, pe + 4 + 20 + 60).unwrap(), 1024);
+        assert!(pdb.borrow().as_ref().is_some_and(|pdb| !pdb.is_empty()));
+        let executable = dir.join("test.exe");
+        fs::write(&executable, image).unwrap();
+        let output = Command::new("wine")
+            .arg(executable)
+            .env("WINEDEBUG", "-all")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(42), "{output:?}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn executable_and_pdb_agree_and_run() {
         let dir = std::env::temp_dir().join(format!("mitts-pdb-attach-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -169,6 +222,7 @@ mod tests {
                 aliases: &aliases,
                 merges: &[],
                 debug: false,
+                pdb: None,
             },
         )
         .unwrap();
