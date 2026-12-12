@@ -25,12 +25,6 @@ pub(super) fn diagnose(
         if kind != 0x1176 {
             let mut record = bytes[whole.clone()].to_vec();
             if let Err(error) = rewrite(&mut record, map, records) {
-                if kind == 0x1107 && map.first().is_some_and(|i| i.space == Space::Server) {
-                    let old = u32_at(&record, 4)?;
-                    let position = old.checked_sub(0x1000).map(|i| i as usize + 1);
-                    let leaf = position.and_then(|i| records.get(i)).map(|r| r.0);
-                    return Ok(Some(format!("{error} (symbol record {kind:#x}, server types {}, indexed leaf {leaf:?})", map[0].value)));
-                }
                 return Ok(Some(format!("{error} (symbol record {kind:#x})")));
             }
         }
