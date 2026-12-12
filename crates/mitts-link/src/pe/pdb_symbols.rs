@@ -69,6 +69,7 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
             0x110b | 0x1111 => patch(body, 4, Space::Type, map)?,
             0x114c => patch(body, 0, Space::Item, map)?,
             0x114d => patch(body, 8, Space::Item, map)?,
+            0x1139 => patch(body, 8, Space::Type, map)?,
             0x113d => {
                 let mut pos = 1;
                 loop {
@@ -199,6 +200,23 @@ mod tests {
         rewrite(&mut record, &[], &[]).unwrap();
         assert_eq!(u16::from_le_bytes(record[2..4].try_into().unwrap()), 0x1110);
         assert_eq!(u32::from_le_bytes(record[28..32].try_into().unwrap()), 0);
+    }
+
+    #[test]
+    fn call_site_remaps_its_type_and_rejects_truncation() {
+        let map = [super::Index {
+            space: Space::Type,
+            value: 0x2000,
+        }];
+        let mut record = vec![14, 0, 0x39, 0x11, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0x10, 0, 0];
+        rewrite(&mut record, &map, &[]).unwrap();
+        assert_eq!(
+            u32::from_le_bytes(record[12..16].try_into().unwrap()),
+            0x2000
+        );
+        record.pop();
+        record[0] = 13;
+        assert!(rewrite(&mut record, &map, &[]).is_err());
     }
 
     #[test]
