@@ -10,7 +10,8 @@ on:
   push:
     # Mitts release tags (v0.4.0). The VS Code extension has no tags of its own: release.yml
     # starts vscode-extension.yml on the same release tag.
-    tags: ['v[0-9]*']
+    # Not the moving major tag (v0) that Setup Mitts users pin.
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
   workflow_dispatch:
     inputs:
       tag:
