@@ -8,6 +8,10 @@
  */
 
 #[cfg(target_os = "linux")]
+#[path = "../../../tests/support/windows_mitts_link_debug.rs"]
+mod windows_mitts_link_debug;
+
+#[cfg(target_os = "linux")]
 #[test]
 fn codeview_is_excluded_from_release_and_emitted_to_pdb_on_debug() {
     use std::{fs, process::Command};
@@ -52,6 +56,7 @@ fn codeview_is_excluded_from_release_and_emitted_to_pdb_on_debug() {
     assert!(result.status.success(), "{result:?}");
     let pdb = debug_exe.with_extension("pdb");
     assert!(pdb.is_file());
+    windows_mitts_link_debug::check(&debug_exe);
     let result = Command::new("llvm-readobj")
         .arg("--coff-debug-directory")
         .arg(&debug_exe)

@@ -14,6 +14,8 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+#[path = "support/windows_mitts_link_debug.rs"]
+mod windows_mitts_link_debug;
 #[path = "support/windows_mitts_link_dll.rs"]
 mod windows_mitts_link_dll;
 
@@ -68,7 +70,7 @@ fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
     )
     .unwrap();
     let output = Command::new(&mitts)
-        .current_dir(project)
+        .current_dir(&project)
         .args(["run", "--release", "--linker=mitts", "--cache-dir"])
         .arg(&cache)
         .env("RUSTFLAGS", "-C link-arg=/DEBUG:NONE")
@@ -77,6 +79,20 @@ fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
         .unwrap();
     let output = success(output);
     assert!(String::from_utf8_lossy(&output.stdout).contains("Windows Mitts Link: 42"));
+    let debug_target = root.join("debug-target");
+    let output = Command::new(&mitts)
+        .current_dir(&project)
+        .args(["run", "--release", "--linker=mitts", "--cache-dir"])
+        .arg(&cache)
+        .arg("--target-dir")
+        .arg(&debug_target)
+        .env("RUSTFLAGS", "-C debuginfo=1")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .output()
+        .unwrap();
+    let output = success(output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Windows Mitts Link: 42"));
+    windows_mitts_link_debug::check(&debug_target.join("release/windows-link-test.exe"));
 
     // Exercise a real multi-dependency project after the small diagnostic fixture.
     let source = Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -252,6 +252,28 @@ fn links_and_runs_a_rust_standard_library_program() {
         verify_pdb(&warm_exe),
         "changed executable retained a stale PDB GUID"
     );
+    let threaded_target = temp.join("threaded-debug-target");
+    let output = Command::new("mitts")
+        .current_dir(&temp)
+        .args(["build", "--release", "--target", "x86_64-pc-windows-msvc"])
+        .arg("--cache-dir")
+        .arg(temp.join("cache"))
+        .arg("--target-dir")
+        .arg(&threaded_target)
+        .env("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER", &linker)
+        .env("RUSTFLAGS", "-C panic=abort -C debuginfo=1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let threaded_exe = threaded_target.join("x86_64-pc-windows-msvc/release/pe-std-fixture.exe");
+    let output = Command::new("wine")
+        .arg(&threaded_exe)
+        .env("WINEDEBUG", "-all")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Windows Rust: 42"));
+    verify_pdb(&threaded_exe);
     let _ = fs::remove_dir_all(temp);
 }
 
