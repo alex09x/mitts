@@ -25,6 +25,8 @@ pub(super) struct Options {
     pub exports: Vec<super::exports::Export>,
     pub definition: Option<PathBuf>,
     pub import_library: Option<PathBuf>,
+    pub subsystem: u16,
+    pub subsystem_version: Option<(u16, u16)>,
     pub gc_sections: bool,
     pub help: bool,
 }
@@ -92,6 +94,8 @@ impl Options {
             exports: Vec::new(),
             definition: None,
             import_library: None,
+            subsystem: 3,
+            subsystem_version: None,
             gc_sections: false,
             help: false,
         };
@@ -145,6 +149,28 @@ impl Options {
                 let export = super::exports::Export::parse(&text[8..])?;
                 options.forced.push(export.symbol.clone());
                 options.exports.push(export);
+            } else if let Some(value) = lower.strip_prefix("/subsystem:") {
+                let (name, version) = value
+                    .split_once(',')
+                    .map_or((value, None), |(name, version)| (name, Some(version)));
+                options.subsystem = match name {
+                    "windows" => 2,
+                    "console" => 3,
+                    _ => return Err(format!("unsupported PE subsystem {name}")),
+                };
+                options.subsystem_version = version
+                    .map(|version| {
+                        let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+                        Ok::<_, &'static str>((
+                            major
+                                .parse::<u16>()
+                                .map_err(|_| "invalid PE subsystem version")?,
+                            minor
+                                .parse::<u16>()
+                                .map_err(|_| "invalid PE subsystem version")?,
+                        ))
+                    })
+                    .transpose()?;
             } else if let Some(choices) = lower.strip_prefix("/opt:") {
                 for choice in choices.split(',') {
                     match choice {
@@ -158,7 +184,6 @@ impl Options {
                 || lower == "/nxcompat"
                 || lower == "/dynamicbase"
                 || lower == "/machine:x64"
-                || lower == "/subsystem:console"
             {
                 // These options describe output properties already emitted by this linker.
             } else if text.starts_with('/') && !Path::new(text).exists() {

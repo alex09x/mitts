@@ -64,6 +64,24 @@ fn links_two_coff_objects_to_a_pe_executable() {
     };
     let result = command.env("WINEDEBUG", "-all").output().unwrap();
     assert_eq!(result.status.code(), Some(42), "{result:?}");
+    let gui = temp.join("gui.exe");
+    let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/subsystem:windows,5.2"])
+        .arg(format!("/out:{}", gui.display()))
+        .args(&objects)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let bytes = fs::read(&gui).unwrap();
+    assert_eq!(u16::from_le_bytes(bytes[0xdc..0xde].try_into().unwrap()), 2);
+    assert_eq!(u16::from_le_bytes(bytes[0xc8..0xca].try_into().unwrap()), 5);
+    assert_eq!(u16::from_le_bytes(bytes[0xca..0xcc].try_into().unwrap()), 2);
+    let result = Command::new("wine")
+        .arg(gui)
+        .env("WINEDEBUG", "-all")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
     let _ = fs::remove_dir_all(temp);
 }
 

@@ -156,7 +156,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             } else {
                 None
             };
-            let bytes = image::link(
+            let mut bytes = image::link(
                 &objects,
                 options.entry.as_bytes(),
                 &imports,
@@ -164,6 +164,15 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 &forced,
                 dll.as_ref(),
             )?;
+            headers::put(
+                &mut bytes,
+                headers::OPTIONAL + 68,
+                options.subsystem.to_le_bytes(),
+            );
+            if let Some((major, minor)) = options.subsystem_version {
+                headers::put(&mut bytes, headers::OPTIONAL + 48, major.to_le_bytes());
+                headers::put(&mut bytes, headers::OPTIONAL + 50, minor.to_le_bytes());
+            }
             crate::publish(&options.output, &[&bytes], 0o755, true)
                 .map_err(|e| format!("{}: {e}", options.output.display()))?;
             if let Some((path, bytes)) = library {
