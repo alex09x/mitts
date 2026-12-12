@@ -15,7 +15,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(not(windows))]
 const SIDECAR: &str = "mitts-link";
+#[cfg(windows)]
+const SIDECAR: &str = "mitts-link.exe";
 const LAUNCHER: &str = r#"#!/bin/sh
 if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
     exec "${0%/*}/mitts-link-bin" --version
@@ -29,12 +32,19 @@ enum Backend {
     ElfX86_64,
     ElfAarch64,
     ElfRiscv64,
+    CoffX86_64,
 }
 
 impl Backend {
     fn host() -> Result<Self> {
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             Ok(Self::MachO)
+        } else if cfg!(all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            target_env = "msvc"
+        )) {
+            Ok(Self::CoffX86_64)
         } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             Ok(Self::ElfX86_64)
         } else if cfg!(all(
@@ -51,7 +61,7 @@ impl Backend {
             Ok(Self::ElfRiscv64)
         } else {
             bail!(
-                "--linker=mitts supports only native Linux GNU (x86-64, AArch64 or RISC-V) and Apple Silicon macOS builds (host: {} {})",
+                "--linker=mitts supports native Windows x64 MSVC, Linux GNU (x86-64, AArch64 or RISC-V) and Apple Silicon macOS builds (host: {} {})",
                 std::env::consts::OS,
                 std::env::consts::ARCH
             )
@@ -64,6 +74,7 @@ impl Backend {
             Self::ElfX86_64 => "x86_64-unknown-linux-gnu",
             Self::ElfAarch64 => "aarch64-unknown-linux-gnu",
             Self::ElfRiscv64 => "riscv64gc-unknown-linux-gnu",
+            Self::CoffX86_64 => "x86_64-pc-windows-msvc",
         }
     }
 }
@@ -111,6 +122,18 @@ impl NativeLinker {
     pub fn prepare() -> Result<Self> {
         let backend = Backend::host()?;
         let source = find_sidecar()?;
+        let directory = private_directory()?;
+        let (binary, protocol) = match backend {
+            Backend::MachO => ("mitts-link-bin", "macho-arm64-v1"),
+            Backend::ElfX86_64 => ("ld.bfd", "elf-x86-64-v1"),
+            Backend::ElfAarch64 => ("ld.bfd", "elf-aarch64-v1"),
+            Backend::ElfRiscv64 => ("ld.bfd", "elf-riscv64-v1"),
+            Backend::CoffX86_64 => ("mitts-link.exe", "coff-x86-64-v1"),
+        };
+        let binary = directory.0.join(binary);
+        // The file that rustc will actually run is the one hashed into the keys.
+        std::fs::copy(&source, &binary)
+            .with_context(|| format!("cannot stage Mitts Link from {}", source.display()))?;
         let driver = match backend {
             Backend::MachO => "/usr/bin/clang".to_owned(),
             Backend::ElfX86_64 | Backend::ElfAarch64 | Backend::ElfRiscv64 => find_on_path("gcc")
@@ -118,18 +141,11 @@ impl NativeLinker {
                 .into_os_string()
                 .into_string()
                 .map_err(|_| anyhow::anyhow!("GCC's path is not valid UTF-8"))?,
+            Backend::CoffX86_64 => binary
+                .to_str()
+                .context("Mitts Link's path is not valid UTF-8")?
+                .to_owned(),
         };
-        let directory = private_directory()?;
-        let (binary, protocol) = match backend {
-            Backend::MachO => ("mitts-link-bin", "macho-arm64-v1"),
-            Backend::ElfX86_64 => ("ld.bfd", "elf-x86-64-v1"),
-            Backend::ElfAarch64 => ("ld.bfd", "elf-aarch64-v1"),
-            Backend::ElfRiscv64 => ("ld.bfd", "elf-riscv64-v1"),
-        };
-        let binary = directory.0.join(binary);
-        // The file that rustc will actually run is the one hashed into the keys.
-        std::fs::copy(&source, &binary)
-            .with_context(|| format!("cannot stage Mitts Link from {}", source.display()))?;
         if matches!(backend, Backend::MachO) {
             let launcher = directory.0.join(SIDECAR);
             std::fs::write(&launcher, LAUNCHER)?;
@@ -140,7 +156,10 @@ impl NativeLinker {
             }
         }
         let mut key = format!("{protocol}:{}", Sha256::digest_file(&binary)?);
-        if !matches!(backend, Backend::MachO) {
+        if matches!(
+            backend,
+            Backend::ElfX86_64 | Backend::ElfAarch64 | Backend::ElfRiscv64
+        ) {
             key.push_str(&format!(
                 ":gcc={driver:?}:{}",
                 Sha256::digest_file(Path::new(&driver))?
@@ -182,6 +201,7 @@ impl NativeLinker {
                     "-Clink-arg=-Wl,--build-id=none",
                 ]);
             }
+            Backend::CoffX86_64 => {}
         }
     }
 }
@@ -225,6 +245,14 @@ pub(super) fn applies(unit: &PlannedCompilationUnit) -> bool {
             unit.kind.as_str(),
             "bin" | "test" | "custom-test" | "example" | "bench"
         )
+}
+
+pub(super) fn untracked_windows_link_inputs(
+    windows: bool,
+    enabled: bool,
+    unit: &PlannedCompilationUnit,
+) -> bool {
+    windows && enabled && applies(unit)
 }
 
 pub(super) fn validate_build(
@@ -312,7 +340,7 @@ pub(super) fn check_conflicts(
 
 #[cfg(test)]
 mod tests {
-    use super::check_conflicts;
+    use super::{check_conflicts, untracked_windows_link_inputs};
 
     #[test]
     fn link_arg_is_one_argument_even_with_spaces() {
@@ -320,5 +348,27 @@ mod tests {
         assert!(check_conflicts(None, &direct, &[]).is_ok());
         let split = ["link-args=archive.a @flags".to_owned()];
         assert!(check_conflicts(None, &split, &[]).is_err());
+    }
+
+    #[test]
+    fn windows_linked_units_with_external_inputs_are_uncached() {
+        let bin = super::PlannedCompilationUnit {
+            kind: "bin".into(),
+            ..Default::default()
+        };
+        let lib = super::PlannedCompilationUnit {
+            kind: "lib".into(),
+            ..Default::default()
+        };
+        let host = super::PlannedCompilationUnit {
+            kind: "bin".into(),
+            for_host: true,
+            ..Default::default()
+        };
+        assert!(untracked_windows_link_inputs(true, true, &bin));
+        assert!(!untracked_windows_link_inputs(false, true, &bin));
+        assert!(!untracked_windows_link_inputs(true, false, &bin));
+        assert!(!untracked_windows_link_inputs(true, true, &lib));
+        assert!(!untracked_windows_link_inputs(true, true, &host));
     }
 }

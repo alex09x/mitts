@@ -62,6 +62,10 @@ pub struct Image {
 }
 
 impl Image {
+    pub(crate) fn machine(&self) -> crate::elf::Machine {
+        self.header.machine
+    }
+
     pub fn place(
         objects: &[Object<'_>],
         mut unwind: Option<&mut Unwind>,

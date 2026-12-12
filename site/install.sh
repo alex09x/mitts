@@ -106,13 +106,15 @@ tar -xzf "$temporary/$asset" -C "$temporary" "$exe" || fail "Archive does not co
 [ -f "$temporary/$exe" ] && [ ! -L "$temporary/$exe" ] || fail 'Release executable is not a regular file.'
 # Older releases for these targets can still be installed without the sidecar.
 sidecar=
+sidecar_name=mitts-link
+[ "$exe" = mitts.exe ] && sidecar_name=mitts-link.exe
 case "$target" in
-    aarch64-apple-darwin|*-unknown-linux-gnu)
+    aarch64-apple-darwin|*-unknown-linux-gnu|x86_64-pc-windows-msvc)
         members=$(tar -tzf "$temporary/$asset") || fail 'Cannot read the archive member list.'
-        if printf '%s\n' "$members" | grep -qx mitts-link; then
-            tar -xzf "$temporary/$asset" -C "$temporary" mitts-link || fail 'Archive does not contain mitts-link.'
-            [ -f "$temporary/mitts-link" ] && [ ! -L "$temporary/mitts-link" ] || fail 'Release sidecar is not a regular file.'
-            sidecar=mitts-link
+        if printf '%s\n' "$members" | grep -Fxq "$sidecar_name"; then
+            tar -xzf "$temporary/$asset" -C "$temporary" "$sidecar_name" || fail 'Archive does not contain the sidecar.'
+            [ -f "$temporary/$sidecar_name" ] && [ ! -L "$temporary/$sidecar_name" ] || fail 'Release sidecar is not a regular file.'
+            sidecar=$sidecar_name
         fi
         ;;
 esac
@@ -120,8 +122,12 @@ mkdir -p "$destination" || fail "Cannot create $destination"
 [ ! -d "$destination/$exe" ] || fail 'Install destination is a directory.'
 pending=$(mktemp "$destination/.mitts-install.XXXXXX") || fail 'Cannot stage the installation.'
 if [ -n "$sidecar" ]; then
-    [ ! -d "$destination/mitts-link" ] || fail 'Sidecar install destination is a directory.'
+    [ ! -d "$destination/$sidecar" ] || fail 'Sidecar install destination is a directory.'
     pending_link=$(mktemp "$destination/.mitts-link-install.XXXXXX") || fail 'Cannot stage the sidecar.'
+    if [ "$exe" = mitts.exe ]; then
+        mv "$pending_link" "$pending_link.exe" || fail 'Cannot stage the sidecar.'
+        pending_link=$pending_link.exe
+    fi
     cp "$temporary/$sidecar" "$pending_link"
     chmod 755 "$pending_link"
     link_version=$("$pending_link" --version) || fail 'Cannot execute mitts-link at destination.'
@@ -144,19 +150,51 @@ case "$installed_version" in
     *) fail "Unexpected binary version: $installed_version" ;;
 esac
 if [ -n "$pending_link" ]; then
-    link_destination="$destination/mitts-link"
+    link_destination="$destination/$sidecar"
+    # Complete the renames (or rollback) before handling an interruption.
+    trap '' HUP INT TERM
     if [ -e "$link_destination" ] || [ -L "$link_destination" ]; then
         [ -f "$link_destination" ] || [ -L "$link_destination" ] ||
             fail 'Existing sidecar must be a regular file or a symbolic link.'
         previous_link=$(mktemp "$destination/.mitts-link-backup.XXXXXX") || fail 'Cannot stage the previous sidecar.'
         rm "$previous_link"
-        cp -pP "$link_destination" "$previous_link" || fail 'Cannot back up the previous sidecar.'
+        if [ "$exe" = mitts.exe ]; then
+            mv "$link_destination" "$previous_link" || fail 'Cannot move the previous sidecar aside.'
+        else
+            cp -pP "$link_destination" "$previous_link" || fail 'Cannot back up the previous sidecar.'
+        fi
     fi
-    # Complete the two renames (or rollback) before handling an interruption.
-    trap '' HUP INT TERM
-    mv -f "$pending_link" "$link_destination" || fail 'Cannot install the new sidecar.'
+    if ! mv -f "$pending_link" "$link_destination"; then
+        if [ "$exe" = mitts.exe ] && [ -n "$previous_link" ]; then
+            if ! mv -f "$previous_link" "$link_destination"; then
+                recovery=$previous_link
+                previous_link=
+                fail "Cannot restore previous sidecar at $recovery."
+            fi
+            previous_link=
+        fi
+        fail 'Cannot install the new sidecar.'
+    fi
     pending_link=
+    old=
+    if [ "$exe" = mitts.exe ] && [ -e "$destination/$exe" ]; then
+        old="$destination/.mitts-old-$$.exe"
+        if ! mv -f "$destination/$exe" "$old"; then
+            if [ -n "$previous_link" ]; then
+                if ! mv -f "$previous_link" "$link_destination"; then
+                    recovery=$previous_link
+                    previous_link=
+                    fail "Cannot restore previous sidecar at $recovery."
+                fi
+                previous_link=
+            else
+                rm -f "$link_destination"
+            fi
+            fail 'Cannot move the existing binary aside.'
+        fi
+    fi
     if ! mv -f "$pending" "$destination/$exe"; then
+        if [ -n "$old" ]; then mv -f "$old" "$destination/$exe" || fail "Cannot restore previous binary at $old."; fi
         if [ -n "$previous_link" ]; then
             if ! mv -f "$previous_link" "$link_destination"; then
                 recovery=$previous_link
@@ -169,6 +207,7 @@ if [ -n "$pending_link" ]; then
         fi
         fail 'Cannot install the new binary.'
     fi
+    if [ -n "$old" ]; then rm -f "$old" 2>/dev/null || true; fi
     trap 'exit 1' HUP INT TERM
 elif [ "$exe" = mitts.exe ] && [ -e "$destination/$exe" ]; then
     # Windows refuses to overwrite a running mitts.exe but lets it be renamed.

@@ -123,6 +123,14 @@ impl Machine {
         }
     }
 
+    pub fn tls_thread_offset(self) -> u32 {
+        match self {
+            Self::X86_64 => crate::tls::TPOFF64,
+            Self::AArch64 => 1030,
+            Self::RiscV64 => 11,
+        }
+    }
+
     pub fn adjust_tls_dynamic_offset(self, offset: u64) -> u64 {
         if self == Self::RiscV64 {
             // RISC-V's DTV addresses point 0x800 bytes into each TLS block.

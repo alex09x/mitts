@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 /// run with RUSTUP_TOOLCHAIN and a PATH joined with the platform's separator, so results
 /// recorded without them (shadow-rs's empty build_env) are not reused. Also part of the fast
 /// build lock's fingerprint, so a lock recorded by an older protocol is stale.
-pub const PROTOCOL: &str = "build_script_v11";
+pub const PROTOCOL: &str = "build_script_v12";
 
 pub fn get_rustc_verbose_version() -> Result<String> {
     Ok(crate::adapter::rust::compiler_resolve::active_toolchain()?.verbose_version)
