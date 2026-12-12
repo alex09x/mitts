@@ -64,6 +64,11 @@ runs:
         set -euo pipefail
         dir=${INPUT_CACHE_DIR:-${MITTS_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/mitts}}
         mkdir -p "$dir"
+        # Git Bash on Windows spells HOME as /c/Users/...; mitts.exe and the cache action
+        # need a Windows path (C:/Users/...).
+        if [ "$RUNNER_OS" = Windows ] && command -v cygpath >/dev/null; then
+          dir=$(cygpath -m "$dir")
+        fi
         # One explicit root for the build, the gc and the cache action.
         printf 'MITTS_CACHE_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
         printf 'cache-dir=%s\n' "$dir" >> "$GITHUB_OUTPUT"
