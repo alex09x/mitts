@@ -221,6 +221,9 @@ pub(super) fn place(objects: &[Object<'_>], groups: &[Group], header_size: u32) 
                 .size
                 .max(u32::try_from(section.data.len()).map_err(|_| "COFF section too large")?);
             let rva = address.checked_add(cursor).ok_or("PE address overflows")?;
+            if rva <= 0x4bad40 && rva.saturating_add(size) > 0x4bad40 {
+                eprintln!("diagnostic protected input: {:?}, size={size:#x}, alignment={alignment:#x}, rva={rva:#x}, characteristics={:#x}", String::from_utf8_lossy(section.name), section.characteristics);
+            }
             let offset = file.checked_add(cursor).ok_or("PE file offset overflows")?;
             placements[oid][sid] = Some(Placement {
                 rva,
