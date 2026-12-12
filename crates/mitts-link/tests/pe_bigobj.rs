@@ -27,7 +27,7 @@ fn links_bigobj_with_high_section_number_directly_and_from_archive() {
     ]);
     bytes[44..48].copy_from_slice(&(SECTIONS as u32).to_le_bytes());
     bytes[48..52].copy_from_slice(&(symbols_at as u32).to_le_bytes());
-    bytes[52..56].copy_from_slice(&1u32.to_le_bytes());
+    bytes[52..56].copy_from_slice(&((SECTIONS + 1) as u32).to_le_bytes());
     for index in 0..SECTIONS {
         let at = 56 + 40 * index;
         bytes[at..at + 5].copy_from_slice(b".text");
@@ -37,6 +37,12 @@ fn links_bigobj_with_high_section_number_directly_and_from_archive() {
     bytes[last + 16..last + 20].copy_from_slice(&(code.len() as u32).to_le_bytes());
     bytes[last + 20..last + 24].copy_from_slice(&(data_at as u32).to_le_bytes());
     bytes[data_at..symbols_at].copy_from_slice(&code);
+    for index in 0..SECTIONS {
+        bytes.extend(*b".text\0\0\0");
+        bytes.extend(0u32.to_le_bytes());
+        bytes.extend(((index + 1) as i32).to_le_bytes());
+        bytes.extend([0, 0, 3, 0]);
+    }
     bytes.extend([0, 0, 0, 0, 4, 0, 0, 0]);
     bytes.extend(0u32.to_le_bytes());
     bytes.extend((SECTIONS as i32).to_le_bytes());

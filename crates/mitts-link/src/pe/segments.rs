@@ -37,6 +37,32 @@ pub(super) fn groups(
 ) -> Result<Vec<Vec<(usize, usize)>>> {
     let mut groups = BTreeMap::<(u32, bool, bool), Vec<(usize, usize)>>::new();
     for (oid, object) in objects.iter().enumerate() {
+        let mut referenced = vec![false; object.sections.len()];
+        for symbol in object
+            .symbols
+            .iter()
+            .flatten()
+            .filter(|symbol| symbol.storage_class == 2)
+        {
+            if let Ok(section) = usize::try_from(symbol.section) {
+                if section > 0 {
+                    referenced[section - 1] = true;
+                }
+            }
+        }
+        for relocation in object
+            .sections
+            .iter()
+            .flat_map(|section| &section.relocations)
+        {
+            if let Some(symbol) = &object.symbols[relocation.symbol] {
+                if let Ok(section) = usize::try_from(symbol.section) {
+                    if section > 0 {
+                        referenced[section - 1] = true;
+                    }
+                }
+            }
+        }
         for (sid, section) in object.sections.iter().enumerate() {
             if !live[oid][sid]
                 || section.characteristics & (CODE | INITIALIZED | UNINITIALIZED) == 0
@@ -46,18 +72,7 @@ pub(super) fn groups(
             if section.size == 0
                 && section.data.is_empty()
                 && section.relocations.is_empty()
-                && !object.symbols.iter().enumerate().any(|(index, symbol)| {
-                    symbol.as_ref().is_some_and(|symbol| {
-                        usize::try_from(symbol.section).ok() == Some(sid + 1)
-                            && (symbol.storage_class == 2
-                                || object.sections.iter().any(|section| {
-                                    section
-                                        .relocations
-                                        .iter()
-                                        .any(|relocation| relocation.symbol == index)
-                                }))
-                    })
-                })
+                && !referenced[sid]
             {
                 continue;
             }
