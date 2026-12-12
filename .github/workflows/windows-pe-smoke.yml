@@ -1,0 +1,71 @@
+name: Windows PE loader smoke
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  emit:
+    name: Emit Windows images on Linux
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.98.0
+      - name: Build Mitts Link and emit PE files
+        shell: bash
+        env:
+          MITTS_INSTALL_ROOT: ${{ runner.temp }}/bootstrap
+          MITTS_NO_SOURCE_FALLBACK: '1'
+        run: |
+          set -euo pipefail
+          sh site/install.sh
+          root="$RUNNER_TEMP/pe-smoke"
+          mkdir -p "$root"
+          "$MITTS_INSTALL_ROOT/bin/mitts" build --release --locked \
+            --manifest-path crates/mitts-link/Cargo.toml \
+            --cache-dir "$RUNNER_TEMP/pe-cache" --target-dir "$RUNNER_TEMP/linker-target"
+          linker="$RUNNER_TEMP/linker-target/release/mitts-link"
+          printf '.text\n.globl mainCRTStartup\nmainCRTStartup:\n movl $42, %%eax\n ret\n' > "$root/plain.s"
+          printf '.text\n.globl answer\nanswer:\n movl $42, %%eax\n ret\n.data\n.globl counter\ncounter:\n .long 3\n' > "$root/dll.s"
+          printf '.text\n.globl mainCRTStartup\nmainCRTStartup:\n subq $40, %%rsp\n call answer\n movq __imp_counter(%%rip), %%rcx\n addl (%%rcx), %%eax\n addq $40, %%rsp\n ret\n' > "$root/consumer.s"
+          for name in plain dll consumer; do
+            clang --target=x86_64-pc-windows-msvc -c "$root/$name.s" -o "$root/$name.obj"
+          done
+          printf 'LIBRARY sample.dll\nEXPORTS\nanswer\ncounter DATA\n' > "$root/exports.def"
+          "$linker" --coff-x64 "/out:$root/plain.exe" "$root/plain.obj"
+          "$linker" --coff-x64 /dll /noentry /opt:ref "/def:$root/exports.def" "/out:$root/sample.dll" "$root/dll.obj"
+          "$linker" --coff-x64 "/out:$root/consumer.exe" "$root/consumer.obj" "$root/sample.lib"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-pe-smoke
+          path: |
+            ${{ runner.temp }}/pe-smoke/plain.exe
+            ${{ runner.temp }}/pe-smoke/consumer.exe
+            ${{ runner.temp }}/pe-smoke/sample.dll
+          if-no-files-found: error
+
+  load:
+    name: Load images on Windows
+    needs: emit
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-pe-smoke
+          path: ${{ runner.temp }}/pe-smoke
+      - name: Run the executable and DLL consumer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'pe-smoke'
+          & (Join-Path $root 'plain.exe')
+          if ($LASTEXITCODE -ne 42) { throw "plain.exe returned $LASTEXITCODE, expected 42" }
+          & (Join-Path $root 'consumer.exe')
+          if ($LASTEXITCODE -ne 45) { throw "consumer.exe returned $LASTEXITCODE, expected 45" }
