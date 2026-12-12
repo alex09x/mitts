@@ -1,0 +1,32 @@
+{
+  "schema_version": "mitts_cmake_corpus_v1",
+  "note": "CMake C/C++ projects for the experimental `mitts cmake build` study. Each entry is pinned to a release tag; the history replay walks the commits before it.",
+  "projects": [
+    {"name": "fmt", "url": "https://github.com/fmtlib/fmt", "tag": "11.1.4", "args": ["-DFMT_TEST=ON"], "tests": true},
+    {"name": "spdlog", "url": "https://github.com/gabime/spdlog", "tag": "v1.15.1", "args": ["-DSPDLOG_BUILD_TESTS=ON"], "tests": true},
+    {"name": "json", "url": "https://github.com/nlohmann/json", "tag": "v3.11.3", "args": ["-DJSON_BuildTests=ON"], "tests": true},
+    {"name": "zstd", "url": "https://github.com/facebook/zstd", "tag": "v1.5.6", "source": "build/cmake", "args": []},
+    {"name": "googletest", "url": "https://github.com/google/googletest", "tag": "v1.15.2", "args": ["-Dgtest_build_tests=ON", "-Dgmock_build_tests=ON"], "tests": true},
+    {"name": "abseil-cpp", "url": "https://github.com/abseil/abseil-cpp", "tag": "20240722.0", "args": ["-DCMAKE_CXX_STANDARD=17"]},
+    {"name": "leveldb", "url": "https://github.com/google/leveldb", "tag": "1.23", "args": ["-DLEVELDB_BUILD_TESTS=OFF", "-DLEVELDB_BUILD_BENCHMARKS=OFF"]},
+    {"name": "libuv", "url": "https://github.com/libuv/libuv", "tag": "v1.49.2", "args": ["-DLIBUV_BUILD_TESTS=ON"]},
+    {"name": "yaml-cpp", "url": "https://github.com/jbeder/yaml-cpp", "tag": "0.8.0", "args": ["-DYAML_CPP_BUILD_TESTS=ON"], "tests": true},
+    {"name": "Catch2", "url": "https://github.com/catchorg/Catch2", "tag": "v3.7.1", "args": ["-DCATCH_BUILD_TESTING=ON", "-DCATCH_BUILD_EXAMPLES=ON"]},
+    {"name": "c-ares", "url": "https://github.com/c-ares/c-ares", "tag": "v1.34.3", "args": []},
+    {"name": "brotli", "url": "https://github.com/google/brotli", "tag": "v1.1.0", "args": [], "tests": true},
+    {"name": "lz4", "url": "https://github.com/lz4/lz4", "tag": "v1.10.0", "source": "build/cmake", "args": []},
+    {"name": "jsoncpp", "url": "https://github.com/open-source-parsers/jsoncpp", "tag": "1.9.6", "args": [], "tests": true},
+    {"name": "tinyxml2", "url": "https://github.com/leethomason/tinyxml2", "tag": "10.0.0", "args": ["-Dtinyxml2_BUILD_TESTING=ON"], "tests": true},
+    {"name": "pugixml", "url": "https://github.com/zeux/pugixml", "tag": "v1.14", "args": ["-DPUGIXML_BUILD_TESTS=ON"], "tests": true},
+    {"name": "benchmark", "url": "https://github.com/google/benchmark", "tag": "v1.9.1", "args": ["-DBENCHMARK_ENABLE_GTEST_TESTS=OFF"], "tests": true},
+    {"name": "double-conversion", "url": "https://github.com/google/double-conversion", "tag": "v3.3.0", "args": ["-DBUILD_TESTING=ON"], "tests": true},
+    {"name": "flatbuffers", "url": "https://github.com/google/flatbuffers", "tag": "v24.3.25", "args": ["-DFLATBUFFERS_BUILD_TESTS=OFF"]},
+    {"name": "simdjson", "url": "https://github.com/simdjson/simdjson", "tag": "v3.10.1", "args": []},
+    {"name": "libgit2", "url": "https://github.com/libgit2/libgit2", "tag": "v1.8.4", "args": ["-DUSE_HTTPS=OFF", "-DBUILD_TESTS=OFF", "-DUSE_SSH=OFF"]},
+    {"name": "curl", "url": "https://github.com/curl/curl", "tag": "curl-8_11_1", "args": ["-DCURL_USE_LIBPSL=OFF", "-DCURL_USE_OPENSSL=ON", "-DUSE_LIBIDN2=OFF", "-DCURL_USE_LIBSSH2=OFF"]},
+    {"name": "xz", "url": "https://github.com/tukaani-project/xz", "tag": "v5.6.3", "args": []},
+    {"name": "cJSON", "url": "https://github.com/DaveGamble/cJSON", "tag": "v1.7.18", "args": ["-DENABLE_CJSON_TEST=ON"], "tests": true},
+    {"name": "glm", "url": "https://github.com/g-truc/glm", "tag": "1.0.1", "args": ["-DGLM_BUILD_TESTS=ON"], "tests": true},
+    {"name": "magic_enum", "url": "https://github.com/Neargye/magic_enum", "tag": "v0.9.7", "args": [], "tests": true}
+  ]
+}

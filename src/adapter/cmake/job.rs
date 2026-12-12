@@ -57,7 +57,17 @@ pub fn command_digest(edge: &Edge) -> String {
 pub fn process(shared: &Shared<'_>, index: usize) -> Done {
     let edge = &shared.manifest.edges[index];
     let previous = shared.previous.get(&edge.outputs[0]);
-    let plan = classify::classify(edge, shared.build_dir);
+    let mut plan = classify::classify(edge, shared.build_dir);
+    if let Ok(plan) = plan.as_mut() {
+        // A file another edge of this build writes is no input of this one unless declared:
+        // `-Wl,-soname,libfoo.so.1` names the symlink the next edge creates, which exists on
+        // the second build only.
+        plan.named_files.retain(|f| {
+            !shared
+                .producers
+                .contains_key(&super::ninja::canonicalize(f))
+        });
+    }
     let base = plan
         .as_ref()
         .ok()

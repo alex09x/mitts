@@ -71,6 +71,7 @@ fn write_project(dir: &Path) {
              add_library(core STATIC src/core.cpp src/util.c ${CMAKE_BINARY_DIR}/gen.h)\n\
              target_include_directories(core PUBLIC include ${CMAKE_BINARY_DIR})\n\
              add_library(shared SHARED src/shared.cpp)\n\
+             set_target_properties(shared PROPERTIES VERSION 1.2.3 SOVERSION 1)\n\
              add_executable(app src/main.cpp)\n\
              target_link_libraries(app core shared pthread)\n",
         ),
@@ -108,7 +109,9 @@ fn cmake_project_builds_and_reuses_the_cache() {
 
     build(&project, &cache, &[]);
     assert_eq!(run(&app), "115");
-    assert!(summary(&build(&project, &cache, &[])).starts_with("(0 ran, 0 from cache"));
+    // `-Wl,-soname,libshared.so.1` names the symlink the next edge writes: no input.
+    let out = build(&project, &cache, &[]);
+    assert!(summary(&out).starts_with("(0 ran, 0 from cache"), "{out}");
 
     // An unused define changes two compiles; their objects are the same, so nothing links.
     let header = project.join("include/core.h");
@@ -117,10 +120,11 @@ fn cmake_project_builds_and_reuses_the_cache() {
     fs::write(&header, text).unwrap();
     assert!(summary(&build(&project, &cache, &[])).starts_with("(2 ran, 0 from cache"));
 
-    // A new build directory of the same project: only the custom command runs.
+    // A new build directory of the same project: only the custom command and the
+    // library's version symlinks run.
     fs::remove_dir_all(project.join("build")).unwrap();
     let out = build(&project, &cache, &[]);
-    assert!(summary(&out).starts_with("(1 ran, 7 from cache"), "{out}");
+    assert!(summary(&out).starts_with("(2 ran, 7 from cache"), "{out}");
     assert_eq!(run(&app), "115");
 
     let util = project.join("src/util.c");
