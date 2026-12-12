@@ -81,6 +81,7 @@ mod pdb_options;
     reason = "PDB public symbol indexes are being integrated with debug output"
 )]
 mod pdb_publics;
+mod pdb_publish;
 #[allow(
     dead_code,
     reason = "PDB scopes are being integrated with debug output"
@@ -320,11 +321,11 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 let contents = pdb_result
                     .into_inner()
                     .ok_or("PDB output was not generated")?;
-                crate::publish(&path, &[&contents], 0o644, true)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                pdb_publish::pair(&options.output, &bytes, &path, &contents)?;
+            } else {
+                crate::publish(&options.output, &[&bytes], 0o755, true)
+                    .map_err(|e| format!("{}: {e}", options.output.display()))?;
             }
-            crate::publish(&options.output, &[&bytes], 0o755, true)
-                .map_err(|e| format!("{}: {e}", options.output.display()))?;
             if let Some((path, bytes)) = library {
                 crate::publish(&path, &[&bytes], 0o644, true)
                     .map_err(|e| format!("{}: {e}", path.display()))?;

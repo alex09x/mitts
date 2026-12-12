@@ -165,5 +165,32 @@ fn codeview_is_excluded_from_release_and_emitted_to_pdb_on_debug() {
         .unwrap();
     assert!(!result.status.success());
     assert!(!missing_exe.exists());
+    let blocked = dir.join("blocked.exe");
+    let previous_pdb = dir.join("blocked.pdb");
+    fs::create_dir(&blocked).unwrap();
+    fs::write(&previous_pdb, b"old pdb contents").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/debug"])
+        .arg(format!("/out:{}", blocked.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        fs::read(&previous_pdb).unwrap() == b"old pdb contents",
+        "failed PE publication changed the old PDB"
+    );
+    fs::remove_file(&previous_pdb).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/debug"])
+        .arg(format!("/out:{}", blocked.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        !previous_pdb.exists(),
+        "failed PE publication left a new PDB"
+    );
     fs::remove_dir_all(dir).unwrap();
 }
