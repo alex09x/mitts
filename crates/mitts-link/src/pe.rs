@@ -36,6 +36,11 @@ mod options;
 mod pdb_dbi;
 #[allow(
     dead_code,
+    reason = "PDB section maps are being integrated with debug output"
+)]
+mod pdb_dbi_layout;
+#[allow(
+    dead_code,
     reason = "PDB field records are not yet integrated into debug output"
 )]
 mod pdb_fields;

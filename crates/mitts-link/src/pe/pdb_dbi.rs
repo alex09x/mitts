@@ -19,8 +19,14 @@ pub(super) struct Module<'a> {
     pub sources: &'a [&'a str],
 }
 
-// Section contributions are not present yet; this is not used for PDB output.
 pub(super) fn build(modules: &[Module<'_>]) -> Result<Vec<u8>> {
+    build_with_layout(modules, &super::pdb_dbi_layout::Layout::default())
+}
+
+pub(super) fn build_with_layout(
+    modules: &[Module<'_>],
+    layout: &super::pdb_dbi_layout::Layout,
+) -> Result<Vec<u8>> {
     let count = u16::try_from(modules.len()).map_err(|_| "too many PDB modules")?;
     let mut module_info = Vec::new();
     let mut source_count = 0usize;
@@ -94,20 +100,28 @@ pub(super) fn build(modules: &[Module<'_>]) -> Result<Vec<u8>> {
         dbi.extend(0u16.to_le_bytes());
     }
     dbi.extend(module_size.to_le_bytes());
-    dbi.extend(0i32.to_le_bytes()); // section contributions
-    dbi.extend(4i32.to_le_bytes()); // empty section map header
+    let contrib_size =
+        i32::try_from(layout.contributions.len()).map_err(|_| "PDB contributions are too large")?;
+    let map_size =
+        i32::try_from(layout.section_map.len()).map_err(|_| "PDB section map is too large")?;
+    let debug_size =
+        i32::try_from(layout.debug_headers.len()).map_err(|_| "PDB debug headers are too large")?;
+    dbi.extend(contrib_size.to_le_bytes());
+    dbi.extend(map_size.to_le_bytes());
     dbi.extend(file_size.to_le_bytes());
     dbi.extend(0i32.to_le_bytes()); // type server map
     dbi.extend(0u32.to_le_bytes()); // MFC type server
-    dbi.extend(0i32.to_le_bytes()); // optional debug header
+    dbi.extend(debug_size.to_le_bytes());
     dbi.extend(ec_size.to_le_bytes()); // edit-and-continue names
     dbi.extend(0u16.to_le_bytes());
     dbi.extend(0x8664u16.to_le_bytes());
     dbi.extend(0u32.to_le_bytes());
     dbi.extend(module_info);
-    dbi.extend(0u32.to_le_bytes());
+    dbi.extend(&layout.contributions);
+    dbi.extend(&layout.section_map);
     dbi.extend(file_info);
     dbi.extend(ec_names);
+    dbi.extend(&layout.debug_headers);
     Ok(dbi)
 }
 
@@ -179,17 +193,41 @@ mod tests {
             streams.push(fs::read(path).unwrap());
         }
         let module_stream = u16::try_from(streams.len()).unwrap();
-        let dbi = build(&[Module {
-            name: "mitts-module",
-            object: "mitts-object.obj",
-            stream: module_stream,
-            symbol_bytes: 4,
-            c13_bytes: 0,
-            sources: &["src/main.rs", "src/helper.rs"],
-        }])
+        let header_stream = module_stream + 1;
+        let section = super::super::pdb_dbi_layout::Section {
+            size: 0x1000,
+            characteristics: 0x6000_0020,
+        };
+        let contribution = super::super::pdb_dbi_layout::Contribution {
+            section: 1,
+            offset: 0x20,
+            size: 0x30,
+            characteristics: 0x6000_0020,
+            module: 0,
+        };
+        let layout =
+            super::super::pdb_dbi_layout::build(&[section], &[contribution], 1, header_stream)
+                .unwrap();
+        let dbi = build_with_layout(
+            &[Module {
+                name: "mitts-module",
+                object: "mitts-object.obj",
+                stream: module_stream,
+                symbol_bytes: 4,
+                c13_bytes: 0,
+                sources: &["src/main.rs", "src/helper.rs"],
+            }],
+            &layout,
+        )
         .unwrap();
         streams[3] = dbi;
         streams.push([4u32.to_le_bytes(), 0u32.to_le_bytes()].concat());
+        let mut header = vec![0u8; 40];
+        header[..5].copy_from_slice(b".text");
+        header[8..12].copy_from_slice(&0x1000u32.to_le_bytes());
+        header[12..16].copy_from_slice(&0x1000u32.to_le_bytes());
+        header[36..40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+        streams.push(header);
         let pdb = msf::build(
             &streams
                 .iter()
@@ -211,6 +249,29 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("mitts-object.obj"));
+        let sections = Command::new("llvm-pdbutil")
+            .args([
+                "dump",
+                "--section-contribs",
+                "--section-map",
+                "--section-headers",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            sections.status.success(),
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&sections.stdout),
+            String::from_utf8_lossy(&sections.stderr)
+        );
+        let section_dump = String::from_utf8_lossy(&sections.stdout);
+        assert!(
+            section_dump.contains("SC[.text]")
+                && section_dump.contains("mod = 0")
+                && section_dump.contains("size = 48"),
+            "{section_dump}"
+        );
         let files = Command::new("llvm-pdbutil")
             .args(["dump", "--files"])
             .arg(&path)
@@ -222,6 +283,23 @@ mod tests {
             files.contains("src/main.rs") && files.contains("src/helper.rs"),
             "{files}"
         );
+        let too_large = super::super::pdb_dbi_layout::Contribution {
+            section: 1,
+            offset: 0xff0,
+            size: 0x20,
+            characteristics: 0x6000_0020,
+            module: 0,
+        };
+        assert!(super::super::pdb_dbi_layout::build(
+            &[super::super::pdb_dbi_layout::Section {
+                size: 0x1000,
+                characteristics: 0x6000_0020
+            }],
+            &[too_large],
+            1,
+            header_stream,
+        )
+        .is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }
