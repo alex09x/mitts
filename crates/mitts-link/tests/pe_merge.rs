@@ -49,7 +49,7 @@ fn accepts_equivalent_merges_and_rejects_incompatible_ones() {
     let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
         .args(["--coff-x64", "/merge:.rtc=.text"])
         .arg(format!("/out:{}", exe.display()))
-        .arg(object)
+        .arg(&object)
         .output()
         .unwrap();
     assert!(!result.status.success());
@@ -109,7 +109,7 @@ fn merges_writable_data_into_executable_text_with_destination_flags() {
     let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
         .args(["--coff-x64", "/merge:.data=.tmp", "/merge:.tmp=.text"])
         .arg(format!("/out:{}", exe.display()))
-        .arg(object)
+        .arg(&object)
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
@@ -139,6 +139,58 @@ fn merges_writable_data_into_executable_text_with_destination_flags() {
     );
     let result = Command::new("wine")
         .arg(exe)
+        .env("WINEDEBUG", "-all")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .unwrap();
+    assert!(sysroot.status.success(), "{sysroot:?}");
+    let sysroot = String::from_utf8(sysroot.stdout).unwrap();
+    let version = Command::new("rustc").arg("-vV").output().unwrap();
+    assert!(version.status.success(), "{version:?}");
+    let version = String::from_utf8(version.stdout).unwrap();
+    let host = version
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .unwrap();
+    let lld = std::path::Path::new(sysroot.trim())
+        .join("lib/rustlib")
+        .join(host)
+        .join("bin/rust-lld");
+    let reference = dir.join("reference.exe");
+    let result = Command::new(lld)
+        .args([
+            "-flavor",
+            "link",
+            "/entry:mainCRTStartup",
+            "/subsystem:console",
+            "/nodefaultlib",
+            "/merge:.data=.tmp",
+            "/merge:.tmp=.text",
+        ])
+        .arg(format!("/out:{}", reference.display()))
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let reference_bytes = fs::read(&reference).unwrap();
+    let pe = u32::from_le_bytes(reference_bytes[0x3c..0x40].try_into().unwrap()) as usize;
+    let count = u16::from_le_bytes(reference_bytes[pe + 6..pe + 8].try_into().unwrap()) as usize;
+    let optional =
+        u16::from_le_bytes(reference_bytes[pe + 20..pe + 22].try_into().unwrap()) as usize;
+    let target = reference_bytes[pe + 24 + optional..]
+        .as_chunks::<40>()
+        .0
+        .iter()
+        .take(count)
+        .find(|header| &header[..5] == b".text")
+        .unwrap();
+    assert_eq!(&target[36..40], &text[36..40]);
+    let result = Command::new("wine")
+        .arg(reference)
         .env("WINEDEBUG", "-all")
         .output()
         .unwrap();
