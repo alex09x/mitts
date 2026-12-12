@@ -218,7 +218,16 @@ fn gcc_aarch64_initial_exec_tls_is_independent_per_thread() {
 
 #[test]
 fn gcc_aarch64_initial_exec_tls_from_shared_library() {
-    if !ARM64.native {
+    gcc_initial_exec_tls_from_shared_library(ARM64);
+}
+
+#[test]
+fn gcc_riscv64_initial_exec_tls_from_shared_library() {
+    gcc_initial_exec_tls_from_shared_library(RISCV64);
+}
+
+fn gcc_initial_exec_tls_from_shared_library(target: Target) {
+    if !target.native {
         return;
     }
     let temp = Temp::new();
