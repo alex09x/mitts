@@ -59,6 +59,14 @@ impl LinkTarget<'_> {
 
     pub fn thread_offset(self, image: &Image, objects: &[Object<'_>]) -> Result<i64> {
         let offset = self.tls_offset(image, objects)?;
+        if image.machine() == crate::elf::Machine::AArch64 {
+            let tls = image
+                .tls
+                .as_ref()
+                .ok_or("missing executable TLS template")?;
+            return i64::try_from(tls.aarch64_thread_offset(offset)?)
+                .map_err(|_| "TLS offset exceeds signed 64 bits".into());
+        }
         image
             .tls
             .as_ref()
