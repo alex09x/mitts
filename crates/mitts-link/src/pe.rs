@@ -37,6 +37,7 @@ mod pdb_info;
     reason = "PDB type streams are being integrated with debug output"
 )]
 mod pdb_types;
+mod placement;
 mod relocate;
 mod segments;
 mod select;

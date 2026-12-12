@@ -8,8 +8,8 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use super::image::Placement;
 use super::image::{FILE_ALIGN, IMAGE_BASE, VIRTUAL_ALIGN};
+use crate::pe::placement::Placement;
 
 pub(super) const OPTIONAL: usize = 0x98;
 

@@ -14,9 +14,9 @@ use crate::bytes::Result;
 use crate::coff::Object;
 
 use super::image::{
-    align, Placement, CODE, EXECUTE, FILE_ALIGN, INITIALIZED, READ, UNINITIALIZED, VIRTUAL_ALIGN,
-    WRITE,
+    align, CODE, EXECUTE, FILE_ALIGN, INITIALIZED, READ, UNINITIALIZED, VIRTUAL_ALIGN, WRITE,
 };
+use crate::pe::placement::Placement;
 
 pub(super) struct Segment {
     pub name: Vec<u8>,
@@ -191,7 +191,7 @@ pub(super) fn place(objects: &[Object<'_>], groups: &[Group], header_size: u32) 
     let mut segments = Vec::new();
     let mut file = header_size;
     let mut address = VIRTUAL_ALIGN;
-    for group in groups {
+    for (output_index, group) in groups.iter().enumerate() {
         let permissions = group.permissions;
         let zero_fill = group.zero_fill;
         let flags = if group.tls {
@@ -226,6 +226,8 @@ pub(super) fn place(objects: &[Object<'_>], groups: &[Group], header_size: u32) 
                 file: offset as usize,
                 size,
                 raw_size: if zero_fill { 0 } else { size },
+                section: u16::try_from(output_index + 1)
+                    .map_err(|_| "too many PE output sections")?,
             });
             cursor = cursor
                 .checked_add(size)
@@ -244,6 +246,8 @@ pub(super) fn place(objects: &[Object<'_>], groups: &[Group], header_size: u32) 
                 file: file as usize,
                 size: cursor,
                 raw_size,
+                section: u16::try_from(output_index + 1)
+                    .map_err(|_| "too many PE output sections")?,
             },
         });
         file = file.checked_add(raw_size).ok_or("PE file size overflows")?;

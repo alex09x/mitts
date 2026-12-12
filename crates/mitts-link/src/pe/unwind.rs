@@ -10,8 +10,7 @@
 
 use crate::bytes::Result;
 use crate::coff::Object;
-
-use super::image::Placement;
+use crate::pe::placement::Placement;
 
 pub(super) fn size(objects: &[Object<'_>], live: &[Vec<bool>]) -> Result<u32> {
     objects

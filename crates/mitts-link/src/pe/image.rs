@@ -14,6 +14,7 @@ use crate::{bytes::Result, coff::Object};
 
 use super::headers::{put, write_section, OPTIONAL};
 use super::{comdat, headers, imports, relocate, segments, unwind};
+use crate::pe::placement::Placement;
 
 pub(super) const IMAGE_BASE: u64 = 0x140_000_000;
 pub(super) const FILE_ALIGN: u32 = 512;
@@ -25,13 +26,6 @@ pub(super) const EXECUTE: u32 = 0x2000_0000;
 pub(super) const READ: u32 = 0x4000_0000;
 pub(super) const WRITE: u32 = 0x8000_0000;
 
-#[derive(Clone, Copy)]
-pub(super) struct Placement {
-    pub rva: u32,
-    pub file: usize,
-    pub size: u32,
-    pub raw_size: u32,
-}
 /// The parameters `link` takes together.
 pub struct ImageConfig<'a> {
     pub gc_sections: bool,
@@ -99,6 +93,7 @@ pub(super) fn link(
             file: file as usize,
             size: imports.thunk_size,
             raw_size: align(imports.thunk_size, FILE_ALIGN)?,
+            section: 0,
         };
         file = file
             .checked_add(place.raw_size)
@@ -119,6 +114,7 @@ pub(super) fn link(
             file: file as usize,
             size: imports.data_size,
             raw_size: align(imports.data_size, FILE_ALIGN)?,
+            section: 0,
         };
         file = file
             .checked_add(place.raw_size)
@@ -139,6 +135,7 @@ pub(super) fn link(
             file: file as usize,
             size: exception_size,
             raw_size: align(exception_size, FILE_ALIGN)?,
+            section: 0,
         };
         file = file
             .checked_add(place.raw_size)
@@ -159,6 +156,7 @@ pub(super) fn link(
             file: file as usize,
             size: 48,
             raw_size: FILE_ALIGN,
+            section: 0,
         };
         file = file
             .checked_add(place.raw_size)
@@ -192,6 +190,7 @@ pub(super) fn link(
             file: file as usize,
             size,
             raw_size: align(size, FILE_ALIGN)?,
+            section: 0,
         };
         file = file
             .checked_add(place.raw_size)

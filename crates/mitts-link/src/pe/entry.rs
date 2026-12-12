@@ -9,10 +9,7 @@
 
 use std::collections::HashMap;
 
-use super::{
-    image::{Placement, EXECUTE},
-    Result,
-};
+use super::{image::EXECUTE, Result};
 
 pub(super) fn add_image_base<T>(
     definitions: &HashMap<&[u8], T>,
@@ -46,6 +43,7 @@ pub(super) fn definitions<'a>(
     Ok(definitions)
 }
 use crate::coff::Object;
+use crate::pe::placement::Placement;
 
 pub(super) fn resolve(
     entry: &[u8],

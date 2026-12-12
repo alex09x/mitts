@@ -10,11 +10,11 @@
 use std::collections::HashMap;
 
 use super::{
-    headers::{put, write_section, OPTIONAL},
-    image::{align, Placement, FILE_ALIGN, INITIALIZED, READ, VIRTUAL_ALIGN},
-    Result,
+    headers::put, headers::write_section, headers::OPTIONAL, image::align, image::FILE_ALIGN,
+    image::INITIALIZED, image::READ, image::VIRTUAL_ALIGN, Result,
 };
 use crate::coff::Object;
+use crate::pe::placement::Placement;
 
 pub(super) fn make_relocatable(relocations: &mut Vec<u8>) {
     if relocations.is_empty() {
@@ -74,6 +74,7 @@ impl Table {
             file: *file as usize,
             size: self.size,
             raw_size: align(self.size, FILE_ALIGN)?,
+            section: 0,
         };
         *file = file
             .checked_add(place.raw_size)

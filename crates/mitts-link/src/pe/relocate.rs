@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use crate::bytes::{range, Result};
 use crate::coff::Object;
 
-use super::image::Placement;
 use super::segments::Segment;
+use crate::pe::placement::Placement;
 
 pub(super) fn base_relocations(
     objects: &[Object<'_>],
@@ -96,7 +96,7 @@ pub(super) fn apply(
                     .checked_add(offset)
                     .ok_or("COFF relocation overflows")?;
                 let dest = range(site, width, image.len())?;
-                let rva = symbol_rva(
+                let (rva, output_section) = symbol_rva(
                     objects,
                     placements,
                     definitions,
@@ -115,16 +115,23 @@ pub(super) fn apply(
                     1 | 2 => i128::from(image_base) + i128::from(rva) + addend,
                     3 => i128::from(rva) + addend,
                     10 | 11 => {
-                        let (index, segment) = segments
-                            .iter()
-                            .enumerate()
-                            .find(|(_, segment)| {
-                                rva >= u64::from(segment.place.rva)
-                                    && rva
-                                        < u64::from(segment.place.rva)
-                                            + u64::from(segment.place.size)
+                        let found = output_section
+                            .and_then(|section| {
+                                let index = usize::from(section).checked_sub(1)?;
+                                segments.get(index).map(|segment| (index, segment))
                             })
-                            .ok_or("COFF section-relative relocation has no output section")?;
+                            .or_else(|| {
+                                segments.iter().enumerate().find(|(_, segment)| {
+                                    rva >= u64::from(segment.place.rva)
+                                        && rva
+                                            < u64::from(segment.place.rva)
+                                                + u64::from(segment.place.size)
+                                })
+                            });
+                        let (index, segment) = found.ok_or_else(|| {
+                            let symbol = object.symbols[relocation.symbol].as_ref().unwrap();
+                            format!("COFF section-relative relocation for {} at RVA {rva:#x} has no output section", String::from_utf8_lossy(symbol.name))
+                        })?;
                         if relocation.kind == 10 {
                             (index as i128 + 1) + addend
                         } else {
@@ -167,7 +174,7 @@ fn symbol_rva(
     imports: &HashMap<Vec<u8>, u32>,
     oid: usize,
     mut sid: usize,
-) -> Result<u64> {
+) -> Result<(u64, Option<u16>)> {
     let object = &objects[oid];
     for _ in 0..=object.symbols.len() {
         let reference = object
@@ -185,7 +192,7 @@ fn symbol_rva(
             }
         } else if reference.section == 0 {
             if let Some(rva) = imports.get(reference.name) {
-                return Ok(u64::from(*rva));
+                return Ok((u64::from(*rva), None));
             }
             definitions.get(reference.name).copied()
         } else {
@@ -200,7 +207,10 @@ fn symbol_rva(
             if symbol.value > place.size {
                 return Err("COFF symbol is outside its section".into());
             }
-            return Ok(u64::from(place.rva) + u64::from(symbol.value));
+            return Ok((
+                u64::from(place.rva) + u64::from(symbol.value),
+                Some(place.section),
+            ));
         }
         if let Some(fallback) = reference.weak_fallback {
             sid = fallback;
