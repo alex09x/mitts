@@ -174,13 +174,16 @@ jobs:
           if (-not $magic.StartsWith($expected)) { throw "Unexpected executable format: $magic" }
           if ($env:PROJECT_BIN -eq 'rg') {
             & $exe --version
-            if ($LASTEXITCODE -ne 0) { throw 'ripgrep could not run' }
+            if ($LASTEXITCODE -ne 0) { throw ("ripgrep failed: {0} (0x{1:X8})" -f $LASTEXITCODE, [uint32]([int64]$LASTEXITCODE -band 0xffffffff)) }
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: link-${{ matrix.project.name }}-${{ matrix.os }}
-          path: ${{ runner.temp }}/project-link.log
+          path: |
+            ${{ runner.temp }}/project-link.log
+            ${{ runner.temp }}/project-target/release/rg.exe
+            ${{ runner.temp }}/project-target/release/rg.pdb
           if-no-files-found: ignore
           retention-days: 7
 
