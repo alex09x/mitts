@@ -21,6 +21,8 @@ semver = "1.0"
 indicatif = "0.17"
 anstream = "1.0"
 console = "0.15"
+# Cargo's own detection and encoding of OSC 9;4 terminal progress (`term.progress.term-integration`).
+anstyle-progress = "0.1.6"
 miette = { version = "7.6", features = ["fancy", "derive"] }
 toml = "1"
 # Already in the graph through toml; edits Cargo.toml in place for `add`, `remove`, `new`.

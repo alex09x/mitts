@@ -202,6 +202,7 @@ impl Ui {
         pb.set_prefix(prefix.to_string());
         pb.set_message("Planning compilation...".to_string());
         pb.enable_steady_tick(std::time::Duration::from_millis(80));
+        super::term_progress::start(!pb.is_hidden());
         pb
     }
 
@@ -209,6 +210,7 @@ impl Ui {
     pub fn set_build_progress_total(pb: &ProgressBar, total: usize, cached: usize) {
         pb.set_length(total as u64);
         pb.set_position(cached as u64);
+        super::term_progress::set(cached as u64, Some(total as u64));
         let style = ProgressStyle::default_bar()
             .tick_chars("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
             .template(
