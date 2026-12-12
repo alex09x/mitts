@@ -136,7 +136,20 @@ pub(super) fn groups(
         if merged && class.1 && !objects[oid].sections[sid].data.is_empty() {
             return Err("cannot merge initialized data into an uninitialized COFF section".into());
         }
-        let name = destination.unwrap_or_else(|| canonical_name(class).to_vec());
+        let name = destination.unwrap_or_else(|| {
+            let base = objects[oid].sections[sid]
+                .name
+                .split(|&byte| byte == b'$')
+                .next()
+                .unwrap_or_default();
+            if base == b".fptable" {
+                // The Windows CRT changes protection of this table by page.
+                // It must not share an output section with mutable data.
+                base.to_vec()
+            } else {
+                canonical_name(class).to_vec()
+            }
+        });
         let entry = grouped
             .entry((class.0, class.1, class.2, name))
             .or_default();

@@ -62,7 +62,14 @@ pub(super) fn build(
                             eprintln!("note: PDB omits unsupported CodeView S_STATICLOCAL records");
                         }
                     } else {
+                        let record_start = data.len();
                         data.extend_from_slice(&bytes[at..end]);
+                        while !data.len().is_multiple_of(4) {
+                            data.push(0);
+                        }
+                        let length = u16::try_from(data.len() - record_start - 2)
+                            .map_err(|_| "PDB symbol record is too large")?;
+                        data[record_start..record_start + 2].copy_from_slice(&length.to_le_bytes());
                     }
                     at = end;
                 }
@@ -131,6 +138,56 @@ mod tests {
     use std::{collections::HashMap, fs, process::Command};
 
     #[test]
+    fn aligns_unaligned_object_symbol_records_in_pdb() {
+        let mut section = 4u32.to_le_bytes().to_vec();
+        section.extend_from_slice(&0xf1u32.to_le_bytes());
+        section.extend_from_slice(&15u32.to_le_bytes());
+        section.extend_from_slice(&[7, 0, 1, 0x11, 0, 0, 0, 0, 0, 4, 0, 0x24, 0x11, 0, 0]);
+        section.push(0);
+        let module = build(&[&section], &HashMap::new(), &[], &[]).unwrap();
+        assert_eq!(module.symbol_bytes, 24);
+        assert_eq!(
+            u16::from_le_bytes(module.bytes[4..6].try_into().unwrap()),
+            10
+        );
+        assert_eq!(
+            u16::from_le_bytes(module.bytes[16..18].try_into().unwrap()),
+            6
+        );
+        #[cfg(target_os = "linux")]
+        {
+            let pdb = super::super::pdb_writer::build(
+                &[super::super::pdb_writer::Input {
+                    name: "unaligned",
+                    object: "unaligned",
+                    symbols: vec![&section],
+                    types: None,
+                }],
+                [3; 16],
+            )
+            .unwrap();
+            let path = std::env::temp_dir()
+                .join(format!("mitts-pdb-unaligned-{}.pdb", std::process::id()));
+            fs::write(&path, pdb).unwrap();
+            let output = Command::new("llvm-pdbutil")
+                .args(["dump", "--symbols"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            fs::remove_file(path).unwrap();
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && !text.contains("Error while processing"),
+                "{output:?}"
+            );
+            assert!(
+                text.contains("S_OBJNAME") && text.contains("S_UNAMESPACE"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn omits_only_undocumented_static_local_records() {
         let mut section = 4u32.to_le_bytes().to_vec();
         section.extend_from_slice(&0xf1u32.to_le_bytes());
@@ -138,8 +195,8 @@ mod tests {
         section.extend_from_slice(&[2, 0, 0x76, 0x11, 4, 0, 0x24, 0x11, 0, 0]);
         section.extend_from_slice(&[0, 0]);
         let module = build(&[&section], &HashMap::new(), &[], &[]).unwrap();
-        assert_eq!(module.symbol_bytes, 10);
-        assert_eq!(&module.bytes[4..10], &[4, 0, 0x24, 0x11, 0, 0]);
+        assert_eq!(module.symbol_bytes, 12);
+        assert_eq!(&module.bytes[4..12], &[6, 0, 0x24, 0x11, 0, 0, 0, 0]);
         section[14] = 0x77;
         assert!(build(&[&section], &HashMap::new(), &[], &[]).is_err());
     }
