@@ -70,13 +70,43 @@ fn builds_and_runs_a_threaded_rust_program_with_mitts_link() {
     let output = Command::new(&mitts)
         .current_dir(project)
         .args(["run", "--release", "--linker=mitts", "--cache-dir"])
-        .arg(cache)
+        .arg(&cache)
         .env("RUSTFLAGS", "-C link-arg=/DEBUG:NONE")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .output()
         .unwrap();
     let output = success(output);
     assert!(String::from_utf8_lossy(&output.stdout).contains("Windows Mitts Link: 42"));
+
+    // Exercise a real multi-dependency project after the small diagnostic fixture.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let real_target = root.join("real-mitts-target");
+    let output = Command::new(&mitts)
+        .current_dir(source)
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "--bin",
+            "mitts",
+            "--linker=mitts",
+            "--cache-dir",
+        ])
+        .arg(&cache)
+        .arg("--target-dir")
+        .arg(&real_target)
+        .env("RUSTFLAGS", "-C link-arg=/DEBUG:NONE")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .output()
+        .unwrap();
+    success(output);
+    let output = success(
+        Command::new(real_target.join("release/mitts.exe"))
+            .arg("--version")
+            .output()
+            .unwrap(),
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("mitts "));
 }
 
 fn success(output: Output) -> Output {
