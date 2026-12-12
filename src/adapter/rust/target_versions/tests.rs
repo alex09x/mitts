@@ -41,6 +41,62 @@ fn names_are_versions_of_one_file_when_only_the_key_differs() {
     assert_eq!(head(&format!("librand-{K1}")), "librand");
 }
 
+/// rustc 1.9x names the objects it keeps on macOS `app.<codegen unit>.<session>.rcgu.o`,
+/// with no key: one compile's objects share the session, another compile has another one.
+#[test]
+fn keyless_object_files_are_versions_by_their_compile() {
+    assert_eq!(
+        version_of("fd.4v2gc00jmohdf9r4kuexm9kcm.0creu2y.rcgu.o"),
+        Some(("fd.rcgu".to_string(), "0creu2y".to_string()))
+    );
+    assert_eq!(
+        version_of(&format!("librand-{K1}.rlib")),
+        Some(("librand".to_string(), K1.to_string()))
+    );
+    assert_eq!(version_of("fd.rcgu.o"), None);
+    assert_eq!(version_of("notes.txt"), None);
+
+    let dir = tempfile::tempdir().unwrap();
+    let deps = dir.path().join("debug/deps");
+    let old = ["fd.aaa.s1.rcgu.o", "fd.bbb.s1.rcgu.o"];
+    let new = ["fd.ccc.s2.rcgu.o", "fd.ddd.s2.rcgu.o"];
+    let other = ["other.eee.s1.rcgu.o", "other.fff.s0.rcgu.o"];
+    let all: Vec<String> = old
+        .iter()
+        .chain(&new)
+        .chain(&other)
+        .map(|s| s.to_string())
+        .collect();
+    files(&deps, &all);
+
+    assert!(prune_dir(&deps, &names(&new)) > 0);
+    for name in old {
+        assert!(!deps.join(name).exists(), "{name}");
+    }
+    for name in new.iter().chain(&other) {
+        assert!(deps.join(name).exists(), "{name}");
+    }
+}
+
+/// Cargo's objects in the same target carry no key either: a crate Cargo built there keeps
+/// all of them.
+#[test]
+fn objects_of_a_crate_cargo_built_in_the_target_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let deps = dir.path().join("debug/deps");
+    files(
+        &deps,
+        &[
+            "my_app.a.s1.rcgu.o".to_string(),
+            "my_app.b.s2.rcgu.o".to_string(),
+        ],
+    );
+    fs::create_dir_all(dir.path().join(format!("debug/.fingerprint/my-app-{K3}"))).unwrap();
+
+    prune_dir(&deps, &names(&["my_app.b.s2.rcgu.o"]));
+    assert!(deps.join("my_app.a.s1.rcgu.o").exists());
+}
+
 #[test]
 fn outputs_are_placed_in_deps_and_examples_of_their_profile() {
     let target = Path::new("/w/target");

@@ -269,7 +269,11 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
         &super::split_debuginfo::deps_dir(ctx.target_dir, ctx.opt.release),
         args.dest_binary,
     ) {
-        Ok(extra) => cached_outputs.extend(extra),
+        Ok(extra) => {
+            // Noted like the unit's other files: another compile's objects are old versions.
+            super::target_versions::note(ctx.target_dir, ctx.opt.release, &extra);
+            cached_outputs.extend(extra)
+        }
         Err(err) => {
             eprintln!(
                 "[mitts::warn] Unit '{}': storing split debug info failed: {err:#}. Not caching it.",
