@@ -18,6 +18,7 @@ on:
       - src/**
       - Cargo.toml
       - Cargo.lock
+      - crates/mitts-link/**
       - scripts/ci/project_check.ps1
       - .github/workflows/real-projects.yml
   workflow_dispatch:
@@ -69,6 +70,119 @@ jobs:
           name: mitts-${{ matrix.os }}
           path: out/
           retention-days: 3
+
+  linker-project:
+    name: Mitts Link on ${{ matrix.project.name }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022]
+        project:
+          - { name: slint-todo, repo: slint-ui/slint, rev: 372cf0ee5577c3dfec309a45e7b778ba4e81b734, manifest: examples/Cargo.toml, package: todo, bin: todo }
+          - { name: ripgrep, repo: BurntSushi/ripgrep, rev: 4649aa9700619f94cf9c66876e9549d83420e16c, manifest: Cargo.toml, package: ripgrep, bin: rg }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.98.0
+      - name: Build exact-source Mitts and Mitts Link
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:MITTS_INSTALL_ROOT = Join-Path $env:RUNNER_TEMP 'released'
+          if ($IsWindows) {
+            Get-Content -Raw site/install.ps1 | Invoke-Expression
+            $released = Join-Path $env:MITTS_INSTALL_ROOT 'bin/mitts.exe'
+          } else {
+            sh site/install.sh
+            if ($LASTEXITCODE -ne 0) { throw 'install.sh failed' }
+            $released = Join-Path $env:MITTS_INSTALL_ROOT 'bin/mitts'
+          }
+          $cache = Join-Path $env:RUNNER_TEMP 'bootstrap-cache'
+          $driverTarget = Join-Path $env:RUNNER_TEMP 'driver-build'
+          $linkerTarget = Join-Path $env:RUNNER_TEMP 'linker-build'
+          & $released build --locked --release --bin mitts --cache-dir $cache --target-dir $driverTarget
+          if ($LASTEXITCODE -ne 0) { throw 'mitts build failed' }
+          & $released build --locked --release --bin mitts-link --manifest-path crates/mitts-link/Cargo.toml --cache-dir $cache --target-dir $linkerTarget
+          if ($LASTEXITCODE -ne 0) { throw 'mitts-link build failed' }
+          $dir = Join-Path $env:RUNNER_TEMP 'mitts'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $exe = if ($IsWindows) { 'mitts.exe' } else { 'mitts' }
+          $linker = if ($IsWindows) { 'mitts-link.exe' } else { 'mitts-link' }
+          Copy-Item (Join-Path $driverTarget "release/$exe") $dir
+          Copy-Item (Join-Path $linkerTarget "release/$linker") $dir
+      - name: Install Linux development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake ninja-build pkg-config libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libudev-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - name: Fetch pinned project revision
+        shell: pwsh
+        env:
+          PROJECT_REPO: ${{ matrix.project.repo }}
+          PROJECT_REV: ${{ matrix.project.rev }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = Join-Path $env:RUNNER_TEMP 'project'
+          git init --quiet $project
+          if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+          git -c core.longpaths=true -C $project fetch --quiet --depth 1 "https://github.com/$env:PROJECT_REPO.git" $env:PROJECT_REV
+          if ($LASTEXITCODE -ne 0) { throw 'project fetch failed' }
+          git -c core.longpaths=true -c core.autocrlf=false -C $project checkout --quiet --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'project checkout failed' }
+      - name: Build with Mitts Link
+        shell: pwsh
+        env:
+          PROJECT_MANIFEST: ${{ matrix.project.manifest }}
+          PROJECT_PACKAGE: ${{ matrix.project.package }}
+          PROJECT_BIN: ${{ matrix.project.bin }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'mitts'
+          $mitts = Join-Path $dir ($IsWindows ? 'mitts.exe' : 'mitts')
+          $linker = Join-Path $dir ($IsWindows ? 'mitts-link.exe' : 'mitts-link')
+          if (-not $IsWindows) { chmod +x $mitts $linker }
+          $project = Join-Path $env:RUNNER_TEMP 'project'
+          $manifest = Join-Path $project $env:PROJECT_MANIFEST
+          $target = Join-Path $env:RUNNER_TEMP 'project-target'
+          $cache = Join-Path $env:RUNNER_TEMP 'project-cache'
+          $log = Join-Path $env:RUNNER_TEMP 'project-link.log'
+          $ErrorActionPreference = 'Continue'
+          Push-Location (Split-Path $manifest)
+          try {
+            & $mitts build --release --locked --manifest-path $manifest --package $env:PROJECT_PACKAGE --bin $env:PROJECT_BIN --linker=mitts --cache-dir $cache --target-dir $target -v 2>&1 | Tee-Object -FilePath $log
+            $code = $LASTEXITCODE
+          } finally {
+            Pop-Location
+            $ErrorActionPreference = 'Stop'
+          }
+          if ($code -ne 0) { throw "project build failed: $code" }
+          if (-not (Select-String -Path $log -Pattern 'linker:.*mitts-link' -Quiet)) { throw 'Mitts Link was not reported' }
+          $exe = Join-Path $target ('release/' + $env:PROJECT_BIN + ($IsWindows ? '.exe' : ''))
+          $bytes = [byte[]]::new(4)
+          $stream = [IO.File]::OpenRead($exe)
+          try { $read = $stream.Read($bytes, 0, 4) } finally { $stream.Dispose() }
+          if ($read -ne 4) { throw 'project executable is truncated' }
+          $magic = [BitConverter]::ToString($bytes, 0, 4)
+          $expected = if ($IsWindows) { '4D-5A' } elseif ($IsMacOS) { 'CF-FA-ED-FE' } else { '7F-45-4C-46' }
+          if (-not $magic.StartsWith($expected)) { throw "Unexpected executable format: $magic" }
+          if ($env:PROJECT_BIN -eq 'rg') {
+            & $exe --version
+            if ($LASTEXITCODE -ne 0) { throw 'ripgrep could not run' }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: link-${{ matrix.project.name }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/project-link.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   project:
     name: ${{ matrix.project.name }} (${{ matrix.os }})
