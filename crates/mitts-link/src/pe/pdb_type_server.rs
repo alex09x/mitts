@@ -227,6 +227,24 @@ mod tests {
             u32::from_le_bytes(second[32..36].try_into().unwrap()),
             0x1000
         );
+        #[cfg(target_os = "linux")]
+        {
+            let merged_path = dir.join("merged.pdb");
+            std::fs::write(&merged_path, &output).unwrap();
+            let dump = std::process::Command::new("llvm-pdbutil")
+                .args(["dump", "--types", "--ids", "--symbols"])
+                .arg(&merged_path)
+                .output()
+                .unwrap();
+            assert!(dump.status.success(), "{dump:?}");
+            let report = String::from_utf8_lossy(&dump.stdout);
+            assert!(
+                report.contains("LF_PROCEDURE")
+                    && report.contains("LF_FUNC_ID")
+                    && report.contains("S_GPROC32"),
+                "{report}"
+            );
+        }
         descriptor[0] ^= 1;
         assert!(matches!(super::load(&descriptor), Err(error) if error.contains("different GUID")));
         std::fs::remove_dir_all(dir).unwrap();
