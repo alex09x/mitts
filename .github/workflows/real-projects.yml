@@ -163,7 +163,7 @@ jobs:
             $ErrorActionPreference = 'Stop'
           }
           if ($code -ne 0) { throw "project build failed: $code" }
-          if (-not (Select-String -Path $log -Pattern 'linker:.*mitts-link' -Quiet)) { throw 'Mitts Link was not reported' }
+          if (-not (Select-String -Path $log -Pattern 'linker:.*mitts-link|linker=.*mitts-link' -Quiet)) { throw 'Mitts Link was not reported' }
           $exe = Join-Path $target ('release/' + $env:PROJECT_BIN + ($IsWindows ? '.exe' : ''))
           $bytes = [byte[]]::new(4)
           $stream = [IO.File]::OpenRead($exe)
