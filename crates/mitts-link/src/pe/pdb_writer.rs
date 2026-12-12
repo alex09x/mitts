@@ -174,6 +174,7 @@ fn assemble(
 mod tests {
     use super::*;
     use crate::coff::Object;
+    use crate::pe::{codeview_relocate, comdat, entry, segments};
     use std::{fs, process::Command};
 
     #[test]
@@ -205,17 +206,29 @@ mod tests {
             .iter()
             .map(|bytes| Object::parse(bytes).unwrap())
             .collect::<Vec<_>>();
+        let live = comdat::select(&objects).unwrap();
+        let groups = segments::groups(&objects, &live, &[]).unwrap();
+        let placed = segments::place(&objects, &groups, 512).unwrap();
+        let definitions = entry::definitions(&objects, &live).unwrap();
+        let relocated = codeview_relocate::collect(
+            &objects,
+            &placed.placements,
+            &definitions,
+            &HashMap::new(),
+            &placed.segments,
+            &live,
+        )
+        .unwrap();
         let inputs = objects
             .iter()
             .enumerate()
             .map(|(i, object)| Input {
                 name: if i == 0 { "first" } else { "second" },
                 object: if i == 0 { "first.obj" } else { "second.obj" },
-                symbols: object
-                    .sections
+                symbols: relocated
                     .iter()
-                    .filter(|s| s.name == b".debug$S")
-                    .map(|s| s.data)
+                    .filter(|(oid, _, _)| *oid == i)
+                    .map(|(_, _, bytes)| bytes.as_slice())
                     .collect(),
                 types: object
                     .sections
@@ -224,22 +237,39 @@ mod tests {
                     .map(|s| s.data),
             })
             .collect::<Vec<_>>();
-        let sections = [pdb_dbi_layout::Section {
-            size: 0x1000,
-            characteristics: 0x6000_0020,
-        }];
-        let contributions = [pdb_dbi_layout::Contribution {
-            section: 1,
-            offset: 0x20,
-            size: 0x30,
-            characteristics: 0x6000_0020,
-            module: 0,
-        }];
-        let mut headers = [0u8; 40];
-        headers[..5].copy_from_slice(b".text");
-        headers[8..12].copy_from_slice(&0x1000u32.to_le_bytes());
-        headers[12..16].copy_from_slice(&0x1000u32.to_le_bytes());
-        headers[36..40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+        let sections = placed
+            .segments
+            .iter()
+            .map(|segment| pdb_dbi_layout::Section {
+                size: segment.place.size,
+                characteristics: segment.flags,
+            })
+            .collect::<Vec<_>>();
+        let mut headers = Vec::new();
+        for segment in &placed.segments {
+            let mut header = [0u8; 40];
+            let len = segment.name.len().min(8);
+            header[..len].copy_from_slice(&segment.name[..len]);
+            header[8..12].copy_from_slice(&segment.place.size.to_le_bytes());
+            header[12..16].copy_from_slice(&segment.place.rva.to_le_bytes());
+            header[36..40].copy_from_slice(&segment.flags.to_le_bytes());
+            headers.extend(header);
+        }
+        let mut contributions = Vec::new();
+        for (oid, object) in objects.iter().enumerate() {
+            for (sid, section) in object.sections.iter().enumerate() {
+                if let Some(place) = placed.placements[oid][sid] {
+                    let segment = &placed.segments[usize::from(place.section) - 1];
+                    contributions.push(pdb_dbi_layout::Contribution {
+                        section: place.section,
+                        offset: place.rva - segment.place.rva,
+                        size: place.size,
+                        characteristics: section.characteristics,
+                        module: oid as u16,
+                    });
+                }
+            }
+        }
         let layout = ImageLayout {
             sections: &sections,
             contributions: &contributions,
@@ -258,6 +288,7 @@ mod tests {
                 "--section-contribs",
                 "--section-map",
                 "--section-headers",
+                "-l",
             ])
             .arg(&path)
             .output()
@@ -269,6 +300,27 @@ mod tests {
             String::from_utf8_lossy(&result.stderr)
         );
         let dump = String::from_utf8_lossy(&result.stdout);
+        for (oid, object) in objects.iter().enumerate() {
+            let name = if oid == 0 {
+                b"first".as_slice()
+            } else {
+                b"second".as_slice()
+            };
+            let function = object
+                .symbols
+                .iter()
+                .flatten()
+                .find(|symbol| symbol.name == name)
+                .unwrap();
+            let place = placed.placements[oid][(function.section - 1) as usize].unwrap();
+            let segment = &placed.segments[usize::from(place.section) - 1];
+            let offset = place.rva - segment.place.rva + function.value;
+            let address = format!("{:04X}:{:08X}-", place.section, offset);
+            assert!(
+                dump.contains(&address),
+                "missing relocated line address {address}: {dump}"
+            );
+        }
         for name in [
             "first.obj",
             "second.obj",
@@ -281,6 +333,26 @@ mod tests {
         ] {
             assert!(dump.contains(name), "missing {name}: {dump}");
         }
+        let mut procedure_count = 0;
+        let mut lines = dump.lines();
+        while let Some(line) = lines.next() {
+            if line.contains("S_GPROC32") {
+                let details = lines.next().unwrap();
+                let end = details
+                    .split("end = ")
+                    .nth(1)
+                    .unwrap()
+                    .split(',')
+                    .next()
+                    .unwrap()
+                    .trim()
+                    .parse::<u32>()
+                    .unwrap();
+                assert!(end > 0, "missing PDB procedure scope end: {details}");
+                procedure_count += 1;
+            }
+        }
+        assert_eq!(procedure_count, 2);
         assert!(build_with_layout(
             &inputs,
             [0; 16],

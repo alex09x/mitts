@@ -94,6 +94,7 @@ pub(super) fn build(
             _ => return Err(format!("unsupported CodeView subsection {kind:#x}")),
         }
     }
+    super::pdb_scope::rewrite(&mut symbols)?;
     let symbol_bytes =
         u32::try_from(symbols.len()).map_err(|_| "PDB module symbols are too large")?;
     let c13_bytes = u32::try_from(c13.len()).map_err(|_| "PDB module lines are too large")?;
