@@ -156,6 +156,22 @@ fn codeview_is_excluded_from_release_and_emitted_to_pdb_on_debug() {
         .unwrap();
     assert!(result.status.success(), "{result:?}");
     assert_eq!(fs::read(extracted).unwrap(), second_content);
+    let result = Command::new("llvm-pdbutil")
+        .args([
+            "pretty",
+            "--native",
+            "--injected-sources",
+            "--injected-source-content",
+        ])
+        .arg(natvis_exe.with_extension("pdb"))
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let visualizers = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        visualizers.contains("Item") && visualizers.contains("Other"),
+        "{visualizers}"
+    );
     let missing_exe = dir.join("missing.exe");
     let result = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
         .args(["--coff-x64", "/debug", "/natvis:missing-file.natvis"])

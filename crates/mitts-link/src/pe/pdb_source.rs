@@ -205,7 +205,7 @@ mod tests {
         let result = Command::new("llvm-pdbutil")
             .args(["export", "--stream=/src/headerblock"])
             .arg(format!("--out={}", reference_header.display()))
-            .arg(reference)
+            .arg(&reference)
             .output()
             .unwrap();
         assert!(result.status.success(), "{result:?}");
@@ -251,11 +251,28 @@ mod tests {
             .arg("export")
             .arg(format!("--stream={stream_name}"))
             .arg(format!("--out={}", extracted.display()))
-            .arg(path)
+            .arg(&path)
             .output()
             .unwrap();
         assert!(result.status.success(), "{result:?}");
         assert_eq!(fs::read(extracted).unwrap(), content);
+        for candidate in [&reference, &path] {
+            let result = Command::new("llvm-pdbutil")
+                .args([
+                    "pretty",
+                    "--native",
+                    "--injected-sources",
+                    "--injected-source-content",
+                ])
+                .arg(candidate)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(
+                String::from_utf8_lossy(&result.stdout).contains("AutoVisualizer"),
+                "{result:?}"
+            );
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 }
