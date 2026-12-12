@@ -49,6 +49,7 @@ pub mod diagnostics_json;
 pub mod doctest;
 pub mod env_macro;
 pub mod env_macro_cache;
+mod env_macro_inline_test;
 pub mod env_macro_scope;
 mod env_macro_test_only;
 pub mod features;

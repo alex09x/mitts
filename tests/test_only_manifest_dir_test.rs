@@ -90,6 +90,91 @@ fn a_test_only_read_lets_a_second_checkout_reuse_the_library() {
     );
 }
 
+/// Issue 297 (Mailcraft): reads behind `#[cfg(test)] #[path = "x_tests.rs"] mod x_tests;`
+/// and inside an inline `#[cfg(test)] mod tests { }` are test-only too.
+#[test]
+fn path_and_inline_test_modules_let_a_second_checkout_reuse_the_library() {
+    let d = checkouts(&[
+        ("src/lib.rs", "pub mod browser;\npub mod theme;\n"),
+        (
+            "src/browser.rs",
+            "pub fn open() {}\n#[cfg(test)]\n#[path = \"browser_tests.rs\"]\nmod browser_tests;\n",
+        ),
+        ("src/browser_tests.rs", READS_ROOT),
+        (
+            "src/theme.rs",
+            "pub fn dark() -> bool { true }\n#[cfg(test)]\nmod tests {\n    \
+             const ROOT: &str = env!(\"CARGO_MANIFEST_DIR\");\n}\n",
+        ),
+    ]);
+    assert_eq!(compiled(d.path(), "a", &["build", "--lib"]), 1);
+    assert_eq!(compiled(d.path(), "b", &["build", "--lib"]), 0);
+}
+
+/// Issue 297 (Mailcraft): a `build.rs` reading the manifest dir locks the build script
+/// alone; the library, which never compiles `build.rs`, is reused by a second checkout.
+#[test]
+fn a_build_script_read_lets_a_second_checkout_reuse_the_library() {
+    let d = checkouts(&[
+        (
+            "build.rs",
+            "fn main() {\n    let dir = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\"));\n    \
+             assert!(dir.join(\"Cargo.toml\").is_file());\n}\n",
+        ),
+        ("src/lib.rs", "pub fn answer() -> u32 { 42 }\n"),
+    ]);
+    let first = compiled(d.path(), "a", &["build", "--lib"]);
+    let second = compiled(d.path(), "b", &["build", "--lib"]);
+    assert_eq!(
+        second,
+        first - 1,
+        "only the build script recompiles in the second checkout"
+    );
+}
+
+/// The other side: a build script that writes the checkout path into generated code still
+/// gives each checkout its own library, and the second one sees its own path.
+#[test]
+fn a_build_script_that_generates_the_path_keeps_the_library_per_checkout() {
+    let d = checkouts(&[
+        (
+            "build.rs",
+            "fn main() {\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n    \
+             let code = format!(\"pub const ROOT: &str = {:?};\", env!(\"CARGO_MANIFEST_DIR\"));\n    \
+             std::fs::write(std::path::Path::new(&out).join(\"gen.rs\"), code).unwrap();\n}\n",
+        ),
+        (
+            "src/lib.rs",
+            "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n",
+        ),
+        (
+            "examples/show.rs",
+            "fn main() { println!(\"{}\", pathprobe::ROOT); }\n",
+        ),
+    ]);
+    assert!(compiled(d.path(), "a", &["build", "--lib"]) >= 1);
+    assert!(
+        compiled(d.path(), "b", &["build", "--lib"]) >= 1,
+        "generated code differs per checkout"
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_mitts"))
+        .args(["run", "-q", "--example", "show", "--offline", "--cache-dir"])
+        .arg(d.path().join("cache"))
+        .current_dir(d.path().join("b"))
+        .env("CARGO_HOME", d.path().join("cargo-home"))
+        .env("MITTS_SHARE_WORKSPACE_CRATES", "1")
+        .env_remove("MITTS_CACHE_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(printed.trim().ends_with("/b"), "{printed}");
+}
+
 #[test]
 fn a_read_outside_cfg_test_still_keys_the_library_on_the_path() {
     let d = checkouts(&[

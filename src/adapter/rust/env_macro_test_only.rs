@@ -14,12 +14,15 @@
 //! tests;` never compiles that read outside its unit tests, yet the per-package `env!`
 //! scan keyed the plain library on the absolute checkout path, so a second checkout
 //! rebuilt it. A file counts as test-only when the module chain from the target's root
-//! file down to it passes a declaration `#[cfg(test)] mod name;`. Anything this textual
-//! walk cannot follow (an inline parent module, `#[path]`, a name declared twice, a parent
-//! file that cannot be read) answers "not test-only", keeping the lock, and the
-//! publish-time workspace-path scan stays the safety net behind it.
+//! file down to it passes a declaration `#[cfg(test)] mod name;` (also as
+//! `#[cfg(test)] #[path = "name_tests.rs"] mod name_tests;` from a sibling file), or when
+//! all its reads sit in inline `#[cfg(test)] mod name { }` blocks (issue 297). Anything
+//! this textual walk cannot follow (an inline parent module, a `#[path]` to another
+//! directory, a name declared twice, a parent file that cannot be read) answers "not
+//! test-only", keeping the lock, and the publish-time workspace-path scan stays the
+//! safety net behind it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// True when `file` is reached from `root` (the target's root source file) only through a
 /// `#[cfg(test)] mod name;` declaration.
@@ -51,15 +54,16 @@ pub fn is_test_only(root: &Path, file: &Path) -> bool {
         if !decl_dir.starts_with(root_dir) {
             return false;
         }
-        let Some(parent) = parent_file(root, root_dir, &decl_dir) else {
-            return false;
-        };
-        let Ok(text) = std::fs::read_to_string(&parent) else {
-            return false;
-        };
-        match declaration_is_cfg_test(&text, &name.to_string_lossy()) {
-            Some(true) => return true,
-            Some(false) => current = parent,
+        let standard = parent_file(root, root_dir, &decl_dir).and_then(|parent| {
+            let text = std::fs::read_to_string(&parent).ok()?;
+            Some((
+                parent,
+                declaration_is_cfg_test(&text, &name.to_string_lossy())?,
+            ))
+        });
+        match standard.or_else(|| path_declaration(&current)) {
+            Some((_, true)) => return true,
+            Some((parent, false)) => current = parent,
             None => return false,
         }
     }
@@ -85,20 +89,61 @@ fn parent_file(root: &Path, root_dir: &Path, decl_dir: &Path) -> Option<std::pat
 /// `#[cfg(test)]`. `None` when there is no such declaration, more than one, or it has a
 /// `#[path]` attribute.
 fn declaration_is_cfg_test(text: &str, name: &str) -> Option<bool> {
-    let lines: Vec<&str> = text.lines().collect();
     let mut found = None;
+    for (declared, attrs) in out_of_line_mods(text) {
+        if declared != name {
+            continue;
+        }
+        if found.is_some() || attrs.contains("#[path") {
+            return None;
+        }
+        found = Some(attrs_cfg_test(&attrs));
+    }
+    found
+}
+
+use super::env_macro_inline_test::attrs_cfg_test;
+
+/// The file that declares `file` as `#[path = "<its name>"] mod x;` from a sibling file
+/// (a `#[path]` on an out-of-line module is relative to the declaring file's directory),
+/// and whether that declaration carries `#[cfg(test)]`. `None` unless exactly one exists.
+fn path_declaration(file: &Path) -> Option<(PathBuf, bool)> {
+    let dir = file.parent()?;
+    let wanted = format!("#[path=\"{}\"]", file.file_name()?.to_str()?);
+    let mut found = None;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path == file || path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for (_, attrs) in out_of_line_mods(&text) {
+            if attrs.contains(&wanted) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some((path.clone(), attrs_cfg_test(&attrs)));
+            }
+        }
+    }
+    found
+}
+
+/// Every out-of-line `mod name;` in `text` with its attributes (same line, then the lines
+/// just above, comments skipped), whitespace removed.
+pub(super) fn out_of_line_mods(text: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut mods = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let code = line.trim();
         if code.starts_with("//") {
             continue;
         }
-        let Some(before) = declared_here(code, name) else {
+        let Some((before, name)) = declared_here(code) else {
             continue;
         };
-        if found.is_some() {
-            return None;
-        }
-        // Attributes on the same line, then on the lines just above (comments skipped).
         let mut attrs = before.to_string();
         for prev in lines[..i].iter().rev() {
             let prev = prev.trim();
@@ -109,23 +154,23 @@ fn declaration_is_cfg_test(text: &str, name: &str) -> Option<bool> {
             }
         }
         let attrs: String = attrs.chars().filter(|c| !c.is_whitespace()).collect();
-        if attrs.contains("#[path") {
-            return None;
-        }
-        found = Some(attrs.contains("#[cfg(test)]"));
+        mods.push((name.to_string(), attrs));
     }
-    found
+    mods
 }
 
-/// For a line declaring `mod name;` (any visibility), the text before `mod`.
-fn declared_here<'a>(code: &'a str, name: &str) -> Option<&'a str> {
+/// For a line declaring `mod name;` (any visibility), the text before `mod` and the name.
+fn declared_here(code: &str) -> Option<(&str, &str)> {
     let at = code.find("mod ")?;
     if at > 0 && !code[..at].ends_with([' ', ')', ']']) {
         return None;
     }
     let rest = code[at + 4..].trim_start();
-    let rest = rest.strip_prefix(name)?;
-    rest.trim_start().starts_with(';').then_some(&code[..at])
+    let end = rest
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    let (name, tail) = rest.split_at(end);
+    (!name.is_empty() && tail.trim_start().starts_with(';')).then_some((&code[..at], name))
 }
 
 #[cfg(test)]
@@ -188,9 +233,10 @@ mod tests {
             // Not test-only: cfg(any(test, ...)) and cfg(not(test)).
             "#[cfg(any(test, feature = \"x\"))]\nmod tests;\n",
             "#[cfg(not(test))]\nmod tests;\n",
-            // Declared twice, or with #[path].
+            // Declared twice, or through #[path] without cfg(test) or to another directory.
             "#[cfg(test)]\nmod tests;\n#[cfg(not(test))]\nmod tests;\n",
-            "#[cfg(test)]\n#[path = \"tests.rs\"]\nmod tests;\n",
+            "#[path = \"tests.rs\"]\nmod checks;\n",
+            "#[cfg(test)]\n#[path = \"sub/tests.rs\"]\nmod checks;\n",
             // Only a commented-out or no declaration.
             "// #[cfg(test)] mod tests;\n",
             "pub fn a() {}\n",
@@ -211,6 +257,44 @@ mod tests {
             &d.path().join("src/lib.rs"),
             &d.path().join("src/a/b.rs")
         ));
+    }
+
+    #[test]
+    fn a_cfg_test_path_declaration_in_a_sibling_file_is_test_only() {
+        // Mailcraft: `browser.rs` holds `#[cfg(test)] #[path = "browser_tests.rs"] mod ...;`.
+        let d = tree(&[
+            ("src/main.rs", "mod browser;\nfn main() {}\n"),
+            (
+                "src/browser.rs",
+                "#[cfg(test)]\n#[path = \"browser_tests.rs\"]\nmod browser_tests;\n",
+            ),
+            ("src/browser_tests.rs", ""),
+            (
+                "src/lib.rs",
+                "#[cfg(test)] #[path = \"tests.rs\"] mod checks;\n",
+            ),
+            ("src/tests.rs", ""),
+        ]);
+        let main = d.path().join("src/main.rs");
+        assert!(is_test_only(&main, &d.path().join("src/browser_tests.rs")));
+        let lib = d.path().join("src/lib.rs");
+        assert!(is_test_only(&lib, &d.path().join("src/tests.rs")));
+    }
+
+    #[test]
+    fn cfg_all_with_test_is_test_only() {
+        let d = tree(&[
+            (
+                "src/lib.rs",
+                "#[cfg(all(test, not(target_arch = \"wasm32\")))]\nmod tests;\n\
+                 #[cfg(all(feature = \"x\", unix))]\nmod other;\n",
+            ),
+            ("src/tests.rs", ""),
+            ("src/other.rs", ""),
+        ]);
+        let root = d.path().join("src/lib.rs");
+        assert!(is_test_only(&root, &d.path().join("src/tests.rs")));
+        assert!(!is_test_only(&root, &d.path().join("src/other.rs")));
     }
 
     #[test]
