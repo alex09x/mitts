@@ -14,6 +14,46 @@ use std::fs;
 use std::process::Command;
 
 #[test]
+fn discarded_comdat_does_not_require_its_transitive_archive_symbols() {
+    let temp = std::env::temp_dir().join(format!("mitts-pe-dead-archive-{}", std::process::id()));
+    fs::create_dir_all(&temp).unwrap();
+    let entry = temp.join("entry.s");
+    let helper = temp.join("helper.s");
+    fs::write(&entry, ".text\n.globl mainCRTStartup\nmainCRTStartup:\n ret\n.section .text$dead,\"xr\",discard,dead\n.globl dead\ndead:\n call helper\n ret\n").unwrap();
+    fs::write(&helper, ".section .text$helper,\"xr\",discard,helper\n.globl helper\nhelper:\n call unavailable\n ret\n").unwrap();
+    let mut objects = Vec::new();
+    for source in [&entry, &helper] {
+        let object = source.with_extension("obj");
+        let result = Command::new("clang")
+            .args(["--target=x86_64-pc-windows-msvc", "-c"])
+            .arg(source)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        objects.push(object);
+    }
+    let archive = temp.join("helper.lib");
+    let result = Command::new("llvm-ar")
+        .arg("rcs")
+        .arg(&archive)
+        .arg(&objects[1])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let output = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/opt:ref"])
+        .arg(format!("/out:{}", temp.join("test.exe").display()))
+        .arg(&objects[0])
+        .arg(&archive)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
 fn undefined_symbol_names_its_referencing_function() {
     let temp = std::env::temp_dir().join(format!("mitts-pe-undefined-{}", std::process::id()));
     fs::create_dir_all(&temp).unwrap();
