@@ -40,6 +40,7 @@ pub(super) fn link(
     imports: &imports::Table<'_>,
     gc_sections: bool,
     forced: &[Vec<u8>],
+    dll: Option<&super::exports::Table>,
 ) -> Result<Vec<u8>> {
     let mut live = comdat::select(objects)?;
     if gc_sections {
@@ -50,7 +51,8 @@ pub(super) fn link(
             live[oid][sid] && (section.name == b".tls" || section.name.starts_with(b".tls$"))
         })
     });
-    let has_base_relocations = has_tls
+    let has_base_relocations = dll.is_some()
+        || has_tls
         || objects.iter().enumerate().any(|(oid, object)| {
             object.sections.iter().enumerate().any(|(sid, section)| {
                 live[oid][sid]
@@ -69,6 +71,7 @@ pub(super) fn link(
         + usize::from(has_base_relocations)
         + usize::from(exception_size != 0)
         + usize::from(has_tls);
+    let sections = sections + usize::from(dll.is_some());
     if sections == 0 || sections > 96 {
         return Err("PE output requires between 1 and 96 loadable sections".into());
     }
@@ -158,10 +161,16 @@ pub(super) fn link(
     } else {
         None
     };
+    let export_table = dll
+        .map(|dll| dll.place(&mut file, &mut virtual_address))
+        .transpose()?;
     let tls_fixups = tls_directory.map_or_else(Vec::new, |place| {
         vec![place.rva, place.rva + 8, place.rva + 16]
     });
-    let base_relocations = relocate::base_relocations(objects, &placements, &tls_fixups)?;
+    let mut base_relocations = relocate::base_relocations(objects, &placements, &tls_fixups)?;
+    if dll.is_some() {
+        super::exports::make_relocatable(&mut base_relocations);
+    }
     let relocation_section = if !base_relocations.is_empty() {
         let size =
             u32::try_from(base_relocations.len()).map_err(|_| "PE relocation table overflows")?;
@@ -203,26 +212,7 @@ pub(super) fn link(
             }
         }
     }
-    let (entry_object, entry_symbol) = definitions.get(entry).copied().ok_or_else(|| {
-        format!(
-            "missing COFF entry symbol {}",
-            String::from_utf8_lossy(entry)
-        )
-    })?;
-    let entry_symbol = objects[entry_object].symbols[entry_symbol]
-        .as_ref()
-        .unwrap();
-    let entry_section = (entry_symbol.section - 1) as usize;
-    let entry_place = placements[entry_object][entry_section].ok_or("entry is not loadable")?;
-    if entry_symbol.value >= entry_place.size
-        || objects[entry_object].sections[entry_section].characteristics & EXECUTE == 0
-    {
-        return Err("entry must refer to executable code".into());
-    }
-    let entry_rva = entry_place
-        .rva
-        .checked_add(entry_symbol.value)
-        .ok_or("entry address overflows")?;
+    let entry_rva = super::entry::resolve(entry, &definitions, objects, &placements)?;
     let mut bytes = vec![0; file as usize];
     headers::initialize(
         &mut bytes,
@@ -232,6 +222,9 @@ pub(super) fn link(
         header_size,
         relocation_section.is_some(),
     );
+    if dll.is_some() {
+        super::exports::mark_dll(&mut bytes);
+    }
     let optional = OPTIONAL;
     let mut ordinal = 0;
     for segment in &layout.segments {
@@ -354,6 +347,17 @@ pub(super) fn link(
                 (section.rva + symbol.value).to_le_bytes(),
             );
         }
+        ordinal += 1;
+    }
+    if let (Some(place), Some(dll)) = (export_table, dll) {
+        dll.emit(
+            &mut bytes,
+            place,
+            section_headers + ordinal * 40,
+            objects,
+            &placements,
+            &definitions,
+        )?;
         ordinal += 1;
     }
     if let Some(place) = relocation_section {

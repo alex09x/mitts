@@ -10,6 +10,8 @@
 
 mod archive;
 mod comdat;
+mod entry;
+mod exports;
 mod headers;
 mod image;
 mod imports;
@@ -52,6 +54,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         paths.push(options.library(library)?);
     }
     let mut forced = options.forced.clone();
+    let mut exports = options.exports.clone();
     loop {
         let inputs = paths
             .iter()
@@ -62,13 +65,16 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         let mut discovered = Vec::new();
         let mut versions = HashMap::new();
         let previous_forced = forced.len();
+        let previous_exports = exports.len();
         for object in &objects {
             for section in object
                 .sections
                 .iter()
                 .filter(|section| section.name == b".drectve")
             {
-                for library in options::directives(section.data, &mut versions, &mut forced)? {
+                for library in
+                    options::directives(section.data, &mut versions, &mut forced, &mut exports)?
+                {
                     let path = options.library(&library)?;
                     if !paths.contains(&path) && !discovered.contains(&path) {
                         discovered.push(path);
@@ -76,7 +82,13 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 }
             }
         }
-        if discovered.is_empty() && previous_forced == forced.len() {
+        if discovered.is_empty()
+            && previous_forced == forced.len()
+            && previous_exports == exports.len()
+        {
+            if !options.dll && !exports.is_empty() {
+                return Err("PE exports currently require /DLL".into());
+            }
             for name in &forced {
                 let defined = objects.iter().any(|object| {
                     object.symbols.iter().flatten().any(|symbol| {
@@ -101,12 +113,23 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 }
             }
             let imports = imports::Table::new(selected)?;
+            let dll = if options.dll {
+                let name = options
+                    .output
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or("invalid DLL filename")?;
+                Some(exports::Table::new(name.as_bytes().to_vec(), exports)?)
+            } else {
+                None
+            };
             let bytes = image::link(
                 &objects,
                 options.entry.as_bytes(),
                 &imports,
                 options.gc_sections,
                 &forced,
+                dll.as_ref(),
             )?;
             return crate::publish(&options.output, &[&bytes], 0o755, true)
                 .map_err(|e| format!("{}: {e}", options.output.display()));

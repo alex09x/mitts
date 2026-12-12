@@ -21,6 +21,8 @@ pub(super) struct Options {
     pub library_paths: Vec<PathBuf>,
     pub default_libraries: Vec<OsString>,
     pub forced: Vec<Vec<u8>>,
+    pub dll: bool,
+    pub exports: Vec<super::exports::Export>,
     pub gc_sections: bool,
     pub help: bool,
 }
@@ -29,6 +31,7 @@ pub(super) fn directives(
     data: &[u8],
     versions: &mut HashMap<String, String>,
     forced: &mut Vec<Vec<u8>>,
+    exports: &mut Vec<super::exports::Export>,
 ) -> Result<Vec<OsString>> {
     let text = std::str::from_utf8(data).map_err(|_| "invalid COFF directive encoding")?;
     let mut libraries = Vec::new();
@@ -44,6 +47,14 @@ pub(super) fn directives(
             }
             if !forced.iter().any(|existing| existing == name) {
                 forced.push(name.to_vec());
+            }
+        } else if lower.starts_with("/export:") || lower.starts_with("-export:") {
+            let export = super::exports::Export::parse(&text[8..])?;
+            if !forced.contains(&export.symbol) {
+                forced.push(export.symbol.clone());
+            }
+            if !exports.contains(&export) {
+                exports.push(export);
             }
         } else if lower.starts_with("/failifmismatch:") || lower.starts_with("-failifmismatch:") {
             let (name, value) = text[16..]
@@ -75,12 +86,15 @@ impl Options {
                 .unwrap_or_default(),
             default_libraries: Vec::new(),
             forced: Vec::new(),
+            dll: false,
+            exports: Vec::new(),
             gc_sections: false,
             help: false,
         };
         let mut files = Vec::new();
         let mut expanded = Vec::new();
         let mut debug = false;
+        let mut entry_set = false;
         expand(args, &mut files, &mut expanded)?;
         for arg in expanded {
             let text = arg.to_str().ok_or("COFF arguments must be UTF-8")?;
@@ -95,6 +109,7 @@ impl Options {
                 // This option applies only when PDB output is enabled.
             } else if lower.starts_with("/entry:") {
                 options.entry = text[7..].to_owned();
+                entry_set = true;
             } else if lower.starts_with("/out:") {
                 options.output = text[5..].into();
             } else if lower.starts_with("/libpath:") {
@@ -107,6 +122,12 @@ impl Options {
                     return Err("empty COFF /INCLUDE symbol".into());
                 }
                 options.forced.push(name.to_vec());
+            } else if lower == "/dll" {
+                options.dll = true;
+            } else if lower.starts_with("/export:") {
+                let export = super::exports::Export::parse(&text[8..])?;
+                options.forced.push(export.symbol.clone());
+                options.exports.push(export);
             } else if let Some(choices) = lower.strip_prefix("/opt:") {
                 for choice in choices.split(',') {
                     match choice {
@@ -131,6 +152,12 @@ impl Options {
         }
         if debug {
             return Err("PDB debug output is not yet supported".into());
+        }
+        if !options.dll && !options.exports.is_empty() {
+            return Err("PE exports currently require /DLL".into());
+        }
+        if options.dll && !entry_set {
+            options.entry = "DllMainCRTStartup".into();
         }
         if !options.help && (options.entry.is_empty() || options.inputs.is_empty()) {
             return Err("COFF linking requires an entry symbol and input objects".into());
