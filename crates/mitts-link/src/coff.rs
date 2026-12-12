@@ -12,9 +12,14 @@ use crate::bytes::{index, range, read, u16_at, u32_at, Result};
 
 const MACHINE_AMD64: u16 = 0x8664;
 const HEADER_SIZE: usize = 20;
+const BIG_HEADER_SIZE: usize = 56;
 const SECTION_SIZE: usize = 40;
 const SYMBOL_SIZE: usize = 18;
+const BIG_SYMBOL_SIZE: usize = 20;
 const RELOCATION_SIZE: usize = 10;
+const BIGOBJ_MAGIC: [u8; 16] = [
+    0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8,
+];
 
 #[derive(Debug)]
 pub struct Object<'a> {
@@ -42,7 +47,7 @@ pub struct Comdat {
 pub struct Symbol<'a> {
     pub name: &'a [u8],
     pub value: u32,
-    pub section: i16,
+    pub section: i32,
     pub storage_class: u8,
     pub weak_fallback: Option<usize>,
 }
@@ -55,22 +60,44 @@ pub struct Relocation {
 }
 
 impl<'a> Object<'a> {
+    pub fn is_bigobj(data: &[u8]) -> bool {
+        data.starts_with(&[0, 0, 0xff, 0xff]) && data.get(12..28) == Some(BIGOBJ_MAGIC.as_slice())
+    }
+
     pub fn parse(data: &'a [u8]) -> Result<Self> {
-        if u16_at(data, 0)? != MACHINE_AMD64 {
-            return Err("expected an AMD64 COFF object".into());
-        }
-        if u16_at(data, 16)? != 0 {
-            return Err("expected a COFF object without an optional header".into());
-        }
-        let section_count = usize::from(u16_at(data, 2)?);
-        let symbols_at = index(u64::from(u32_at(data, 8)?))?;
-        let symbol_count = index(u64::from(u32_at(data, 12)?))?;
+        let big = Self::is_bigobj(data);
+        let (header_size, symbol_size, section_count, symbols_at, symbol_count) = if big {
+            if u16_at(data, 4)? < 2 || u16_at(data, 6)? != MACHINE_AMD64 {
+                return Err("expected an AMD64 COFF bigobj version 2 or later".into());
+            }
+            (
+                BIG_HEADER_SIZE,
+                BIG_SYMBOL_SIZE,
+                index(u64::from(u32_at(data, 44)?))?,
+                index(u64::from(u32_at(data, 48)?))?,
+                index(u64::from(u32_at(data, 52)?))?,
+            )
+        } else {
+            if u16_at(data, 0)? != MACHINE_AMD64 {
+                return Err("expected an AMD64 COFF object".into());
+            }
+            if u16_at(data, 16)? != 0 {
+                return Err("expected a COFF object without an optional header".into());
+            }
+            (
+                HEADER_SIZE,
+                SYMBOL_SIZE,
+                usize::from(u16_at(data, 2)?),
+                index(u64::from(u32_at(data, 8)?))?,
+                index(u64::from(u32_at(data, 12)?))?,
+            )
+        };
         let section_bytes = section_count
             .checked_mul(SECTION_SIZE)
             .ok_or("COFF section table overflows")?;
-        let sections = &data[range(HEADER_SIZE, section_bytes, data.len())?];
+        let sections = &data[range(header_size, section_bytes, data.len())?];
         let symbol_bytes = symbol_count
-            .checked_mul(SYMBOL_SIZE)
+            .checked_mul(symbol_size)
             .ok_or("COFF symbol table overflows")?;
         let symbol_table = &data[range(symbols_at, symbol_bytes, data.len())?];
         let strings_at = symbols_at
@@ -89,22 +116,32 @@ impl<'a> Object<'a> {
         let mut comdats = vec![None; section_count];
         let mut position = 0;
         while position < symbol_count {
-            let offset = position * SYMBOL_SIZE;
-            let entry = &symbol_table[offset..offset + SYMBOL_SIZE];
-            let auxiliary = usize::from(entry[17]);
+            let offset = position * symbol_size;
+            let entry = &symbol_table[offset..offset + symbol_size];
+            let class_at = if big { 18 } else { 16 };
+            let auxiliary = usize::from(entry[class_at + 1]);
             if auxiliary >= symbol_count - position {
                 return Err("COFF auxiliary symbols exceed the symbol table".into());
             }
-            let section = i16::from_le_bytes(read(entry, 12)?);
-            if section > 0 && usize::from(section as u16) > section_count {
+            let section = if big {
+                i32::from_le_bytes(read(entry, 12)?)
+            } else {
+                let raw = u16_at(entry, 12)?;
+                if raw > 0xfeff {
+                    i32::from(raw as i16)
+                } else {
+                    i32::from(raw)
+                }
+            };
+            if section > 0 && section as usize > section_count {
                 return Err("COFF symbol has an invalid section".into());
             }
-            if entry[16] == 3 && section > 0 && auxiliary > 0 {
-                let aux = &symbol_table[offset + SYMBOL_SIZE..offset + SYMBOL_SIZE * 2];
+            if entry[class_at] == 3 && section > 0 && auxiliary > 0 {
+                let aux = &symbol_table[offset + symbol_size..offset + symbol_size * 2];
                 let selection = aux[14];
                 if selection != 0 {
                     let number = u32::from(u16_at(aux, 12)?) | (u32::from(u16_at(aux, 16)?) << 16);
-                    let slot = &mut comdats[usize::from(section as u16) - 1];
+                    let slot = &mut comdats[section as usize - 1];
                     if slot
                         .replace(Comdat {
                             selection,
@@ -116,11 +153,11 @@ impl<'a> Object<'a> {
                     }
                 }
             }
-            let weak_fallback = if entry[16] == 105 {
+            let weak_fallback = if entry[class_at] == 105 {
                 if auxiliary != 1 || section != 0 {
                     return Err("invalid COFF weak external symbol".into());
                 }
-                let aux = &symbol_table[offset + SYMBOL_SIZE..offset + SYMBOL_SIZE * 2];
+                let aux = &symbol_table[offset + symbol_size..offset + symbol_size * 2];
                 let search = u32_at(aux, 4)?;
                 if !matches!(search, 1..=3) {
                     return Err(format!("unsupported COFF weak search type {search}"));
@@ -133,7 +170,7 @@ impl<'a> Object<'a> {
                 name: symbol_name(entry, strings)?,
                 value: u32_at(entry, 8)?,
                 section,
-                storage_class: entry[16],
+                storage_class: entry[class_at],
                 weak_fallback,
             }));
             symbols.extend((0..auxiliary).map(|_| None));

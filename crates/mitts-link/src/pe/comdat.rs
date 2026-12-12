@@ -39,7 +39,7 @@ pub(super) fn select(objects: &[Object<'_>]) -> Result<Vec<Vec<bool>>> {
                 .flatten()
                 .find(|symbol| {
                     symbol.storage_class == 2
-                        && symbol.section == (sid + 1) as i16
+                        && usize::try_from(symbol.section).ok() == Some(sid + 1)
                         && symbol.value == 0
                 })
                 .map(|symbol| symbol.name)

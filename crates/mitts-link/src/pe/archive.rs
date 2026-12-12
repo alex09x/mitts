@@ -45,6 +45,8 @@ pub(super) fn read(data: &[u8]) -> Result<Vec<Member<'_>>> {
         let name = &header[..16];
         if name.starts_with(b"/ ") || name.starts_with(b"//") || name.starts_with(b"/SYM64/") {
             // Archive indexes and the long-name table are metadata.
+        } else if crate::coff::Object::is_bigobj(member) {
+            members.push(Member::Object(member));
         } else if member.starts_with(&[0, 0, 0xff, 0xff]) {
             members.push(Member::Import(import(member)?));
         } else if member.starts_with(&[0x64, 0x86]) {
