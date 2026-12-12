@@ -142,14 +142,19 @@ pub(super) fn groups(
                 .split(|&byte| byte == b'$')
                 .next()
                 .unwrap_or_default();
-            if base == b".fptable" {
-                // The Windows CRT changes protection of this table by page.
-                // It must not share an output section with mutable data.
-                base.to_vec()
-            } else {
+            if base == b".pdata" {
+                // The sorted exception table is emitted separately as .pdata.
                 canonical_name(class).to_vec()
+            } else {
+                base.to_vec()
             }
         });
+        if name.is_empty() {
+            return Err(format!(
+                "unsupported PE output section name: {}",
+                String::from_utf8_lossy(&name)
+            ));
+        }
         let entry = grouped
             .entry((class.0, class.1, class.2, name))
             .or_default();
