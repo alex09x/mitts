@@ -42,13 +42,14 @@ pub(super) fn build(
     if !input.section_headers.len().is_multiple_of(40) {
         return Err("invalid PE section header table".into());
     }
-    let relocated = codeview_relocate::collect(
+    let relocated = codeview_relocate::collect_for_pdb(
         input.objects,
         input.placements,
         input.definitions,
         input.imports,
         input.segments,
         input.live,
+        input.section_headers,
     )?;
     let mut selected = Vec::new();
     for (oid, object) in input.objects.iter().enumerate() {

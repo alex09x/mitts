@@ -353,7 +353,7 @@ pub(super) fn link(
     }
     super::entry::add_image_base(&definitions, &mut imported);
     super::aliases::add_imports(config.aliases, &definitions, &mut imported)?;
-    if config.debug {
+    if config.debug && config.pdb.is_none() {
         super::codeview_relocate::collect(
             objects,
             &placements,

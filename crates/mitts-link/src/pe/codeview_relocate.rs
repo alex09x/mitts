@@ -22,6 +22,46 @@ pub(super) fn collect(
     segments: &[Segment],
     live: &[Vec<bool>],
 ) -> Result<Vec<(usize, usize, Vec<u8>)>> {
+    collect_impl(
+        objects,
+        placements,
+        definitions,
+        imports,
+        segments,
+        live,
+        None,
+    )
+}
+
+pub(super) fn collect_for_pdb(
+    objects: &[Object<'_>],
+    placements: &[Vec<Option<Placement>>],
+    definitions: &HashMap<&[u8], (usize, usize)>,
+    imports: &HashMap<Vec<u8>, u32>,
+    segments: &[Segment],
+    live: &[Vec<bool>],
+    headers: &[u8],
+) -> Result<Vec<(usize, usize, Vec<u8>)>> {
+    collect_impl(
+        objects,
+        placements,
+        definitions,
+        imports,
+        segments,
+        live,
+        Some(headers),
+    )
+}
+
+fn collect_impl(
+    objects: &[Object<'_>],
+    placements: &[Vec<Option<Placement>>],
+    definitions: &HashMap<&[u8], (usize, usize)>,
+    imports: &HashMap<Vec<u8>, u32>,
+    segments: &[Segment],
+    live: &[Vec<bool>],
+    headers: Option<&[u8]>,
+) -> Result<Vec<(usize, usize, Vec<u8>)>> {
     let mut result = Vec::new();
     for (oid, object) in objects.iter().enumerate() {
         for (sid, section) in object.sections.iter().enumerate() {
@@ -72,19 +112,19 @@ pub(super) fn collect(
                             + i128::from(i32::from_le_bytes(bytes[at.clone()].try_into().unwrap()))
                     }
                     10 | 11 => {
-                        let index = output_section
-                            .and_then(|section| usize::from(section).checked_sub(1))
-                            .ok_or("CodeView relocation target has no output section")?;
-                        let segment = segments
-                            .get(index)
-                            .ok_or("invalid CodeView output section")?;
+                        let (number, base) = relative_section(rva, output_section, segments, headers)
+                            .ok_or_else(|| {
+                                let name = object.symbols.get(relocation.symbol).and_then(Option::as_ref)
+                                    .map(|symbol| String::from_utf8_lossy(symbol.name)).unwrap_or_default();
+                                format!("CodeView section-relative relocation to {name} has no output section")
+                            })?;
                         if relocation.kind == 10 {
-                            (index as i128 + 1)
+                            i128::from(number)
                                 + i128::from(i16::from_le_bytes(
                                     bytes[at.clone()].try_into().unwrap(),
                                 ))
                         } else {
-                            i128::from(rva) - i128::from(segment.place.rva)
+                            i128::from(rva) - i128::from(base)
                                 + i128::from(i32::from_le_bytes(
                                     bytes[at.clone()].try_into().unwrap(),
                                 ))
@@ -112,14 +152,58 @@ pub(super) fn collect(
     Ok(result)
 }
 
+// PDB section maps have an extra absolute-address entry after the actual PE
+// sections. The synthetic __ImageBase has RVA zero and belongs there.
+fn relative_section(
+    rva: u64,
+    section: Option<u16>,
+    segments: &[Segment],
+    headers: Option<&[u8]>,
+) -> Option<(u16, u64)> {
+    if let Some(number) = section {
+        let segment = segments.get(usize::from(number).checked_sub(1)?)?;
+        return Some((number, u64::from(segment.place.rva)));
+    }
+    let headers = headers?;
+    if !headers.len().is_multiple_of(40) {
+        return None;
+    }
+    if rva == 0 {
+        let number = u16::try_from(headers.len() / 40).ok()?.checked_add(1)?;
+        return Some((number, 0));
+    }
+    for (index, header) in headers.as_chunks::<40>().0.iter().enumerate() {
+        let base = u64::from(u32::from_le_bytes(header[12..16].try_into().ok()?));
+        let size = u64::from(u32::from_le_bytes(header[8..12].try_into().ok()?));
+        if rva >= base && rva < base + size {
+            return Some((u16::try_from(index + 1).ok()?, base));
+        }
+    }
+    None
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::collect;
+    use super::{collect, relative_section};
     use crate::{
         coff::Object,
         pe::{comdat, entry, segments},
     };
     use std::{collections::HashMap, fs, process::Command};
+
+    #[test]
+    fn synthetic_and_absolute_addresses_use_the_pdb_section_map() {
+        let mut header = [0u8; 40];
+        header[8..12].copy_from_slice(&0x100u32.to_le_bytes());
+        header[12..16].copy_from_slice(&0x2000u32.to_le_bytes());
+        assert_eq!(relative_section(0, None, &[], Some(&header)), Some((2, 0)));
+        assert_eq!(
+            relative_section(0x2010, None, &[], Some(&header)),
+            Some((1, 0x2000))
+        );
+        assert_eq!(relative_section(0x2100, None, &[], Some(&header)), None);
+        assert_eq!(relative_section(0, None, &[], None), None);
+    }
 
     #[test]
     fn relocates_real_codeview_section_and_symbol_offsets() {
