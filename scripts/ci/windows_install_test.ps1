@@ -44,7 +44,10 @@ function Invoke-Installer([hashtable]$vars) {
     # Through the env: drive, never [Environment]::SetEnvironmentVariable: PowerShell passes
     # $null to it as "" and PowerShell 7 then keeps an empty variable instead of none.
     $saved = @{}
-    foreach ($name in $managed) { $saved[$name] = (Get-Item -LiteralPath "env:$name" -ErrorAction SilentlyContinue).Value }
+    foreach ($name in $managed) {
+        $item = Get-Item -LiteralPath "env:$name" -ErrorAction SilentlyContinue
+        $saved[$name] = if ($null -eq $item) { $null } else { $item.Value }
+    }
     foreach ($name in @('MITTS_VERSION', 'MITTS_INSTALL_ROOT', 'MITTS_ARCHIVE', 'CARGO_INSTALL_ROOT', 'CARGO_HOME')) {
         Remove-Item -LiteralPath "env:$name" -ErrorAction SilentlyContinue
     }
@@ -200,7 +203,11 @@ fn main() {
     $payload = Join-Path $work 'payload'
     New-Item -ItemType Directory -Path $payload | Out-Null
     & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $payload mitts.exe
-    Add-Type -TypeDefinition 'public class Linker { public static void Main() { System.Console.WriteLine("mitts-link 0.1.0"); } }' -OutputAssembly (Join-Path $payload 'mitts-link.exe') -OutputType ConsoleApplication
+    $stub = Join-Path $work 'Linker.cs'
+    Set-Content -LiteralPath $stub -Value 'public class Linker { public static void Main() { System.Console.WriteLine("mitts-link 0.1.0"); } }'
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    & $compiler /nologo /target:exe "/out:$(Join-Path $payload 'mitts-link.exe')" $stub
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot compile the linker installer fixture.' }
     $pairedArchive = Join-Path (Join-Path $work 'paired') $asset
     New-Item -ItemType Directory -Path (Split-Path $pairedArchive) | Out-Null
     & "$env:SystemRoot\System32\tar.exe" -czf $pairedArchive -C $payload mitts.exe mitts-link.exe

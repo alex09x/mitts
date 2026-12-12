@@ -120,6 +120,7 @@ pub(super) fn garbage_collect(
     objects: &[Object<'_>],
     selected: &mut [Vec<bool>],
     entry: &[u8],
+    forced: &[Vec<u8>],
 ) -> Result<()> {
     let mut definitions = HashMap::<&[u8], (usize, usize)>::new();
     let mut reachable = objects
@@ -147,6 +148,11 @@ pub(super) fn garbage_collect(
         .copied()
         .ok_or("missing COFF entry symbol")?;
     queue.push_back(entry);
+    for name in forced {
+        if let Some(&section) = definitions.get(name.as_slice()) {
+            queue.push_back(section);
+        }
+    }
     while let Some((oid, sid)) = queue.pop_front() {
         if reachable[oid][sid] {
             continue;

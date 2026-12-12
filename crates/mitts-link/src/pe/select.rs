@@ -20,6 +20,7 @@ pub(super) fn inputs<'a>(
     inputs: &'a [Vec<u8>],
     paths: &[PathBuf],
     entry: &[u8],
+    forced: &[Vec<u8>],
 ) -> Result<(Vec<Object<'a>>, Vec<Import<'a>>)> {
     let mut objects = Vec::new();
     let mut pending = Vec::new();
@@ -40,6 +41,7 @@ pub(super) fn inputs<'a>(
         let mut defined = HashSet::new();
         let mut needed = HashSet::new();
         needed.insert(entry.to_vec());
+        needed.extend(forced.iter().cloned());
         for object in &objects {
             if object
                 .sections

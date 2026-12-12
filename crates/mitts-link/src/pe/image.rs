@@ -39,10 +39,11 @@ pub(super) fn link(
     entry: &[u8],
     imports: &imports::Table<'_>,
     gc_sections: bool,
+    forced: &[Vec<u8>],
 ) -> Result<Vec<u8>> {
     let mut live = comdat::select(objects)?;
     if gc_sections {
-        comdat::garbage_collect(objects, &mut live, entry)?;
+        comdat::garbage_collect(objects, &mut live, entry, forced)?;
     }
     let has_tls = objects.iter().enumerate().any(|(oid, object)| {
         object.sections.iter().enumerate().any(|(sid, section)| {

@@ -20,6 +20,7 @@ pub(super) struct Options {
     pub inputs: Vec<PathBuf>,
     pub library_paths: Vec<PathBuf>,
     pub default_libraries: Vec<OsString>,
+    pub forced: Vec<Vec<u8>>,
     pub gc_sections: bool,
     pub help: bool,
 }
@@ -27,6 +28,7 @@ pub(super) struct Options {
 pub(super) fn directives(
     data: &[u8],
     versions: &mut HashMap<String, String>,
+    forced: &mut Vec<Vec<u8>>,
 ) -> Result<Vec<OsString>> {
     let text = std::str::from_utf8(data).map_err(|_| "invalid COFF directive encoding")?;
     let mut libraries = Vec::new();
@@ -35,6 +37,14 @@ pub(super) fn directives(
         let lower = text.to_ascii_lowercase();
         if lower.starts_with("/defaultlib:") || lower.starts_with("-defaultlib:") {
             libraries.push(text[12..].into());
+        } else if lower.starts_with("/include:") || lower.starts_with("-include:") {
+            let name = &text.as_bytes()[9..];
+            if name.is_empty() {
+                return Err("empty COFF /INCLUDE symbol".into());
+            }
+            if !forced.iter().any(|existing| existing == name) {
+                forced.push(name.to_vec());
+            }
         } else if lower.starts_with("/failifmismatch:") || lower.starts_with("-failifmismatch:") {
             let (name, value) = text[16..]
                 .split_once('=')
@@ -64,6 +74,7 @@ impl Options {
                 .map(|paths| std::env::split_paths(&paths).collect())
                 .unwrap_or_default(),
             default_libraries: Vec::new(),
+            forced: Vec::new(),
             gc_sections: false,
             help: false,
         };
@@ -90,6 +101,12 @@ impl Options {
                 options.library_paths.push(text[9..].into());
             } else if lower.starts_with("/defaultlib:") {
                 options.default_libraries.push(text[12..].into());
+            } else if lower.starts_with("/include:") {
+                let name = &text.as_bytes()[9..];
+                if name.is_empty() {
+                    return Err("empty COFF /INCLUDE symbol".into());
+                }
+                options.forced.push(name.to_vec());
             } else if let Some(choices) = lower.strip_prefix("/opt:") {
                 for choice in choices.split(',') {
                     match choice {

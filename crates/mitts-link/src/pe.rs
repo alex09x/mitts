@@ -51,21 +51,24 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     for library in &options.default_libraries {
         paths.push(options.library(library)?);
     }
+    let mut forced = options.forced.clone();
     loop {
         let inputs = paths
             .iter()
             .map(|path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display())))
             .collect::<Result<Vec<_>>>()?;
-        let (objects, selected) = select::inputs(&inputs, &paths, options.entry.as_bytes())?;
+        let (objects, selected) =
+            select::inputs(&inputs, &paths, options.entry.as_bytes(), &forced)?;
         let mut discovered = Vec::new();
         let mut versions = HashMap::new();
+        let previous_forced = forced.len();
         for object in &objects {
             for section in object
                 .sections
                 .iter()
                 .filter(|section| section.name == b".drectve")
             {
-                for library in options::directives(section.data, &mut versions)? {
+                for library in options::directives(section.data, &mut versions, &mut forced)? {
                     let path = options.library(&library)?;
                     if !paths.contains(&path) && !discovered.contains(&path) {
                         discovered.push(path);
@@ -73,13 +76,37 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 }
             }
         }
-        if discovered.is_empty() {
+        if discovered.is_empty() && previous_forced == forced.len() {
+            for name in &forced {
+                let defined = objects.iter().any(|object| {
+                    object.symbols.iter().flatten().any(|symbol| {
+                        symbol.storage_class == 2
+                            && symbol.section > 0
+                            && symbol.name == name.as_slice()
+                    })
+                }) || selected.iter().any(|import| {
+                    (import.code && import.symbol == name.as_slice())
+                        || name.strip_prefix(b"__imp_") == Some(import.symbol)
+                }) || (name.as_slice() == b"_tls_index"
+                    && objects.iter().any(|object| {
+                        object.sections.iter().any(|section| {
+                            section.name == b".tls" || section.name.starts_with(b".tls$")
+                        })
+                    }));
+                if !defined {
+                    return Err(format!(
+                        "unresolved COFF /INCLUDE symbol {}",
+                        String::from_utf8_lossy(name)
+                    ));
+                }
+            }
             let imports = imports::Table::new(selected)?;
             let bytes = image::link(
                 &objects,
                 options.entry.as_bytes(),
                 &imports,
                 options.gc_sections,
+                &forced,
             )?;
             return crate::publish(&options.output, &[&bytes], 0o755, true)
                 .map_err(|e| format!("{}: {e}", options.output.display()));
