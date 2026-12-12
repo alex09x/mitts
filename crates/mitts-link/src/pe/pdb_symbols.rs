@@ -8,6 +8,30 @@
  */
 
 use super::pdb_type_merge::{patch, Index, Space};
+
+pub(super) fn diagnose(
+    bytes: &[u8],
+    map: &[Index],
+    records: &[(u16, &[u8])],
+) -> Result<Option<String>> {
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let size = usize::from(u16_at(bytes, at)?);
+        if size < 2 {
+            return Err("invalid CodeView symbol record length".into());
+        }
+        let whole = range(at, size + 2, bytes.len())?;
+        let kind = u16_at(bytes, at + 2)?;
+        if kind != 0x1176 {
+            let mut record = bytes[whole.clone()].to_vec();
+            if let Err(error) = rewrite(&mut record, map, records) {
+                return Ok(Some(format!("{error} (symbol record {kind:#x})")));
+            }
+        }
+        at = whole.end;
+    }
+    Ok(None)
+}
 use crate::bytes::{range, u16_at, u32_at, Result};
 
 pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])]) -> Result<()> {
@@ -265,6 +289,20 @@ mod tests {
         record.pop();
         record[0] = 9;
         assert!(rewrite(&mut record, &[], &[]).is_err());
+    }
+
+    #[test]
+    fn diagnoses_symbol_kind_on_type_stream_mismatch() {
+        let map = [super::Index {
+            space: Space::Item,
+            value: 0x2000,
+        }];
+        let bytes = [10, 0, 0x11, 0x11, 0, 0, 0, 0, 0, 0x10, 0, 0];
+        let error = super::diagnose(&bytes, &map, &[]).unwrap().unwrap();
+        assert!(
+            error.contains("0x1111") && error.contains("0x1000"),
+            "{error}"
+        );
     }
 
     #[test]
