@@ -59,7 +59,7 @@ pub(super) fn patch(body: &mut [u8], at: usize, expected: Space, map: &[Index]) 
         .get(index)
         .ok_or("CodeView type index is out of range")?;
     if mapped.space != expected {
-        return Err("CodeView type index references the wrong stream".into());
+        return Err(format!("CodeView index {old:#x} at offset {at} expects {expected:?}, found {:?} (type server: {})", mapped.space, map.first().is_some_and(|entry| entry.space == Space::Server)));
     }
     let destination = range(at, 4, body.len())?;
     body[destination].copy_from_slice(&mapped.value.to_le_bytes());
@@ -239,7 +239,8 @@ pub(super) fn merge(modules: &[Vec<(u16, &[u8])>]) -> Result<Merged> {
                 continue;
             }
             let mut body = body.to_vec();
-            rewrite(kind, &mut body, map)?;
+            rewrite(kind, &mut body, map)
+                .map_err(|error| format!("{error} (type record {kind:#x})"))?;
             let target = if space(kind)? == Space::Type {
                 &mut types
             } else {

@@ -16,6 +16,16 @@ use crate::{
 use std::{fs, process::Command};
 
 #[test]
+fn reports_wrong_type_stream_with_index_and_expected_space() {
+    let map = [Index {
+        space: Space::Item,
+        value: 0x2000,
+    }];
+    let error = super::patch(&mut 0x1000u32.to_le_bytes(), 0, Space::Type, &map).unwrap_err();
+    assert!(error.contains("0x1000") && error.contains("Type") && error.contains("Item"));
+}
+
+#[test]
 fn codeview_label_type_is_preserved_and_requires_its_mode() {
     assert!(matches!(space(0x000e).unwrap(), Space::Type));
     let mut record = [1, 0];
