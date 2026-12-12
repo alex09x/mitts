@@ -81,6 +81,18 @@ pub fn output_stamps(build_dir: &Path, outputs: &[String]) -> Option<Vec<(String
         .collect()
 }
 
+/// Are the outputs the ones recorded? Size, modification time and inode; not the change
+/// time, which moves whenever another restore links the same store object elsewhere.
+pub fn outputs_intact(build_dir: &Path, recorded: &[(String, Stamp)], outputs: &[String]) -> bool {
+    let Some(now) = output_stamps(build_dir, outputs) else {
+        return false;
+    };
+    now.len() == recorded.len()
+        && now.iter().zip(recorded).all(|((a, x), (b, y))| {
+            a == b && x.len == y.len && x.mtime_ns == y.mtime_ns && x.ino == y.ino
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{EdgeRecord, State};

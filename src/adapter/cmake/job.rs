@@ -15,7 +15,7 @@ use super::cache::{self, Store};
 use super::classify::{self, Cacheable, Kind};
 use super::hasher::Hasher;
 use super::ninja::{Edge, Manifest};
-use super::state::{output_stamps, EdgeRecord};
+use super::state::{output_stamps, outputs_intact, EdgeRecord};
 use super::{depfile, freshness};
 use crate::core::hash::Sha256;
 use std::collections::HashMap;
@@ -94,7 +94,7 @@ fn cached_edge(
         } else {
             Some(base.to_string())
         };
-        let outputs_intact = output_stamps(dir, &edge.outputs).as_ref() == Some(&record.outputs);
+        let outputs_intact = outputs_intact(dir, &record.outputs, &edge.outputs);
         if key_now.is_some() && key_now == record.key && outputs_intact {
             return done(Outcome::UpToDate, Some(record.clone()), String::new());
         }
@@ -213,9 +213,17 @@ fn read_depfile(dir: &Path, edge: &Edge) -> Result<Vec<String>, String> {
 /// Runs the command in the build directory with stderr merged into stdout, as Ninja does.
 fn run(shared: &Shared<'_>, edge: &Edge) -> (bool, String) {
     let dir = shared.build_dir;
+    // A compile, archive or link output may be a link to a read-only store object after a
+    // restore: the tool must write a new file, never into the store.
+    let replace = classify::kind(&edge.rule) != Kind::Other;
     for output in &edge.outputs {
-        if let Some(parent) = dir.join(output).parent() {
+        let path = dir.join(output);
+        if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
+        }
+        if replace && path.is_file() {
+            shared.hasher.forget(&path);
+            let _ = std::fs::remove_file(&path);
         }
     }
     if !edge.depfile.is_empty() {
