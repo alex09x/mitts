@@ -14,6 +14,15 @@ use super::{
     Result,
 };
 
+pub(super) fn add_image_base<T>(
+    definitions: &HashMap<&[u8], T>,
+    imported: &mut HashMap<Vec<u8>, u32>,
+) {
+    if !definitions.contains_key(b"__ImageBase".as_slice()) {
+        imported.insert(b"__ImageBase".to_vec(), 0);
+    }
+}
+
 pub(super) fn definitions<'a>(
     objects: &[Object<'a>],
     live: &[Vec<bool>],

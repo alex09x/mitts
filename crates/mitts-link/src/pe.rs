@@ -10,6 +10,7 @@
 
 mod aliases;
 mod archive;
+mod codeview;
 mod comdat;
 mod definition;
 mod entry;
@@ -121,26 +122,33 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             && previous_exports == exports.len()
             && previous_aliases == aliases.len()
         {
+            if options.debug {
+                codeview::validate(&objects)?;
+                return Err("PDB debug output is not yet supported".into());
+            }
             if !options.dll && !exports.is_empty() {
                 return Err("PE exports currently require /DLL".into());
             }
             for name in &forced {
                 let defined = |candidate: &[u8]| {
-                    objects.iter().any(|object| {
-                        object.symbols.iter().flatten().any(|symbol| {
-                            symbol.storage_class == 2
-                                && symbol.section > 0
-                                && symbol.name == candidate
-                        })
-                    }) || selected.iter().any(|import| {
-                        (import.code && import.symbol == candidate)
-                            || candidate.strip_prefix(b"__imp_") == Some(import.symbol)
-                    }) || (candidate == b"_tls_index"
-                        && objects.iter().any(|object| {
-                            object.sections.iter().any(|section| {
-                                section.name == b".tls" || section.name.starts_with(b".tls$")
+                    candidate == b"__ImageBase"
+                        || objects.iter().any(|object| {
+                            object.symbols.iter().flatten().any(|symbol| {
+                                symbol.storage_class == 2
+                                    && symbol.section > 0
+                                    && symbol.name == candidate
                             })
-                        }))
+                        })
+                        || selected.iter().any(|import| {
+                            (import.code && import.symbol == candidate)
+                                || candidate.strip_prefix(b"__imp_") == Some(import.symbol)
+                        })
+                        || (candidate == b"_tls_index"
+                            && objects.iter().any(|object| {
+                                object.sections.iter().any(|section| {
+                                    section.name == b".tls" || section.name.starts_with(b".tls$")
+                                })
+                            }))
                 };
                 if aliases::resolve(&aliases, name, defined)?.is_none() {
                     return Err(format!(

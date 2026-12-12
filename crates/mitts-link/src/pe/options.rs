@@ -31,6 +31,7 @@ pub(super) struct Options {
     pub import_library: Option<PathBuf>,
     pub subsystem: u16,
     pub subsystem_version: Option<(u16, u16)>,
+    pub debug: bool,
     pub gc_sections: bool,
     pub help: bool,
 }
@@ -124,6 +125,7 @@ impl Options {
             import_library: None,
             subsystem: 3,
             subsystem_version: None,
+            debug: false,
             gc_sections: false,
             help: false,
         };
@@ -237,9 +239,7 @@ impl Options {
                 options.inputs.push(arg.into());
             }
         }
-        if debug {
-            return Err("PDB debug output is not yet supported".into());
-        }
+        options.debug = debug;
         if !options.dll
             && (!options.exports.is_empty()
                 || options.definition.is_some()

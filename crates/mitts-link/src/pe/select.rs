@@ -72,6 +72,7 @@ pub(super) fn inputs<'a>(
     let mut imports = Vec::<Import<'a>>::new();
     loop {
         let mut defined = HashSet::new();
+        defined.insert(b"__ImageBase".to_vec());
         let mut needed = HashSet::new();
         if !entry.is_empty() {
             needed.insert(entry.to_vec());

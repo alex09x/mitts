@@ -10,8 +10,7 @@
 
 use std::collections::HashMap;
 
-use crate::bytes::Result;
-use crate::coff::Object;
+use crate::{bytes::Result, coff::Object};
 
 use super::headers::{put, write_section, OPTIONAL};
 use super::{comdat, headers, imports, relocate, segments, unwind};
@@ -376,6 +375,7 @@ pub(super) fn link(
         put(&mut bytes, optional + 156, place.size.to_le_bytes());
         bytes[place.file..place.file + base_relocations.len()].copy_from_slice(&base_relocations);
     }
+    super::entry::add_image_base(&definitions, &mut imported);
     super::aliases::add_imports(config.aliases, &definitions, &mut imported)?;
     relocate::apply(
         &mut bytes,
