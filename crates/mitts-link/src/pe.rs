@@ -15,6 +15,8 @@ mod entry;
 mod exports;
 mod headers;
 mod image;
+mod import_library;
+mod import_object;
 mod imports;
 mod options;
 mod relocate;
@@ -137,6 +139,23 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
             } else {
                 None
             };
+            let library = if let Some(dll) = &dll {
+                let path = options
+                    .import_library
+                    .clone()
+                    .unwrap_or_else(|| options.output.with_extension("lib"));
+                if path == options.output {
+                    return Err("DLL and import library paths must differ".into());
+                }
+                let name = options
+                    .output
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or("invalid DLL filename")?;
+                Some((path, import_library::build(name.as_bytes(), &dll.exports)?))
+            } else {
+                None
+            };
             let bytes = image::link(
                 &objects,
                 options.entry.as_bytes(),
@@ -145,8 +164,13 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                 &forced,
                 dll.as_ref(),
             )?;
-            return crate::publish(&options.output, &[&bytes], 0o755, true)
-                .map_err(|e| format!("{}: {e}", options.output.display()));
+            crate::publish(&options.output, &[&bytes], 0o755, true)
+                .map_err(|e| format!("{}: {e}", options.output.display()))?;
+            if let Some((path, bytes)) = library {
+                crate::publish(&path, &[&bytes], 0o644, true)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            return Ok(());
         }
         paths.extend(discovered);
     }
