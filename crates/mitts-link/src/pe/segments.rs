@@ -43,6 +43,24 @@ pub(super) fn groups(
             {
                 continue;
             }
+            if section.size == 0
+                && section.data.is_empty()
+                && section.relocations.is_empty()
+                && !object.symbols.iter().enumerate().any(|(index, symbol)| {
+                    symbol.as_ref().is_some_and(|symbol| {
+                        usize::try_from(symbol.section).ok() == Some(sid + 1)
+                            && (symbol.storage_class == 2
+                                || object.sections.iter().any(|section| {
+                                    section
+                                        .relocations
+                                        .iter()
+                                        .any(|relocation| relocation.symbol == index)
+                                }))
+                    })
+                })
+            {
+                continue;
+            }
             let permissions = section.characteristics & (READ | WRITE | EXECUTE);
             if permissions == 0 || permissions & (WRITE | EXECUTE) == (WRITE | EXECUTE) {
                 return Err("unsupported COFF section memory permissions".into());

@@ -53,6 +53,12 @@ fn links_two_coff_objects_to_a_pe_executable() {
     let bytes = fs::read(&executable).unwrap();
     assert_eq!(&bytes[..2], b"MZ");
     assert_eq!(&bytes[0x80..0x84], b"PE\0\0");
+    let sections = u16::from_le_bytes(bytes[0x86..0x88].try_into().unwrap()) as usize;
+    for header in bytes[0x188..].as_chunks::<40>().0.iter().take(sections) {
+        let virtual_size = u32::from_le_bytes(header[8..12].try_into().unwrap());
+        let raw_size = u32::from_le_bytes(header[16..20].try_into().unwrap());
+        assert!(virtual_size != 0 || raw_size != 0, "empty output section");
+    }
     let runner = if cfg!(windows) { None } else { Some("wine") };
     let mut command = match runner {
         Some(runner) => {
