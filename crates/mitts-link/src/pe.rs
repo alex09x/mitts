@@ -32,6 +32,11 @@ mod options;
     reason = "PDB stream serialization is being integrated with debug output"
 )]
 mod pdb_info;
+#[allow(
+    dead_code,
+    reason = "PDB type streams are being integrated with debug output"
+)]
+mod pdb_types;
 mod relocate;
 mod segments;
 mod select;

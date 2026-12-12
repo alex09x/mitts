@@ -45,7 +45,7 @@ fn symbols(bytes: &[u8]) -> Result<Vec<(u32, &[u8])>> {
     Ok(sections)
 }
 
-fn types(bytes: &[u8]) -> Result<Vec<(u16, &[u8])>> {
+pub(super) fn types(bytes: &[u8]) -> Result<Vec<(u16, &[u8])>> {
     signature(bytes)?;
     let mut at = 4usize;
     let mut records = Vec::new();
