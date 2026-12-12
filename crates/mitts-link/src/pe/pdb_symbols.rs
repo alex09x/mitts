@@ -30,7 +30,7 @@ pub(super) fn rewrite(bytes: &mut [u8], map: &[Index], records: &[(u16, &[u8])])
                 let id = u32_at(body, 24)?;
                 let local = id
                     .checked_sub(0x1000)
-                    .ok_or("invalid CodeView function item index")?
+                    .ok_or_else(|| format!("invalid CodeView function item index {id:#x}"))?
                     as usize;
                 let (leaf, definition) = records
                     .get(local)

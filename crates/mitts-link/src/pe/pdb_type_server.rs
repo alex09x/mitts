@@ -26,8 +26,12 @@ pub(super) fn unsupported(body: &[u8]) -> Result<String> {
         .filter(|name| !name.is_empty())
         .ok_or("empty CodeView type-server name")?;
     let available = std::path::Path::new(path).is_file();
+    let in_lib = std::env::var_os("LIB")
+        .into_iter()
+        .flat_map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
+        .any(|directory| directory.join(name).is_file());
     Ok(format!(
-        "unsupported CodeView type server {name} (embedded path exists: {available})"
+        "unsupported CodeView type server {name} (embedded path exists: {available}; LIB search found: {in_lib})"
     ))
 }
 
