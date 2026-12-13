@@ -296,6 +296,11 @@ pub fn compute_unit_flags_with_ws(
     }
     if let Some(ref lto_mode) = profile.lto.as_ref().filter(|_| !unit.for_host) {
         u_flags.push(format!("LTO={lto_mode}"));
+        // Before 0.5.22 a library built under `lto = "off"` got no `-C lto=off`; the
+        // marker keeps such cached artifacts from serving builds that now pass the flag.
+        if lto_mode.as_str() == "off" {
+            u_flags.push("LTO_OFF_FLAG=1".into());
+        }
         // A bitcode-only rlib cannot serve a link without LTO.
         if unit.lto_bitcode_only && mode == BuildMode::Build {
             u_flags.push("LTO_BITCODE_ONLY=1".into());

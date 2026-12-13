@@ -222,6 +222,18 @@ pub(crate) fn parse(path: &Path) -> Result<CargoToml> {
     parse_bytes(&read_text(path)?)
 }
 
+/// The workspace manifest at `path` when this invocation has already parsed it, as Cargo's
+/// `GlobalContext::ws_roots` holds the workspaces it has loaded. Never reads the disk.
+pub(crate) fn parsed_workspace(path: &Path) -> Option<CargoToml> {
+    let snapshot = current()?;
+    let path = ManifestSnapshot::path(path).ok()?;
+    let entry = snapshot.0.entries.lock().unwrap().get(&path).cloned()?;
+    match entry.parsed.get()? {
+        Ok(manifest) if manifest.workspace.is_some() => Some(manifest.clone()),
+        _ => None,
+    }
+}
+
 pub(crate) fn raw_digest(path: &Path) -> Result<String> {
     if let Some(snapshot) = current() {
         let entry = snapshot.entry(path)?;

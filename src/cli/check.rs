@@ -281,8 +281,10 @@ pub fn handle_check(args: &CheckArgs) -> i32 {
                         pb.set_length(pb.position() + 1);
                     }
                     pb.inc(1);
+                    crate::cli::term_progress::set(pb.position(), pb.length());
                 }
             }
+            BuildProgressEvent::UnitFailed => crate::cli::term_progress::fail(),
             BuildProgressEvent::CompilerMessage(rendered) => {
                 if let Some(ref pb) = progress_clone {
                     if pb.is_hidden() {

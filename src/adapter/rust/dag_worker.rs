@@ -12,6 +12,7 @@ use super::dag::CompilationDag;
 use super::dag_cache::ExecutionContext;
 use super::dag_scheduler::{UnitExecutionStatus, WaveWorkQueue};
 use super::dag_unit::execute_unit;
+use super::types::BuildProgressEvent;
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicUsize;
@@ -189,6 +190,9 @@ pub(crate) fn run_worker_loop(shared: &WorkerShared<'_>, ctx: &ExecutionContext<
             Ok(Err(err)) => {
                 guard.resolved = true;
                 shared.failed_units.lock().unwrap().push(unit_id.clone());
+                if let Some(ref cb) = ctx.opt.progress {
+                    cb.0(BuildProgressEvent::UnitFailed);
+                }
                 if shared.work_queue.keeps_going() {
                     shared.work_queue.mark_failed_keep_going(
                         format!("{:#}", err),

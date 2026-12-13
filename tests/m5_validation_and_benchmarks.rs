@@ -403,6 +403,9 @@ fn test_m5_build_progress_events_and_clean_ui_reporting() {
         mitts::adapter::BuildProgressEvent::UnitFinished => {
             events_clone.lock().unwrap().push("finished".to_string());
         }
+        mitts::adapter::BuildProgressEvent::UnitFailed => {
+            events_clone.lock().unwrap().push("failed".to_string());
+        }
         mitts::adapter::BuildProgressEvent::CompilerMessage(msg) => {
             events_clone
                 .lock()

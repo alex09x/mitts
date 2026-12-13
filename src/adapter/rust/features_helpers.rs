@@ -244,8 +244,12 @@ impl<'a> FeatureGraphIndex<'a> {
                         )
                     })
                     .collect();
-                if hinted.len() == 1 {
-                    return Ok(Some(self.pkg_ids[hinted[0]].clone()));
+                // Several locked versions satisfy this declaration (ahash's `getrandom =
+                // ">=0.3.1, <0.5"` next to its wasm32-only `getrandom = "0.4"`, issue 295):
+                // Cargo locks the edge to the first matching entry of the package's lockfile
+                // dependency list, which `specs` and so `resolved_cands` follow.
+                if let Some(&first) = hinted.first() {
+                    return Ok(Some(self.pkg_ids[first].clone()));
                 }
             }
             return Err(RustAdapterError::MetadataFailed(format!(

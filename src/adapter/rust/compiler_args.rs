@@ -184,6 +184,13 @@ pub(super) fn build_compiler_command_with_linker(
         cmd.args(["-C", &format!("opt-level={}", profile.opt_level)]);
     }
     cmd.args(["-C", &format!("debuginfo={}", profile.debuginfo)]);
+    // `lto = "off"` turns off even rustc's local ThinLTO; Cargo passes `-C lto=off` to every
+    // target unit (libraries included) ahead of `embed-bitcode=no`. Host units get only
+    // `embed-bitcode=no`, as under `lto = false`.
+    let lto_off = profile.lto.as_deref() == Some("off") && !inv.unit.for_host;
+    if lto_off {
+        cmd.args(["-C", "lto=off"]);
+    }
     if !matches!(profile.lto.as_deref(), Some("thin") | Some("fat")) {
         cmd.args(["-C", "embed-bitcode=no"]);
     } else if inv.unit.lto_bitcode_only && inv.mode == BuildMode::Build && !is_check_only {
@@ -210,7 +217,8 @@ pub(super) fn build_compiler_command_with_linker(
         .iter()
         .all(|crate_type| matches!(*crate_type, "cdylib" | "staticlib"));
     if let Some(ref lto_mode) = profile.lto.as_ref().filter(|_| {
-        !inv.unit.for_host
+        !lto_off
+            && !inv.unit.for_host
             && is_lto_target
             && all_outputs_support_lto
             && matches!(inv.mode, BuildMode::Build | BuildMode::Test)
