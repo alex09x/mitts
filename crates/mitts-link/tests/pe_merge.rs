@@ -9,6 +9,88 @@
 
 #[cfg(target_os = "linux")]
 #[test]
+fn preserves_user_named_sections_unless_explicitly_merged() {
+    use std::{fs, process::Command};
+    let dir = std::env::temp_dir().join(format!("mitts-pe-named-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("main.s");
+    let object = dir.join("main.obj");
+    let exe = dir.join("test.exe");
+    fs::write(&source, ".text\n.globl mainCRTStartup\nmainCRTStartup:\n ret\n.data\n.byte 42\n.section .mydata,\"dw\"\n.byte 17\n.section .myread,\"dr\"\n.byte 23\n").unwrap();
+    let output = Command::new("clang")
+        .args(["--target=x86_64-pc-windows-msvc", "-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let link = |extra: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+            .arg("--coff-x64")
+            .args(extra)
+            .arg(format!("/out:{}", exe.display()))
+            .arg(&object)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let bytes = fs::read(&exe).unwrap();
+        let count = u16::from_le_bytes(bytes[0x86..0x88].try_into().unwrap()) as usize;
+        bytes[0x188..]
+            .as_chunks::<40>()
+            .0
+            .iter()
+            .take(count)
+            .map(|header| header[..8].split(|b| *b == 0).next().unwrap().to_vec())
+            .collect::<Vec<_>>()
+    };
+    let names = link(&[]);
+    assert!(names.contains(&b".mydata".to_vec()), "{names:?}");
+    assert!(names.contains(&b".myread".to_vec()), "{names:?}");
+    let names = link(&["/merge:.mydata=.data"]);
+    assert!(!names.contains(&b".mydata".to_vec()), "{names:?}");
+    assert!(names.contains(&b".data".to_vec()), "{names:?}");
+    fs::write(&source, ".text\n.globl mainCRTStartup\nmainCRTStartup:\n ret\n.section .longsectA,\"dw\"\n.byte 1\n.section .longsectB,\"dw\"\n.byte 2\n").unwrap();
+    let output = Command::new("clang")
+        .args(["--target=x86_64-pc-windows-msvc", "-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let names = link(&[]);
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| name.as_slice() == b".longsec")
+            .count(),
+        2,
+        "{names:?}"
+    );
+    fs::write(&source, ".text\n.globl mainCRTStartup\nmainCRTStartup:\n ret\n.section .mixed$a,\"dr\"\n.byte 1\n.section .mixed$b,\"dw\"\n.byte 2\n").unwrap();
+    let output = Command::new("clang")
+        .args(["--target=x86_64-pc-windows-msvc", "-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let names = link(&[]);
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| name.as_slice() == b".mixed")
+            .count(),
+        2,
+        "{names:?}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn protects_function_pointer_table_on_its_own_page() {
     use std::{fs, process::Command};
     let dir = std::env::temp_dir().join(format!("mitts-pe-fptable-{}", std::process::id()));
