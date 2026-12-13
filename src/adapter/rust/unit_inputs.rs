@@ -290,6 +290,12 @@ pub fn is_file_in_unit_coarse_inputs(
         || is_file_in_scanned_tree(&cleaned_pkg, &cleaned_file, true)
 }
 
+fn is_build_script_dep_info(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s == "build_script_build" || s.starts_with("build_script_build-"))
+}
+
 /// Discovers unit extra inputs (e.g., test helpers, included files) from the compiler's .d dep-info.
 pub fn extract_unit_extra_inputs(
     unit: &PlannedCompilationUnit,
@@ -315,6 +321,13 @@ pub fn extract_unit_extra_inputs(
         let p = entry?.path();
         if p.extension().is_some_and(|e| e == "d") {
             found_d = true;
+            // The build script compiles into the same staging directory. Its own inputs
+            // are tracked by its key and its run (directives and the OUT_DIR hash, checked
+            // on restore); its `env-dep:CARGO_MANIFEST_DIR` recorded for the library made
+            // every other checkout miss an identical key (issue 297, Mailcraft's i18n).
+            if is_build_script_dep_info(&p) {
+                continue;
+            }
             let parsed = super::dep_info::parse_dep_info_full(&p, Some(root))?;
             for file_path in parsed.files {
                 let cleaned_file = clean_path(&file_path);

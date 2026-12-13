@@ -192,6 +192,15 @@ pub fn compute_build_script_key(
         )
     })?;
     if build_script_package_is_mutable(unit, pkg_dir) {
+        // A script runs with this checkout's CARGO_MANIFEST_DIR and may write it into its
+        // output: Mailcraft's i18n generates `include_str!("<checkout>/po/fr.po")`. In the
+        // shared cache another checkout reused that run and compiled the first checkout's
+        // files (issue 297). Each checkout runs its own script there; a library whose
+        // inputs from the run match (OUT_DIR hash, directives) is still reused.
+        if super::member_store::shares_workspace_crates() {
+            hasher.update(b":shared_pkg_dir:");
+            hasher.update(pkg_dir.to_string_lossy().as_bytes());
+        }
         // Manifests, lockfile and Cargo configs only. Package source files reach the
         // run's freshness through the cached entry instead (see `is_fresh`): the
         // script's own dep-info, then its rerun-if directives or, without any, every
