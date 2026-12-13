@@ -108,10 +108,14 @@ impl<'a> Object<'a> {
             &[][..]
         } else {
             let size = index(u64::from(u32_at(data, strings_at)?))?;
-            if size < 4 {
+            if size == 0 {
+                // llvm-cvtres uses zero for an empty string table.
+                &[][..]
+            } else if size < 4 {
                 return Err("invalid COFF string table".into());
+            } else {
+                &data[range(strings_at, size, data.len())?]
             }
-            &data[range(strings_at, size, data.len())?]
         };
         let mut symbols = Vec::with_capacity(symbol_count);
         let mut comdats = vec![None; section_count];

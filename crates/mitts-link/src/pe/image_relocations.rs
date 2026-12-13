@@ -14,6 +14,24 @@ use super::{
 };
 use crate::bytes::Result;
 
+pub(super) fn needed(
+    objects: &[crate::coff::Object<'_>],
+    groups: &[super::segments::Group],
+    has_tls: bool,
+    dll: bool,
+) -> bool {
+    dll || has_tls
+        || groups
+            .iter()
+            .flat_map(|group| &group.members)
+            .any(|&(oid, sid)| {
+                objects[oid].sections[sid]
+                    .relocations
+                    .iter()
+                    .any(|relocation| relocation.kind == 1)
+            })
+}
+
 pub(super) fn place(
     data: &[u8],
     file: &mut u32,
