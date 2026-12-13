@@ -61,6 +61,24 @@ fn embeds_a_cvtres_resource_object() {
         output.status.success() && String::from_utf8_lossy(&output.stdout).contains("Type: RCDATA"),
         "{output:?}"
     );
+    let renamed = dir.join("resource.bin");
+    fs::copy(&res, &renamed).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
+        .args(["--coff-x64", "/dll", "/noentry"])
+        .arg(format!("/out:{}", dir.join("resource-only.dll").display()))
+        .arg(&renamed)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let output = Command::new("llvm-readobj")
+        .arg("--coff-resources")
+        .arg(dir.join("resource-only.dll"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("Type: RCDATA"),
+        "{output:?}"
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_mitts-link"))
         .arg("--coff-x64")
         .arg(format!("/out:{}", exe.display()))
