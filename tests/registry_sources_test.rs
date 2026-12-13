@@ -113,9 +113,13 @@ fn serve_on(
             let mut n = 0;
             while n < buf.len() && !buf[..n].windows(4).any(|bytes| bytes == b"\r\n\r\n") {
                 match stream.read(&mut buf[n..]) {
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Ok(0) | Err(_) => break,
                     Ok(read) => n += read,
                 }
+            }
+            if !buf[..n].windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                continue;
             }
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
             let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
@@ -173,6 +177,21 @@ fn registry_mock_waits_for_complete_request_headers() {
     stream.read_to_string(&mut response).unwrap();
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(response.ends_with("configuration"), "{response}");
+
+    let mut incomplete = TcpStream::connect(address).unwrap();
+    incomplete
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    incomplete
+        .write_all(b"GET /index/config.json HTTP/1.1\r\n")
+        .unwrap();
+    incomplete.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut response = String::new();
+    incomplete.read_to_string(&mut response).unwrap();
+    assert!(
+        response.is_empty(),
+        "server replied to an incomplete request: {response}"
+    );
 }
 
 fn write_project(dir: &Path, cargo_config: &str, dep_line: &str) {
