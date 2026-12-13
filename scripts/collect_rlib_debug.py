@@ -11,6 +11,9 @@ import sys
 
 root = pathlib.Path(sys.argv[1])
 out = pathlib.Path(sys.argv[2])
+for path in (root / "cas" / "tmp").glob("deps-*/libmitts-*.rlib"):
+    if path.is_file():
+        shutil.copyfile(path, out / (path.parent.name + "-" + path.name))
 for path in (root / "ac").rglob("*.json"):
     try:
         entry = json.loads(path.read_text())
