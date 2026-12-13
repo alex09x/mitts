@@ -172,7 +172,12 @@ fn a_build_script_that_generates_the_path_keeps_the_library_per_checkout() {
         String::from_utf8_lossy(&out.stderr)
     );
     let printed = String::from_utf8_lossy(&out.stdout);
-    assert!(printed.trim().ends_with("/b"), "{printed}");
+    // The second checkout's own directory, `\b` on Windows.
+    let printed = printed.trim();
+    assert!(
+        printed.ends_with("/b") || printed.ends_with("\\b"),
+        "{printed}"
+    );
 }
 
 #[test]
