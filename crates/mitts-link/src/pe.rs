@@ -121,6 +121,9 @@ mod pdb_writer;
 mod placement;
 mod relocate;
 mod resource;
+mod resource_emit;
+mod resource_res;
+mod resource_tree;
 mod segments;
 mod select;
 mod stack;
@@ -132,7 +135,7 @@ use std::ffi::OsString;
 use crate::bytes::Result;
 use crate::pe::config::ImageConfig;
 
-const HELP: &str = "Usage: mitts-link --coff-x64 [/entry:NAME] [/out:PATH] OBJECT...\nLinks AMD64 COFF objects into a Windows PE32+ executable.";
+const HELP: &str = "Usage: mitts-link --coff-x64 [/entry:NAME] [/out:PATH] INPUT...\nLinks AMD64 COFF objects, libraries and .res files into a Windows PE32+ executable or DLL.";
 
 pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
     let mut options = options::Options::parse(args)?;
@@ -176,12 +179,29 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         }
     }
     loop {
-        let inputs = paths
-            .iter()
-            .map(|path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display())))
-            .collect::<Result<Vec<_>>>()?;
-        let (objects, selected) =
-            select::inputs(&inputs, &paths, options.entry.as_bytes(), &forced, &aliases)?;
+        let mut inputs = Vec::new();
+        let mut input_paths = Vec::new();
+        let mut resources = Vec::new();
+        for path in &paths {
+            let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("res"))
+                || resource_res::looks_like(&bytes)
+            {
+                resources.push(bytes);
+            } else {
+                inputs.push(bytes);
+                input_paths.push(path.clone());
+            }
+        }
+        let (objects, selected) = select::inputs(
+            &inputs,
+            &input_paths,
+            options.entry.as_bytes(),
+            &forced,
+            &aliases,
+        )?;
         let mut versions = HashMap::new();
         let previous_forced = forced.len();
         let previous_exports = exports.len();
@@ -312,6 +332,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
                     aliases: &aliases,
                     merges: &merges,
                     debug: options.debug,
+                    resources: &resources,
                     manifest: manifest.as_deref(),
                     pdb: pdb
                         .as_ref()

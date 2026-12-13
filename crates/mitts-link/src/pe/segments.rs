@@ -285,6 +285,28 @@ pub(super) fn place(objects: &[Object<'_>], groups: &[Group], header_size: u32) 
     })
 }
 
+pub(super) fn has_tls(objects: &[Object<'_>], live: &[Vec<bool>]) -> bool {
+    objects.iter().enumerate().any(|(oid, object)| {
+        object
+            .sections
+            .iter()
+            .enumerate()
+            .any(|(sid, section)| live[oid][sid] && is_tls(section.name))
+    })
+}
+
+pub(super) fn tls_alignment(objects: &[Object<'_>], live: &[Vec<bool>]) -> u32 {
+    let mut alignment = 5;
+    for (oid, object) in objects.iter().enumerate() {
+        for (sid, section) in object.sections.iter().enumerate() {
+            if live[oid][sid] && is_tls(section.name) {
+                alignment = alignment.max((section.characteristics >> 20) & 0xf);
+            }
+        }
+    }
+    alignment
+}
+
 fn is_tls(name: &[u8]) -> bool {
     name == b".tls" || name.starts_with(b".tls$")
 }
