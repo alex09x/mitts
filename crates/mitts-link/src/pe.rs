@@ -122,6 +122,7 @@ mod placement;
 mod relocate;
 mod resource;
 mod resource_emit;
+mod resource_payload;
 mod resource_res;
 mod resource_tree;
 mod segments;

@@ -244,6 +244,21 @@ fn embeds_a_cvtres_resource_object() {
             && text.contains("Type: MANIFEST"),
         "{text}"
     );
+    let image = fs::read(&exe).unwrap();
+    let resource_rva = u32::from_le_bytes(image[0x118..0x11c].try_into().unwrap());
+    let resource_size = u32::from_le_bytes(image[0x11c..0x120].try_into().unwrap());
+    let data_rvas: Vec<u32> = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("DataRVA: 0x"))
+        .map(|hex| u32::from_str_radix(hex, 16).unwrap())
+        .collect();
+    assert_eq!(data_rvas.len(), 4, "{text}");
+    assert!(
+        data_rvas
+            .iter()
+            .all(|rva| *rva >= resource_rva && *rva < resource_rva + resource_size),
+        "resource payload is outside the resource section: {data_rvas:?}"
+    );
     let output = Command::new("wine")
         .env("WINEDEBUG", "-all")
         .arg(&exe)

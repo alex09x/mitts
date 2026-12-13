@@ -89,6 +89,7 @@ fn rebuild(
     if let Some(manifest) = manifest {
         tree.add_manifest(manifest, dll)?;
     }
+    tree.materialize(image)?;
     let rva = u32_at(image, OPTIONAL + 56)?;
     let data = super::resource_emit::write(&tree, rva)?;
     let size = u32::try_from(data.len()).map_err(|_| "PE resource tree too large")?;

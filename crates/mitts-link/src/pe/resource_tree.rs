@@ -25,7 +25,11 @@ pub(super) enum Entry {
         codepage: u32,
         reserved: u32,
     },
-    Embedded(Vec<u8>),
+    Embedded {
+        bytes: Vec<u8>,
+        codepage: u32,
+        reserved: u32,
+    },
 }
 
 #[derive(Default)]
@@ -143,13 +147,40 @@ impl Directory {
         let mut language = Self::default();
         language.entries.insert(
             Key::Id(u32::from(language_id)),
-            Entry::Embedded(bytes.to_vec()),
+            Entry::Embedded {
+                bytes: bytes.to_vec(),
+                codepage: 0,
+                reserved: 0,
+            },
         );
         let mut identifier = Self::default();
         identifier.entries.insert(name, Entry::Directory(language));
         let mut root = Self::default();
         root.entries.insert(kind, Entry::Directory(identifier));
         self.merge(root)
+    }
+
+    pub(super) fn materialize(&mut self, image: &[u8]) -> Result<()> {
+        for entry in self.entries.values_mut() {
+            match entry {
+                Entry::Directory(child) => child.materialize(image)?,
+                Entry::Data {
+                    rva,
+                    size,
+                    codepage,
+                    reserved,
+                } => {
+                    let bytes = super::resource_payload::read(image, *rva, *size)?;
+                    *entry = Entry::Embedded {
+                        bytes,
+                        codepage: *codepage,
+                        reserved: *reserved,
+                    };
+                }
+                Entry::Embedded { .. } => {}
+            }
+        }
+        Ok(())
     }
 }
 
