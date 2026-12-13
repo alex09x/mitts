@@ -20,8 +20,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.98.0
-          components: clippy, rustfmt
-          components: llvm-tools-preview
+          components: clippy, rustfmt, llvm-tools-preview
           targets: wasm32-unknown-unknown
       - uses: alex09x/mitts@v0
         with:
