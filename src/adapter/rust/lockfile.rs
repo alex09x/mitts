@@ -179,6 +179,9 @@ impl CargoLock {
         if !manifest_path.is_file() {
             return Ok(false);
         }
+        // One snapshot for the root and its members, so a member inherits from this root
+        // when an inner directory is a workspace too, as Cargo does (issue 296).
+        let _scope = super::manifest_snapshot::scope();
         if let Ok(toml) = super::manifest::CargoToml::from_file(manifest_path) {
             // A `[patch]`ed crate is locked with the patch's source (a path or git one), not
             // the registry's: its registry requirements are met by any locked package.

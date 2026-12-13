@@ -41,6 +41,28 @@ fn inherited_package_fields(path: &Path) -> std::collections::HashSet<String> {
     opted
 }
 
+/// An ancestor workspace this invocation has already loaded and that does not exclude the
+/// package. Cargo checks these before climbing to the nearest `[workspace]`
+/// (`find_workspace_root_with_loader`): run from a root whose `members` lists
+/// `inside/member`, the member inherits from that root even though `inside/Cargo.toml` is a
+/// workspace too; run from `inside/`, only the inner one is loaded and wins (issue 296).
+fn loaded_enclosing_workspace(path: &Path) -> Option<(std::path::PathBuf, CargoToml)> {
+    let path = std::path::absolute(path).ok()?;
+    let pkg_dir = path.parent()?;
+    let mut cur = pkg_dir.parent();
+    while let Some(dir) = cur {
+        if let Some(ws_toml) = super::manifest_snapshot::parsed_workspace(&dir.join("Cargo.toml")) {
+            if let (Some(ws), Ok(rel)) = (ws_toml.workspace.as_ref(), pkg_dir.strip_prefix(dir)) {
+                if !super::workspace_glob::excluded(&ws.exclude, &ws.members, rel) {
+                    return Some((dir.to_path_buf(), ws_toml));
+                }
+            }
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
 /// Resolves inherited fields (version, edition, and dependencies) from workspace root.
 pub fn resolve_inherited_workspace_fields(manifest: &mut CargoToml, path: &Path) {
     let mut parent = path.parent().and_then(|p| p.parent());
@@ -70,6 +92,10 @@ pub fn resolve_inherited_workspace_fields(manifest: &mut CargoToml, path: &Path)
                 }
             }
         }
+    }
+
+    if ws_toml_opt.is_none() {
+        ws_toml_opt = loaded_enclosing_workspace(path);
     }
 
     if ws_toml_opt.is_none() {

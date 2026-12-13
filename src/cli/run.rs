@@ -270,10 +270,12 @@ pub fn handle_run(args: &RunArgs) -> i32 {
     if !quiet {
         Ui::header(&format!("run [{}]", profile));
     }
-    let progress = Ui::create_build_progress(profile);
-    if quiet {
-        progress.set_draw_target(indicatif::ProgressDrawTarget::hidden());
-    }
+    // Quiet: no bar, so no terminal progress report either.
+    let progress = if quiet {
+        indicatif::ProgressBar::hidden()
+    } else {
+        Ui::create_build_progress(profile)
+    };
 
     if msg_fmt.is_json() {
         opt.progress = Some(crate::cli::message_format::json_progress_for(msg_fmt));
@@ -296,7 +298,12 @@ pub fn handle_run(args: &RunArgs) -> i32 {
                         progress_clone.set_length(progress_clone.position() + 1);
                     }
                     progress_clone.inc(1);
+                    crate::cli::term_progress::set(
+                        progress_clone.position(),
+                        progress_clone.length(),
+                    );
                 }
+                BuildProgressEvent::UnitFailed => crate::cli::term_progress::fail(),
                 BuildProgressEvent::CompilerMessage(rendered) => {
                     if quiet {
                         eprintln!("{rendered}");
