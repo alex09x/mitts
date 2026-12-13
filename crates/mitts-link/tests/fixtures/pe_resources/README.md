@@ -1,0 +1,1 @@
+The `.res` and `.obj` files are generated from the adjacent `.rc` files with LLVM 14's `llvm-rc` and `llvm-cvtres /machine:x64`. The COFF object timestamps are set to zero. `kernel32.lib` is an import library generated from `kernel32.def` using LLVM 14's `llvm-dlltool -m i386:x86-64`; it contains no Windows library code.

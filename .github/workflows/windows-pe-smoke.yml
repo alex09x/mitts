@@ -52,13 +52,7 @@ jobs:
           "$linker" --coff-x64 /include:__ImageBase "/out:$root/base.exe" "$root/base.obj"
           "$linker" --coff-x64 /dll /noentry /opt:ref "/def:$root/exports.def" "/out:$root/sample.dll" "$root/dll.obj"
           "$linker" --coff-x64 "/out:$root/consumer.exe" "$root/consumer.obj" "$root/sample.lib"
-          printf '1 RCDATA { 1, 2, 3 }\n' > "$root/first.rc"
-          printf '2 RCDATA { 4, 5, 6 }\n' > "$root/second.rc"
-          llvm-rc /fo "$root/first.res" "$root/first.rc"
-          llvm-rc /fo "$root/second.res" "$root/second.rc"
-          llvm-cvtres /machine:x64 "/out:$root/second-resource.obj" "$root/second.res"
-          printf 'LIBRARY kernel32.dll\nEXPORTS\nFindResourceA\nLoadResource\nLockResource\nSizeofResource\n' > "$root/kernel32.def"
-          llvm-dlltool -m i386:x86-64 -d "$root/kernel32.def" -l "$root/kernel32.lib"
+          fixtures="$GITHUB_WORKSPACE/crates/mitts-link/tests/fixtures/pe_resources"
           cat > "$root/resource.c" <<'EOF'
           __declspec(dllimport) void *FindResourceA(void *, const char *, const char *);
           __declspec(dllimport) void *LoadResource(void *, void *);
@@ -75,7 +69,7 @@ jobs:
           }
           EOF
           clang --target=x86_64-pc-windows-msvc -c "$root/resource.c" -o "$root/resource.obj"
-          "$linker" --coff-x64 /opt:ref /manifest:embed "/out:$root/resource.exe" "$root/resource.obj" "$root/first.res" "$root/second-resource.obj" "$root/kernel32.lib"
+          "$linker" --coff-x64 /opt:ref /manifest:embed "/out:$root/resource.exe" "$root/resource.obj" "$fixtures/resource.res" "$fixtures/second.obj" "$fixtures/kernel32.lib"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-pe-smoke

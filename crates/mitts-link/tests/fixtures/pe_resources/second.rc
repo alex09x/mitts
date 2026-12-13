@@ -1,0 +1,2 @@
+2 RCDATA { 4, 5, 6 }
+MYNAME RCDATA { 7, 8, 9 }

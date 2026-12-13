@@ -16,7 +16,6 @@ fn embeds_a_cvtres_resource_object() {
     fs::create_dir_all(&dir).unwrap();
     let source = dir.join("main.s");
     let object = dir.join("main.obj");
-    let rc = dir.join("resource.rc");
     let res = dir.join("resource.res");
     let resource = dir.join("resource.obj");
     let exe = dir.join("test.exe");
@@ -25,26 +24,17 @@ fn embeds_a_cvtres_resource_object() {
         ".text\n.globl mainCRTStartup\nmainCRTStartup:\n ret\n",
     )
     .unwrap();
-    fs::write(&rc, "1 RCDATA { 1, 2, 3 }\n").unwrap();
+    fs::write(&res, include_bytes!("fixtures/pe_resources/resource.res")).unwrap();
+    fs::write(
+        &resource,
+        include_bytes!("fixtures/pe_resources/resource.obj"),
+    )
+    .unwrap();
     let output = Command::new("clang")
         .args(["--target=x86_64-pc-windows-msvc", "-c"])
         .arg(&source)
         .arg("-o")
         .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let output = Command::new("llvm-rc")
-        .arg("/fo")
-        .arg(&res)
-        .arg(&rc)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let output = Command::new("llvm-cvtres")
-        .arg("/machine:x64")
-        .arg(format!("/out:{}", resource.display()))
-        .arg(&res)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -119,7 +109,6 @@ fn embeds_a_cvtres_resource_object() {
     );
     let c_source = dir.join("lookup.c");
     let c_object = dir.join("lookup.obj");
-    let definition = dir.join("kernel32.def");
     let import = dir.join("kernel32.lib");
     fs::write(
         &c_source,
@@ -138,20 +127,16 @@ fn embeds_a_cvtres_resource_object() {
     "#,
     )
     .unwrap();
-    fs::write(&definition, "LIBRARY kernel32.dll\nEXPORTS\nFindResourceA\nLoadResource\nLockResource\nSizeofResource\n").unwrap();
+    fs::write(
+        &import,
+        include_bytes!("fixtures/pe_resources/kernel32.lib"),
+    )
+    .unwrap();
     let output = Command::new("clang")
         .args(["--target=x86_64-pc-windows-msvc", "-c"])
         .arg(&c_source)
         .arg("-o")
         .arg(&c_object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let output = Command::new("llvm-dlltool")
-        .args(["-m", "i386:x86-64", "-d"])
-        .arg(&definition)
-        .arg("-l")
-        .arg(&import)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -185,24 +170,14 @@ fn embeds_a_cvtres_resource_object() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(42), "{output:?}");
-    let rc2 = dir.join("second.rc");
     let res2 = dir.join("second.res");
     let resource2 = dir.join("second.obj");
-    fs::write(&rc2, "2 RCDATA { 4, 5, 6 }\nMYNAME RCDATA { 7, 8, 9 }\n").unwrap();
-    let output = Command::new("llvm-rc")
-        .arg("/fo")
-        .arg(&res2)
-        .arg(&rc2)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let output = Command::new("llvm-cvtres")
-        .arg("/machine:x64")
-        .arg(format!("/out:{}", resource2.display()))
-        .arg(&res2)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    fs::write(&res2, include_bytes!("fixtures/pe_resources/second.res")).unwrap();
+    fs::write(
+        &resource2,
+        include_bytes!("fixtures/pe_resources/second.obj"),
+    )
+    .unwrap();
     fs::write(&c_source, r#"
         __declspec(dllimport) void *FindResourceA(void *, const char *, const char *);
         __declspec(dllimport) void *LoadResource(void *, void *);
