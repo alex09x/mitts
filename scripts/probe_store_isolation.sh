@@ -192,6 +192,9 @@ run_target() {
   if [ "$rc" -ne 0 ]; then
     echo "FAIL $label rc=$rc"
     tail -100 "$sandbox/out.log"
+    mkdir -p "$RUNNER_TEMP/rlib-debug/$label"
+    cp "$sandbox/out.log" "$RUNNER_TEMP/rlib-debug/$label/out.log"
+    python3 "$repo/scripts/collect_rlib_debug.py" "$controller_cache" "$RUNNER_TEMP/rlib-debug/$label"
     failures=$((failures + 1))
   elif [ -n "$touched" ]; then
     echo "WRITES $label ->$touched"

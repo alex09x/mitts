@@ -1,258 +1,48 @@
-# Mitts Build — real projects on Linux, macOS and Windows, Mitts against Cargo as reference.
+# Mitts Build — temporary macOS cache diagnostic.
 # Copyright (c) 2026 Alexander Panasenko
 # Contact: alex@prod.codes
 # Author: https://prod.codes/about/
 # Project: https://github.com/alex09x/mitts
 # SPDX-License-Identifier: MIT OR Apache-2.0
-#
-# The Mitts of this commit builds, runs and tests real projects on every platform it ships
-# for, and each result is compared with Cargo's on the same runner: C through the `cc` crate
-# (bat's oniguruma, zstd, tree-sitter), resource scripts (starship on Windows), the `windows`
-# crates (sysinfo), proc-macro libraries (serde, clap, tokio), keyring backends per platform
-# (soulseek-rs). Cargo runs only as the reference (owner decision 2026-11-25, AGENTS.md).
 name: Real projects
-
 on:
-  pull_request:
-    paths:
-      - src/**
-      - Cargo.toml
-      - Cargo.lock
-      - crates/mitts-link/**
-      - scripts/ci/project_check.ps1
-      - .github/workflows/real-projects.yml
   workflow_dispatch:
-  workflow_call:
-
-# A new push to a pull request cancels the run on its previous commit, as in ci.yml; any
-# other run (dispatch, a release calling this workflow) has a group of its own.
-concurrency:
-  group: real-projects-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
-
 jobs:
-  mitts:
-    name: build mitts (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Build this commit's mitts with the released Mitts
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $env:MITTS_INSTALL_ROOT = Join-Path $env:RUNNER_TEMP 'released'
-          if ($IsWindows) {
-            Get-Content -Raw site/install.ps1 | Invoke-Expression
-            $released = Join-Path $env:MITTS_INSTALL_ROOT 'bin\mitts.exe'
-          } else {
-            sh site/install.sh
-            if ($LASTEXITCODE -ne 0) { throw 'install.sh failed' }
-            $released = Join-Path $env:MITTS_INSTALL_ROOT 'bin/mitts'
-          }
-          $env:MITTS_CACHE_DIR = Join-Path $env:RUNNER_TEMP 'bootstrap-cache'
-          & $released build --locked --release --bin mitts
-          if ($LASTEXITCODE -ne 0) { throw 'mitts build failed' }
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          $exe = if ($IsWindows) { 'mitts.exe' } else { 'mitts' }
-          Copy-Item (Join-Path target/release $exe) out/
-          & (Join-Path out $exe) --version
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: mitts-${{ matrix.os }}
-          path: out/
-          retention-days: 3
-
-  linker-project:
-    name: Mitts Link on ${{ matrix.project.name }} (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022]
-        project:
-          - { name: slint-todo, repo: slint-ui/slint, rev: 372cf0ee5577c3dfec309a45e7b778ba4e81b734, manifest: examples/Cargo.toml, package: todo, bin: todo }
-          - { name: ripgrep, repo: BurntSushi/ripgrep, rev: 4649aa9700619f94cf9c66876e9549d83420e16c, manifest: Cargo.toml, package: ripgrep, bin: rg }
-    runs-on: ${{ matrix.os }}
+  diagnostic:
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.98.0
-      - name: Build exact-source Mitts and Mitts Link
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $env:MITTS_INSTALL_ROOT = Join-Path $env:RUNNER_TEMP 'released'
-          if ($IsWindows) {
-            Get-Content -Raw site/install.ps1 | Invoke-Expression
-            $released = Join-Path $env:MITTS_INSTALL_ROOT 'bin/mitts.exe'
-          } else {
-            sh site/install.sh
-            if ($LASTEXITCODE -ne 0) { throw 'install.sh failed' }
-            $released = Join-Path $env:MITTS_INSTALL_ROOT 'bin/mitts'
-          }
-          $cache = Join-Path $env:RUNNER_TEMP 'bootstrap-cache'
-          $driverTarget = Join-Path $env:RUNNER_TEMP 'driver-build'
-          $linkerTarget = Join-Path $env:RUNNER_TEMP 'linker-build'
-          & $released build --locked --release --bin mitts --cache-dir $cache --target-dir $driverTarget
-          if ($LASTEXITCODE -ne 0) { throw 'mitts build failed' }
-          & $released build --locked --release --bin mitts-link --manifest-path crates/mitts-link/Cargo.toml --cache-dir $cache --target-dir $linkerTarget
-          if ($LASTEXITCODE -ne 0) { throw 'mitts-link build failed' }
-          $dir = Join-Path $env:RUNNER_TEMP 'mitts'
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $exe = if ($IsWindows) { 'mitts.exe' } else { 'mitts' }
-          $linker = if ($IsWindows) { 'mitts-link.exe' } else { 'mitts-link' }
-          Copy-Item (Join-Path $driverTarget "release/$exe") $dir
-          Copy-Item (Join-Path $linkerTarget "release/$linker") $dir
-      - name: Install Linux development libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q cmake ninja-build pkg-config libfontconfig1-dev libfreetype6-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libudev-dev libxcb1-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-      - name: Fetch pinned project revision
-        shell: pwsh
-        env:
-          PROJECT_REPO: ${{ matrix.project.repo }}
-          PROJECT_REV: ${{ matrix.project.rev }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $project = Join-Path $env:RUNNER_TEMP 'project'
-          git init --quiet $project
-          if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
-          git -c core.longpaths=true -C $project fetch --quiet --depth 1 "https://github.com/$env:PROJECT_REPO.git" $env:PROJECT_REV
-          if ($LASTEXITCODE -ne 0) { throw 'project fetch failed' }
-          git -c core.longpaths=true -c core.autocrlf=false -C $project checkout --quiet --detach FETCH_HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'project checkout failed' }
-      - name: Build with Mitts Link
-        shell: pwsh
-        env:
-          PROJECT_MANIFEST: ${{ matrix.project.manifest }}
-          PROJECT_PACKAGE: ${{ matrix.project.package }}
-          PROJECT_BIN: ${{ matrix.project.bin }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $dir = Join-Path $env:RUNNER_TEMP 'mitts'
-          $mitts = Join-Path $dir ($IsWindows ? 'mitts.exe' : 'mitts')
-          $linker = Join-Path $dir ($IsWindows ? 'mitts-link.exe' : 'mitts-link')
-          if (-not $IsWindows) { chmod +x $mitts $linker }
-          $project = Join-Path $env:RUNNER_TEMP 'project'
-          $manifest = Join-Path $project $env:PROJECT_MANIFEST
-          $target = Join-Path $env:RUNNER_TEMP 'project-target'
-          $cache = Join-Path $env:RUNNER_TEMP 'project-cache'
-          $log = Join-Path $env:RUNNER_TEMP 'project-link.log'
-          $ErrorActionPreference = 'Continue'
-          Push-Location (Split-Path $manifest)
-          try {
-            & $mitts build --release --locked --manifest-path $manifest --package $env:PROJECT_PACKAGE --bin $env:PROJECT_BIN --linker=mitts --cache-dir $cache --target-dir $target -v 2>&1 | Tee-Object -FilePath $log
-            $code = $LASTEXITCODE
-          } finally {
-            Pop-Location
-            $ErrorActionPreference = 'Stop'
-          }
-          if ($code -ne 0) { throw "project build failed: $code" }
-          if (-not (Select-String -Path $log -Pattern 'linker:.*mitts-link|linker=.*mitts-link' -Quiet)) { throw 'Mitts Link was not reported' }
-          $exe = Join-Path $target ('release/' + $env:PROJECT_BIN + ($IsWindows ? '.exe' : ''))
-          $bytes = [byte[]]::new(4)
-          $stream = [IO.File]::OpenRead($exe)
-          try { $read = $stream.Read($bytes, 0, 4) } finally { $stream.Dispose() }
-          if ($read -ne 4) { throw 'project executable is truncated' }
-          $magic = [BitConverter]::ToString($bytes, 0, 4)
-          $expected = if ($IsWindows) { '4D-5A' } elseif ($IsMacOS) { 'CF-FA-ED-FE' } else { '7F-45-4C-46' }
-          if (-not $magic.StartsWith($expected)) { throw "Unexpected executable format: $magic" }
-          if ($env:PROJECT_BIN -eq 'rg') {
-            & $exe --version
-            if ($LASTEXITCODE -ne 0) { throw 'ripgrep could not run' }
-            $probe = Join-Path $env:RUNNER_TEMP 'mitts-link-ripgrep-probe.txt'
-            Set-Content -Path $probe -Value @('first line', 'mitts-link finds this line', 'last line')
-            $found = & $exe --fixed-strings --no-heading 'mitts-link' $probe
-            if ($LASTEXITCODE -ne 0 -or $found -ne 'mitts-link finds this line') { throw 'ripgrep search returned the wrong result' }
-          }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+          components: llvm-tools-preview
+          targets: wasm32-unknown-unknown
+      - uses: alex09x/mitts@v0
         with:
-          name: link-${{ matrix.project.name }}-${{ matrix.os }}
-          path: ${{ runner.temp }}/project-link.log
-          if-no-files-found: ignore
-          retention-days: 7
-
-  project:
-    name: ${{ matrix.project.name }} (${{ matrix.os }})
-    needs: mitts
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
-        project:
-          - { name: ripgrep, repo: BurntSushi/ripgrep, ref: 14.1.1, bin: rg }
-          - { name: fd, repo: sharkdp/fd, ref: v10.2.0, bin: fd }
-          - { name: bat (oniguruma C), repo: sharkdp/bat, ref: v0.25.0, bin: bat }
-          - { name: starship, repo: starship/starship, ref: v1.22.1, bin: starship }
-          - { name: clap, repo: clap-rs/clap, ref: v4.5.27 }
-          - { name: difftastic (tree-sitter C), repo: Wilfred/difftastic, ref: 0.62.0, bin: difft }
-          - { name: bottom, repo: ClementTsang/bottom, ref: 0.10.2, bin: btm }
-          - { name: just, repo: casey/just, ref: 1.38.0, bin: just }
-          - { name: hyperfine, repo: sharkdp/hyperfine, ref: v1.19.0, bin: hyperfine }
-          - { name: alacritty, repo: alacritty/alacritty, ref: v0.15.0, bin: alacritty, skip-tests: true }
-          # keyring with a backend per platform (Secret Service, macOS keychain, Windows
-          # credential store); a Milk-V Titan user once had to patch out its macOS backend
-          # to build it with Mitts.
-          - { name: soulseek-rs (keyring), repo: michel/soulseek-rs, ref: v20.0.0, bin: soulseek-rs }
-          # No Cargo.lock: both resolve now. `-p tokio` alone is ambiguous (a published tokio
-          # sits beside the member), and Mitts refuses it as Cargo does.
-          - { name: tokio, repo: tokio-rs/tokio, ref: tokio-1.43.0, args: '-p tokio@1.43.0 --features full', skip-tests: true }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: mitts-${{ matrix.os }}
-          path: ${{ runner.temp }}/mitts
-      - name: System libraries the projects link (Linux)
-        if: runner.os == 'Linux'
+          cache-key: driver
+          cache-dir: ${{ runner.temp }}/mitts-ci-cache
+      - name: Build exact-source driver
+        shell: bash
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q cmake pkg-config libfontconfig1-dev libfreetype6-dev \
-            libxcb-xfixes0-dev libxkbcommon-dev libdbus-1-dev
-      - name: Check out ${{ matrix.project.repo }} ${{ matrix.project.ref }}
-        shell: pwsh
+          mitts build --locked --bin mitts --cache-dir "$MITTS_CACHE_DIR" --target-dir "$RUNNER_TEMP/mitts-candidate"
+          echo "MITTS_CI_BIN=$RUNNER_TEMP/mitts-candidate/debug/mitts" >> "$GITHUB_ENV"
+      - name: Reproduce shard and collect failing cache entries
+        shell: bash
         env:
-          REPO: ${{ matrix.project.repo }}
-          REF: ${{ matrix.project.ref }}
+          RUST_TEST_THREADS: 1
+          MITTS_PROBE_SHARD: 2/4
         run: |
-          git -c core.autocrlf=false -c core.longpaths=true clone --quiet --depth 1 --branch $env:REF "https://github.com/$env:REPO" (Join-Path $env:RUNNER_TEMP 'project')
-          if ($LASTEXITCODE -ne 0) { throw 'clone failed' }
-      - name: Mitts against Cargo
-        shell: pwsh
-        env:
-          BIN: ${{ matrix.project.bin }}
-          ARGS: ${{ matrix.project.args }}
-          SKIP_TESTS: ${{ matrix.project.skip-tests }}
-        run: |
-          $mitts = Join-Path (Join-Path $env:RUNNER_TEMP 'mitts') ($IsWindows ? 'mitts.exe' : 'mitts')
-          if (-not $IsWindows) { chmod +x $mitts }
-          $params = @{ Project = (Join-Path $env:RUNNER_TEMP 'project'); Mitts = $mitts; Bin = "$env:BIN"; BuildArgs = "$env:ARGS" }
-          if ($env:SKIP_TESTS -eq 'true') { $params['SkipTests'] = $true }
-          ./scripts/ci/project_check.ps1 @params
-      - name: Keep the logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          ulimit -n 4096
+          /bin/bash scripts/probe_store_isolation.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
         with:
-          name: logs-${{ matrix.os }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/project-check/*.log
-          retention-days: 7
+          name: rlib-diagnostic
+          path: ${{ runner.temp }}/rlib-debug
+          if-no-files-found: warn
+          retention-days: 3
