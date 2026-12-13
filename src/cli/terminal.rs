@@ -31,6 +31,7 @@ static PREV_SIGTERM: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(unix)]
 extern "C" fn handle_signal(sig: libc::c_int) {
+    super::term_progress::clear_from_signal();
     restore_terminal();
     unsafe {
         libc::signal(sig, libc::SIG_DFL);
@@ -138,6 +139,8 @@ impl TerminalGuard {
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
+        // The terminal progress report (OSC 9;4) goes with the bar, on every platform.
+        super::term_progress::clear();
         if self.active {
             #[cfg(unix)]
             restore_terminal();

@@ -110,8 +110,10 @@ pub fn create_progress_callback(progress: Option<indicatif::ProgressBar>) -> Bui
                     pb.set_length(pb.position() + 1);
                 }
                 pb.inc(1);
+                super::term_progress::set(pb.position(), pb.length());
             }
         }
+        BuildProgressEvent::UnitFailed => super::term_progress::fail(),
         BuildProgressEvent::CompilerMessage(rendered) => {
             if let Some(ref pb) = progress_clone {
                 if pb.is_hidden() {
@@ -158,7 +160,8 @@ pub(crate) fn create_quiet_progress_callback() -> BuildProgressCallback {
             BuildProgressEvent::InitTotal { .. }
             | BuildProgressEvent::Compiling(_)
             | BuildProgressEvent::Running(_)
-            | BuildProgressEvent::UnitFinished => return,
+            | BuildProgressEvent::UnitFinished
+            | BuildProgressEvent::UnitFailed => return,
         };
         if text.ends_with('\n') {
             eprint!("{text}");

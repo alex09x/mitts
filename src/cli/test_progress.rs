@@ -45,8 +45,10 @@ pub fn create_test_progress_callback(
                     pb.set_length(pb.position() + 1);
                 }
                 pb.inc(1);
+                super::term_progress::set(pb.position(), pb.length());
             }
         }
+        BuildProgressEvent::UnitFailed => super::term_progress::fail(),
         BuildProgressEvent::CompilerMessage(rendered) => {
             if let Some(ref pb) = progress_clone {
                 pb.println(rendered);
