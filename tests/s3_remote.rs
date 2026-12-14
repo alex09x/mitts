@@ -49,8 +49,15 @@ fn restores_registry_library_into_empty_store() {
         );
         log
     };
-    let first = build("write-only", "a", "target-a", &[]);
-    assert!(!first.contains("S3 publication failed"), "{first}");
+    let role = std::env::var("MITTS_S3_TEST_ROLE").unwrap_or_else(|_| "both".into());
+    assert!(matches!(role.as_str(), "both" | "writer" | "reader"));
+    if role != "reader" {
+        let first = build("write-only", "a", "target-a", &[]);
+        assert!(!first.contains("S3 publication failed"), "{first}");
+        if role == "writer" {
+            return;
+        }
+    }
     let second = build("read-only", "b", "target-b", &[]);
     assert!(second.contains("[mitts::s3] imported itoa"), "{second}");
     assert!(!second.contains("[mitts::compile] • itoa"), "{second}");

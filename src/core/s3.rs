@@ -65,10 +65,7 @@ impl Store {
         Ok(Some(Self {
             bucket: Bucket::new(endpoint, style, bucket, region)?,
             credentials,
-            http: ureq::AgentBuilder::new()
-                .redirects(0)
-                .timeout(Duration::from_secs(10))
-                .build(),
+            http: agent(env::var_os("MITTS_S3_CA_BUNDLE").as_deref())?,
             prefix: format!("{root}/v1/{target}/{compiler}"),
         }))
     }
@@ -111,4 +108,29 @@ impl Store {
             _ => Err(anyhow!("S3 PUT failed")),
         }
     }
+}
+
+// Trust private certificate authorities only for this store. Registry requests
+// and other clients retain their own trust settings.
+fn agent(bundle: Option<&std::ffi::OsStr>) -> Result<ureq::Agent> {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+    use std::sync::Arc;
+    let builder = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(10));
+    let Some(path) = bundle else {
+        return Ok(builder.build());
+    };
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_file_iter(std::path::Path::new(path))? {
+        roots.add(cert?)?;
+    }
+    ensure!(!roots.is_empty(), "empty S3 CA bundle");
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    Ok(builder.tls_config(Arc::new(config)).build())
 }
