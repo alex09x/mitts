@@ -154,7 +154,9 @@ impl ContentAddressedStore {
         source_path: &Path,
         inspect: impl FnMut(&[u8]),
     ) -> Result<(String, u64)> {
-        let hash = Sha256::digest_inspecting(fs::File::open(source_path)?, inspect)
+        let file = fs::File::open(source_path)
+            .with_context(|| format!("Failed to open artifact {}", source_path.display()))?;
+        let hash = Sha256::digest_inspecting(file, inspect)
             .with_context(|| format!("Failed to compute SHA-256 for {:?}", source_path))?;
         let metadata = fs::metadata(source_path)
             .with_context(|| format!("Failed to read metadata for {:?}", source_path))?;
