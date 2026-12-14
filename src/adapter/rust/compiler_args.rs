@@ -309,7 +309,13 @@ pub(super) fn build_compiler_command_with_linker(
         }
     }
 
-    for (dep_crate, dep_path) in inv.extern_crates {
+    for (slot, (dep_crate, dep_path)) in inv.extern_crates.iter().enumerate() {
+        let stable = if incremental_dir.is_some() && inv.dest_binary.is_some() {
+            incremental::stable_rlib(inv.out_dir, dep_path, slot)
+        } else {
+            None
+        };
+        let dep_path = stable.as_deref().unwrap_or(dep_path);
         let arg = format!("{}={}", dep_crate.replace('-', "_"), dep_path.display());
         cmd.args(["--extern", &arg]);
     }

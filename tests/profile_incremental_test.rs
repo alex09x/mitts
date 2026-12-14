@@ -77,6 +77,66 @@ fn workspace(root: &Path, dev_profile: &str) {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn executable_reuses_codegen_but_links_current_dependency() {
+    use std::os::unix::fs::MetadataExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("ws");
+    workspace(&root, "");
+    write(
+        &root,
+        "core/src/main.rs",
+        "fn main(){println!(\"{}\",core_lib::v());}",
+    );
+    let run = |value: &str| {
+        let output = build(
+            &root,
+            temp.path(),
+            &["-vv"],
+            &[("MITTS_SHARE_WORKSPACE_CRATES", "0")],
+        );
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(log.contains("--crate-type bin"), "{log}");
+        let out = Command::new(temp.path().join("target/debug/core_lib"))
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), value);
+    };
+    run("1");
+    write(
+        &root,
+        "core/src/lib.rs",
+        "pub fn v() -> u32 { 1 }\nconst _: () = ();\n",
+    );
+    run("1");
+    let incr = temp.path().join("target/debug/mitts-incremental");
+    let mut reused = 0;
+    for dir in sessions(&incr, "core_lib") {
+        let mut generations: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        generations.sort();
+        if let [prev, last] = generations.as_slice() {
+            let same = std::fs::read_dir(last).unwrap().flatten().any(|file| {
+                file.path().extension().is_some_and(|ext| ext == "o")
+                    && prev
+                        .join(file.file_name())
+                        .metadata()
+                        .is_ok_and(|m| m.ino() == file.metadata().unwrap().ino())
+            });
+            reused += usize::from(same);
+        }
+    }
+    assert_eq!(reused, 2, "both lib and bin should reuse object files");
+    write(&root, "core/src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+    run("2");
+}
+
+#[test]
 fn dev_build_of_a_workspace_crate_is_incremental_and_reuses_its_session_after_an_edit() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("ws");

@@ -72,6 +72,30 @@ pub(crate) fn stable_staging_dir(
 
 static HELD_STAGES: Mutex<BTreeMap<PathBuf, FileLock>> = Mutex::new(BTreeMap::new());
 
+/// rustc tracks the paths of linked rlibs when validating binary codegen units.
+/// Hold a read-only name for each local dependency inside this invocation's
+/// locked staging directory. Never update the shared artifact name in place.
+pub(super) fn stable_rlib(stage: &Path, source: &Path, slot: usize) -> Option<PathBuf> {
+    if !cfg!(target_os = "linux")
+        || source.extension()? != "rlib"
+        || !super::super::member_store::is_inside(source)
+        || !HELD_STAGES.lock().unwrap().contains_key(stage)
+    {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(source).ok()?;
+    if !meta.is_file() || !meta.permissions().readonly() {
+        return None;
+    }
+    let dir = stage.join("mitts-extern");
+    std::fs::create_dir_all(&dir).ok()?;
+    let alias = dir.join(format!("libdep{slot}.rlib"));
+    // A failed cleanup, concurrent invocation, or unsupported filesystem
+    // must fall back to the exact source rather than reuse an old alias.
+    std::fs::hard_link(source, &alias).ok()?;
+    Some(alias)
+}
+
 /// Releases the lock of a stable staging directory; a no-op for any other path.
 pub(crate) fn release_stable_staging(dir: &Path) {
     HELD_STAGES.lock().unwrap().remove(dir);
