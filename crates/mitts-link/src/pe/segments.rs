@@ -142,14 +142,19 @@ pub(super) fn groups(
                 .split(|&byte| byte == b'$')
                 .next()
                 .unwrap_or_default();
-            if base == b".fptable" {
-                // The Windows CRT changes protection of this table by page.
-                // It must not share an output section with mutable data.
-                base.to_vec()
-            } else {
+            if base == b".pdata" {
+                // The sorted exception table is emitted separately as .pdata.
                 canonical_name(class).to_vec()
+            } else {
+                base.to_vec()
             }
         });
+        if name.is_empty() {
+            return Err(format!(
+                "unsupported PE output section name: {}",
+                String::from_utf8_lossy(&name)
+            ));
+        }
         let entry = grouped
             .entry((class.0, class.1, class.2, name))
             .or_default();
@@ -278,6 +283,28 @@ pub(super) fn place(objects: &[Object<'_>], groups: &[Group], header_size: u32) 
         file_end: file,
         virtual_end: address,
     })
+}
+
+pub(super) fn has_tls(objects: &[Object<'_>], live: &[Vec<bool>]) -> bool {
+    objects.iter().enumerate().any(|(oid, object)| {
+        object
+            .sections
+            .iter()
+            .enumerate()
+            .any(|(sid, section)| live[oid][sid] && is_tls(section.name))
+    })
+}
+
+pub(super) fn tls_alignment(objects: &[Object<'_>], live: &[Vec<bool>]) -> u32 {
+    let mut alignment = 5;
+    for (oid, object) in objects.iter().enumerate() {
+        for (sid, section) in object.sections.iter().enumerate() {
+            if live[oid][sid] && is_tls(section.name) {
+                alignment = alignment.max((section.characteristics >> 20) & 0xf);
+            }
+        }
+    }
+    alignment
 }
 
 fn is_tls(name: &[u8]) -> bool {

@@ -284,15 +284,18 @@ fn create_unit(
     ws_root: Option<&Path>,
 ) -> PlannedCompilationUnit {
     // `CARGO_MANIFEST_DIR` keys a unit on its absolute checkout path, so only the units
-    // whose own sources read it carry the variable; see `env_macro_scope`.
+    // whose own sources read it carry the variable; see `env_macro_scope`. Only a unit
+    // compiled with `--test` (unit and integration tests, benches) compiles `cfg(test)`.
+    let cfg_test = matches!(target.kind.as_str(), "test" | "custom-test");
     let env_vars: Vec<String> = env_vars
         .iter()
         .filter(|v| {
             v.as_str() != "CARGO_MANIFEST_DIR"
-                || super::env_macro_scope::unit_reads_manifest_dir(
+                || super::env_macro_scope::unit_reads_manifest_dir_with(
                     pkg_dir,
                     &target.src_path,
                     manifest_dir_readers,
+                    cfg_test,
                 )
         })
         .cloned()

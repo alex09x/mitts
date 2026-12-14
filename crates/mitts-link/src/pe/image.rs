@@ -45,23 +45,16 @@ pub(super) fn link(
             Some(imports),
         )?;
     }
-    let has_tls = objects.iter().enumerate().any(|(oid, object)| {
-        object.sections.iter().enumerate().any(|(sid, section)| {
-            live[oid][sid] && (section.name == b".tls" || section.name.starts_with(b".tls$"))
-        })
-    });
+    let has_tls = segments::has_tls(objects, &live);
     let groups = segments::groups(objects, &live, config.merges)?;
-    let has_base_relocations = config.dll.is_some()
-        || has_tls
-        || groups
-            .iter()
-            .flat_map(|group| &group.members)
-            .any(|&(oid, sid)| {
-                objects[oid].sections[sid]
-                    .relocations
-                    .iter()
-                    .any(|relocation| relocation.kind == 1)
-            });
+    let rebuild_resources = super::resource::needs_rebuild(
+        objects,
+        &live,
+        config.manifest.is_some(),
+        !config.resources.is_empty(),
+    );
+    let has_base_relocations =
+        super::image_relocations::needed(objects, &groups, has_tls, config.dll.is_some());
     let exception_size = unwind::size(objects, &live)?;
     let sections = groups.len()
         + usize::from(imports.data_size != 0)
@@ -74,8 +67,9 @@ pub(super) fn link(
         return Err("PE output requires between 1 and 96 loadable sections".into());
     }
     let section_headers = 0x80 + 4 + 20 + 240;
-    let reserved_sections =
-        sections + usize::from(config.pdb.is_some()) + usize::from(config.manifest.is_some());
+    let reserved_sections = sections
+        + usize::from(config.pdb.is_some())
+        + usize::from(config.manifest.is_some() || rebuild_resources);
     if reserved_sections > 96 {
         return Err("PE output cannot reserve a debug section beyond 96 sections".into());
     }
@@ -218,6 +212,15 @@ pub(super) fn link(
         );
         ordinal += 1;
     }
+    if !rebuild_resources {
+        super::resource::configure_input_directory(
+            &mut bytes,
+            objects,
+            &live,
+            &placements,
+            &layout.segments,
+        )?;
+    }
     for (oid, object) in objects.iter().enumerate() {
         for (sid, section) in object.sections.iter().enumerate() {
             let Some(place) = placements[oid][sid] else {
@@ -298,15 +301,7 @@ pub(super) fn link(
             place.file + 16,
             (IMAGE_BASE + u64::from(place.rva) + 40).to_le_bytes(),
         );
-        let mut alignment = 5;
-        for (oid, object) in objects.iter().enumerate() {
-            for (sid, section) in object.sections.iter().enumerate() {
-                if live[oid][sid] && (section.name == b".tls" || section.name.starts_with(b".tls$"))
-                {
-                    alignment = alignment.max((section.characteristics >> 20) & 0xf);
-                }
-            }
-        }
+        let alignment = segments::tls_alignment(objects, &live);
         put(&mut bytes, place.file + 36, (alignment << 20).to_le_bytes());
         if !definitions.contains_key(b"_tls_index".as_slice()) {
             imported.insert(b"_tls_index".to_vec(), place.rva + 40);
@@ -377,9 +372,15 @@ pub(super) fn link(
     if let Some(place) = exception_table {
         unwind::write(&mut bytes, objects, &placements, place)?;
     }
-    if let Some(manifest) = config.manifest {
-        super::resource::attach(&mut bytes, manifest, config.dll.is_some())?;
-    }
+    super::resource::finish(
+        &mut bytes,
+        objects,
+        &live,
+        &placements,
+        config.resources,
+        config.manifest,
+        config.dll.is_some(),
+    )?;
     if let Some(pdb) = config.pdb {
         let input = super::pdb_image::Input {
             objects,

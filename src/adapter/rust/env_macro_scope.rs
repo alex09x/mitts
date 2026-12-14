@@ -28,6 +28,33 @@ const TARGET_ROOTS: [&str; 4] = ["src", "tests", "examples", "benches"];
 /// because one of `readers` (files of the package that read `CARGO_MANIFEST_DIR`) can
 /// be part of it.
 pub fn unit_reads_manifest_dir(pkg_dir: &Path, src_path: &Path, readers: &[PathBuf]) -> bool {
+    unit_reads_manifest_dir_with(pkg_dir, src_path, readers, true)
+}
+
+/// [`unit_reads_manifest_dir`] for a unit compiled with (`cfg_test`) or without `--test`.
+/// Without it, a reader reached only through `#[cfg(test)] mod name;` is not compiled
+/// and does not lock the unit (see `env_macro_test_only`).
+pub fn unit_reads_manifest_dir_with(
+    pkg_dir: &Path,
+    src_path: &Path,
+    readers: &[PathBuf],
+    cfg_test: bool,
+) -> bool {
+    // `build.rs`, and the modules it declares beside it, belong to the build-script crate
+    // only; no other target compiles them. Mailcraft's i18n and ui-egui read the manifest
+    // dir there alone (SolidCraft in `package_inputs.rs`, a `mod` of `build.rs`), and it
+    // used to lock their libraries and everything linking them to the checkout (issue
+    // 297). The build script itself, rooted at that file, falls through to the "no scope"
+    // lock below.
+    let build_script = pkg_dir.join("build.rs");
+    let build_only = build_script_files(pkg_dir, &build_script);
+    let readers: Vec<PathBuf> = readers
+        .iter()
+        .filter(|r| src_path == build_script || !build_only.iter().any(|b| r.starts_with(b)))
+        .filter(|r| !super::env_macro_inline_test::file_mentions_excused(r, cfg_test))
+        .filter(|r| cfg_test || !super::env_macro_test_only::is_test_only(src_path, r))
+        .cloned()
+        .collect();
     if readers.is_empty() {
         return false;
     }
@@ -42,6 +69,23 @@ pub fn unit_reads_manifest_dir(pkg_dir: &Path, src_path: &Path, readers: &[PathB
         return true;
     };
     readers.iter().any(|r| scope.contains(r))
+}
+
+/// `build.rs` plus the files of the modules it declares without `#[path]`: `name.rs` and
+/// `name/` beside it. A `#[path]` module (Mailcraft's `src/credits_data.rs`) may be shared
+/// with the library and is left out.
+fn build_script_files(pkg_dir: &Path, build_script: &Path) -> Vec<PathBuf> {
+    let mut files = vec![build_script.to_path_buf()];
+    let Ok(text) = std::fs::read_to_string(build_script) else {
+        return files;
+    };
+    for (name, attrs) in super::env_macro_test_only::out_of_line_mods(&text) {
+        if !attrs.contains("#[path") && !TARGET_ROOTS.contains(&name.as_str()) {
+            files.push(pkg_dir.join(format!("{name}.rs")));
+            files.push(pkg_dir.join(&name));
+        }
+    }
+    files
 }
 
 enum TargetScope {
@@ -177,5 +221,41 @@ mod tests {
             &readers
         ));
         assert!(!unit_reads_manifest_dir(pkg, &p("src/lib.rs"), &[]));
+    }
+
+    #[test]
+    fn a_build_script_reader_locks_only_the_build_script() {
+        let pkg = Path::new("/ws/pkg");
+        let readers = vec![p("build.rs")];
+        assert!(unit_reads_manifest_dir(pkg, &p("build.rs"), &readers));
+        assert!(!unit_reads_manifest_dir(pkg, &p("src/lib.rs"), &readers));
+        assert!(!unit_reads_manifest_dir(pkg, &p("src/main.rs"), &readers));
+        assert!(!unit_reads_manifest_dir(pkg, &p("tests/t.rs"), &readers));
+        // Any other file at the package root still locks everything.
+        let both = vec![p("build.rs"), p("gen.rs")];
+        assert!(unit_reads_manifest_dir(pkg, &p("src/lib.rs"), &both));
+    }
+
+    #[test]
+    fn modules_of_build_rs_lock_only_the_build_script() {
+        let d = tempfile::TempDir::new().unwrap();
+        let pkg = d.path();
+        let read = "pub fn f() { let _ = std::env::var(\"CARGO_MANIFEST_DIR\"); }\n";
+        std::fs::write(
+            pkg.join("build.rs"),
+            "mod package_inputs;\n#[path = \"src/shared.rs\"]\nmod shared;\nmod src;\nfn main() {}\n",
+        )
+        .unwrap();
+        std::fs::write(pkg.join("package_inputs.rs"), read).unwrap();
+        std::fs::create_dir_all(pkg.join("src")).unwrap();
+        std::fs::write(pkg.join("src/shared.rs"), read).unwrap();
+        let lib = pkg.join("src/lib.rs");
+        let build = pkg.join("build.rs");
+        let inputs = vec![pkg.join("package_inputs.rs")];
+        assert!(!unit_reads_manifest_dir(pkg, &lib, &inputs));
+        assert!(unit_reads_manifest_dir(pkg, &build, &inputs));
+        // A `#[path]` module may be shared with the library; `mod src;` is not exempted.
+        let shared = vec![pkg.join("src/shared.rs")];
+        assert!(unit_reads_manifest_dir(pkg, &lib, &shared));
     }
 }

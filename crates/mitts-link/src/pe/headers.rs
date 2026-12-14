@@ -65,6 +65,7 @@ pub(super) fn write_section(
     place: Placement,
     flags: u32,
 ) {
+    let name = &name[..name.len().min(8)];
     bytes[at..at + name.len()].copy_from_slice(name);
     put(bytes, at + 8, place.size.to_le_bytes());
     put(bytes, at + 12, place.rva.to_le_bytes());
