@@ -691,6 +691,7 @@ dependencies = [
  "glob",
  "indicatif",
  "libc",
+ "memchr",
  "miette",
  "rustls",
  "semver",
