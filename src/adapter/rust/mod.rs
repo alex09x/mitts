@@ -92,6 +92,7 @@ pub mod profile;
 pub mod project_config;
 pub mod registry_config;
 mod registry_copy_manifest;
+mod remote;
 pub mod resolve_graph;
 pub mod resolver;
 pub mod runtime_library_path;

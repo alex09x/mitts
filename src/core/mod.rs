@@ -35,6 +35,7 @@ pub mod metrics;
 pub mod owned_dir;
 pub mod process;
 pub mod reflink;
+pub(crate) mod s3;
 pub mod slow_units;
 pub mod source_store;
 pub mod target_index;

@@ -159,7 +159,10 @@ pub fn try_restore_from_cache_with_directives_and_purity(
     };
     let mut entry = match matched_entry {
         Some(e) => e,
-        None => return refuse("no entry under the candidate keys"),
+        None => match super::remote::lookup(ctx, unit, action_key) {
+            Some(entry) => entry,
+            None => return refuse("no entry under the candidate keys"),
+        },
     };
     // This project uses the entry too: GC must not see it as only another project's.
     ctx.ac.record_scope(

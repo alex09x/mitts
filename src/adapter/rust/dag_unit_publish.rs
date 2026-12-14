@@ -367,8 +367,8 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
                 .ok()
                 .flatten()
                 .is_some_and(|existing| has_linkable(&existing.outputs));
-        if should_put {
-            let _ = ctx.ac.put(&entry);
+        if should_put && ctx.ac.put(&entry).is_ok() {
+            super::remote::upload(ctx, unit, &entry);
         }
 
         // 8. Record in ActionManifest for mutable units
