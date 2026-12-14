@@ -71,17 +71,38 @@ pub(super) fn remaining(
         return false;
     }
     let debug = super::super::split_debuginfo::staged_paths(args.staging_dir);
+    let other = args
+        .output
+        .metadata_output
+        .as_deref()
+        .into_iter()
+        .chain(links.iter().map(PathBuf::as_path))
+        .chain(debug.iter().map(PathBuf::as_path));
+    inspect_remaining(
+        binary_scanned,
+        args.dest_binary,
+        args.output.primary_output.as_deref(),
+        other,
+        |path| contains(path, root.as_bytes()),
+    )
+}
+
+fn inspect_remaining<'a>(
+    binary_scanned: bool,
+    dest: Option<&'a Path>,
+    primary: Option<&'a Path>,
+    other: impl Iterator<Item = &'a Path>,
+    mut inspect: impl FnMut(&Path) -> io::Result<bool>,
+) -> bool {
     let mut paths = std::collections::BTreeSet::new();
     if !binary_scanned {
-        paths.extend(args.dest_binary);
-        paths.extend(args.output.primary_output.as_deref());
+        paths.extend(dest);
+        paths.extend(primary);
     }
-    paths.extend(args.output.metadata_output.as_deref());
-    paths.extend(links.iter().map(PathBuf::as_path));
-    paths.extend(debug.iter().map(PathBuf::as_path));
+    paths.extend(other);
     // An unreadable output cannot prove portability across checkouts.
     for path in paths {
-        if contains(path, root.as_bytes()).unwrap_or(true) {
+        if inspect(path).unwrap_or(true) {
             return true;
         }
     }
@@ -91,6 +112,67 @@ pub(super) fn remaining(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unchecked_outputs_are_opened_once() {
+        let exe = Path::new("app");
+        let debug = Path::new("app.dwo");
+        for scanned in [true, false] {
+            let mut reads = Vec::new();
+            let leak = inspect_remaining(
+                scanned,
+                Some(exe),
+                Some(exe),
+                [debug, debug].into_iter(),
+                |path| {
+                    reads.push(path.to_owned());
+                    Ok(path == debug)
+                },
+            );
+            assert!(leak);
+            let expected = if scanned {
+                vec![debug]
+            } else {
+                vec![exe, debug]
+            };
+            assert_eq!(reads, expected);
+        }
+        assert!(inspect_remaining(
+            false,
+            Some(exe),
+            None,
+            std::iter::empty(),
+            |_| Err(io::ErrorKind::NotFound.into())
+        ));
+    }
+
+    #[test]
+    fn hashing_checks_chunk_boundaries_and_repairs_a_same_length_corrupt_object() {
+        use crate::core::{cas::ContentAddressedStore, hash::Sha256};
+        let temp = tempfile::tempdir().unwrap();
+        let cas = ContentAddressedStore::new(temp.path().join("cas")).unwrap();
+        let path = temp.path().join("app");
+        let root = b"/checkout/root";
+        let mut bytes = vec![0; 65536 - 3];
+        bytes.extend_from_slice(root);
+        std::fs::write(&path, &bytes).unwrap();
+        let digest = Sha256::digest(&bytes);
+        let obj = cas.object_path(&digest);
+        std::fs::write(&obj, vec![1; bytes.len()]).unwrap();
+        let mut scan = Scan::new(root);
+        let mut seen = 0;
+        let (hash, size) = cas
+            .store_inspecting(&path, |chunk| {
+                seen += chunk.len();
+                scan.push(chunk);
+            })
+            .unwrap();
+        assert!(scan.found());
+        assert_eq!(seen, bytes.len());
+        assert_eq!(size, bytes.len() as u64);
+        assert_eq!(hash, digest);
+        assert_eq!(std::fs::read(obj).unwrap(), bytes);
+    }
     #[test]
     fn checkout_path_across_short_reads() {
         let needle = b"/checkout/root";
