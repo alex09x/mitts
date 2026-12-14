@@ -1,0 +1,45 @@
+# Testing the S3 cache
+
+The experimental client in [#309](https://github.com/alex09x/mitts/pull/309) talks directly to one bucket. It is off by default. Use a private test bucket with trusted writers. A checksum detects damaged bytes, but a writer can supply both a file and its checksum.
+
+## Try a build
+
+Provide temporary AWS credentials in the build environment using `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary sessions, `AWS_SESSION_TOKEN`. Use a trusted build environment since build scripts can inherit environment variables. Keep credentials out of the repository.
+
+```sh
+export MITTS_S3_BUCKET=example-build-cache
+export MITTS_S3_REGION=us-east-1
+export MITTS_S3_PREFIX=pilot/team
+export MITTS_S3_ENDPOINT=https://objects.example.com
+export MITTS_S3_MODE=read-write
+mitts build --locked
+```
+
+Omit `MITTS_S3_ENDPOINT` for the standard regional AWS endpoint. Custom endpoints use path-style addressing. Use HTTPS. Plain HTTP is accepted only on loopback for local tests. Set `MITTS_S3_CA_BUNDLE` to a PEM file to trust a private CA for this client only. The file replaces the client's usual roots.
+
+Use `read-only` on a consumer and `write-only` on a producer, or `read-write` for both. The bucket policy controls access. Grant GetObject to readers and PutObject to writers on the chosen prefix. Normal builds need neither ListBucket nor DeleteObject. Use `off` to disable remote access while retaining the local cache.
+
+## What travels
+
+The first implementation shares small leaf Rust libraries with immutable sources. It skips workspace packages, build scripts, extra Rust flags and outputs outside its supported rlib and metadata set. Each file is limited to 64 MiB. For a cache miss, the client looks up an action under the configured prefix (default `mitts`).
+
+```text
+<prefix>/v1/<target>/<compiler-version-hash>/actions/<action-key-hash>
+<prefix>/v1/<target>/<compiler-version-hash>/cas/<sha256>
+```
+
+The writer uploads blobs before the action record and uses conditional PUT. The reader checks lengths and hashes before publishing a local action. A missing blob or an unavailable bucket causes local compilation. A corrupt existing object may require the bucket owner to remove it. Conditional writes cannot repair an existing object under the same key.
+
+The owner sets expiration on the bucket. Start with a short lifetime for the disposable test prefix. Expiration is based on object age, not read frequency. An object referenced by a newer action can expire first. Check actual reclamation and old versions on your storage provider. Mitts does not set quotas or delete remote objects.
+
+## Reproduce the two-host check
+
+Use the same revision, Rust toolchain and compilation settings on two Linux x86-64 machines. Pick a fresh, shared prefix. Supply separate credentials for the two roles. Run this on the writer first, then on the reader with `MITTS_S3_TEST_ROLE=reader`. Use a fresh temporary test cache on each host.
+
+```sh
+MITTS_S3_TEST_ROLE=writer MITTS_CACHE_DIR="$(mktemp -d)" mitts test --locked --test s3_remote -- --ignored
+```
+
+The reader checks that it imports itoa, runs hello-rust, and builds again with S3 disabled. It also changes the profile and CPU flags to check that the original remote result is skipped. The default test role runs both stages on one machine.
+
+For an independent permissions check, run `python3 scripts/s3_contract.py --help` with boto3 installed. This probe uses its own `pilot/` prefix and named profiles. The Rust client currently reads credentials from the environment.
