@@ -76,9 +76,13 @@ static HELD_STAGES: Mutex<BTreeMap<PathBuf, FileLock>> = Mutex::new(BTreeMap::ne
 /// Hold a read-only name for each local dependency inside this invocation's
 /// locked staging directory. Never update the shared artifact name in place.
 pub(super) fn stable_rlib(stage: &Path, source: &Path, slot: usize) -> Option<PathBuf> {
+    // Both names must live in the same target-local store. A different
+    // checkout can also have a directory named .mitts-store.
+    let cas = stage.parent()?.parent()?;
     if !cfg!(target_os = "linux")
         || source.extension()? != "rlib"
-        || !super::super::member_store::is_inside(source)
+        || !cas.ends_with(Path::new(super::super::member_store::DIR).join("cas"))
+        || source.parent()? != cas.join("artifacts")
         || !HELD_STAGES.lock().unwrap().contains_key(stage)
     {
         return None;
@@ -293,6 +297,9 @@ pub(crate) fn stable_metadata_key(
     }
     Sha256::digest(identity.as_bytes())[..16].to_string()
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod alias_tests;
 
 #[cfg(test)]
 mod tests {
