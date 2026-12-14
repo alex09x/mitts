@@ -104,34 +104,52 @@ fn executable_reuses_codegen_but_links_current_dependency() {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), value);
     };
     run("1");
+    // rustc may prune the previous generation before returning from the next
+    // build. Keep its objects open so a new file cannot recycle an old inode.
+    let incr = temp.path().join("target/debug/mitts-incremental");
+    let objects = |generation: &Path| {
+        std::fs::read_dir(generation)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|ext| ext == "o"))
+            .map(|p| std::fs::File::open(p).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let generations = |session: &Path| {
+        std::fs::read_dir(session)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_dir())
+            .collect::<Vec<_>>()
+    };
+    let before = sessions(&incr, "core_lib")
+        .into_iter()
+        .map(|dir| {
+            let first = generations(&dir);
+            assert_eq!(first.len(), 1);
+            let files = objects(&first[0]);
+            (dir, first, files)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(before.len(), 2);
     write(
         &root,
         "core/src/lib.rs",
         "pub fn v() -> u32 { 1 }\nconst _: () = ();\n",
     );
     run("1");
-    let incr = temp.path().join("target/debug/mitts-incremental");
-    let mut reused = 0;
-    for dir in sessions(&incr, "core_lib") {
-        let mut generations: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
-        generations.sort();
-        if let [prev, last] = generations.as_slice() {
-            let same = std::fs::read_dir(last).unwrap().flatten().any(|file| {
-                file.path().extension().is_some_and(|ext| ext == "o")
-                    && prev
-                        .join(file.file_name())
-                        .metadata()
-                        .is_ok_and(|m| m.ino() == file.metadata().unwrap().ino())
-            });
-            reused += usize::from(same);
-        }
+    for (dir, first, files) in before {
+        let identity = |f: &std::fs::File| {
+            let m = f.metadata().unwrap();
+            (m.dev(), m.ino())
+        };
+        let reused = generations(&dir)
+            .into_iter()
+            .filter(|p| !first.contains(p))
+            .flat_map(|p| objects(&p))
+            .any(|new| files.iter().any(|old| identity(old) == identity(&new)));
+        assert!(reused, "no codegen reuse in {}", dir.display());
     }
-    assert_eq!(reused, 2, "both lib and bin should reuse object files");
     write(&root, "core/src/lib.rs", "pub fn v() -> u32 { 2 }\n");
     run("2");
 }
