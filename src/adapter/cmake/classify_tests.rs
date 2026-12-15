@@ -12,6 +12,16 @@ use super::{classify, kind, split, Kind};
 use crate::adapter::cmake::ninja::Edge;
 use std::path::Path;
 
+// These tests parse command strings without launching the driver. Use an
+// absolute path according to the host's Path implementation, even on Windows.
+fn driver() -> &'static str {
+    if cfg!(windows) {
+        "C:/tools/c++"
+    } else {
+        "/usr/bin/c++"
+    }
+}
+
 fn edge(rule: &str, command: &str) -> Edge {
     Edge {
         rule: rule.into(),
@@ -53,13 +63,13 @@ fn shell_words_quotes_and_rejections() {
 fn compile_needs_one_driver_call_with_md() {
     let mut e = edge(
         "CXX_COMPILER__t_",
-        "/usr/bin/c++ -O2 -MD -MT out -MF out.d -o out -c in.cpp",
+        &format!("{} -O2 -MD -MT out -MF out.d -o out -c in.cpp", driver()),
     );
     e.deps = "gcc".into();
     e.depfile = "out.d".into();
     let plan = classify(&e, Path::new("/nonexistent")).unwrap();
     assert_eq!(plan.kind, Kind::Compile);
-    assert_eq!(plan.driver.as_deref(), Some(Path::new("/usr/bin/c++")));
+    assert_eq!(plan.driver.as_deref(), Some(Path::new(driver())));
 
     let mut mmd = e.clone();
     mmd.command = mmd.command.replace("-MD", "-MMD");
@@ -78,7 +88,10 @@ fn compile_needs_one_driver_call_with_md() {
 fn links_collect_libraries_and_reject_post_build() {
     let e = edge(
         "CXX_EXECUTABLE_LINKER__app_",
-        ": && /usr/bin/c++ -O2 in.o -o out -L/opt/lib -Wl,-rpath,/opt/lib -lz -lpthread -l:libfoo.a && :",
+        &format!(
+            ": && {} -O2 in.o -o out -L/opt/lib -Wl,-rpath,/opt/lib -lz -lpthread -l:libfoo.a && :",
+            driver()
+        ),
     );
     let plan = classify(&e, Path::new("/nonexistent")).unwrap();
     assert_eq!(plan.kind, Kind::Link);
