@@ -110,9 +110,10 @@ pub(crate) fn run_build_script_if_needed<'a>(
     // Where the script's `[env]` comes from, for the freshness checks below.
     let env_dir = super::cargo_config::env_config_dir(unit);
 
-    let extern_crates = super::dag_unit_externs::resolve_extern_crates_for_build_script(
+    let extern_crates = super::dag_unit_externs::build_script_externs(
         unit,
-        &ctx.completed_artifacts.lock().unwrap(),
+        &super::dag_unit_externs::snapshot(unit, ctx.completed_artifacts),
+        super::key_flags::resolve_explicit_target(ctx.opt).as_deref(),
     );
     let artifacts_dir = ctx.cas.root().join("artifacts");
     let mut build_dep_env = HashMap::new();

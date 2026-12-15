@@ -15,6 +15,29 @@ use super::types::PlannedCompilationUnit;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+/// Snapshot just the dependency paths before evaluating cfgs or reading manifests.
+pub(super) fn snapshot(
+    unit: &PlannedCompilationUnit,
+    completed: &std::sync::Mutex<HashMap<String, PathBuf>>,
+) -> HashMap<String, PathBuf> {
+    let guard = completed.lock().unwrap();
+    let mut paths = HashMap::new();
+    for id in &unit.dependencies {
+        if let Some(path) = guard.get(id) {
+            paths.insert(id.clone(), path.clone());
+        } else {
+            let fallback = id
+                .strip_suffix(":host")
+                .map(String::from)
+                .unwrap_or_else(|| format!("{id}:host"));
+            if let Some(path) = guard.get(&fallback) {
+                paths.insert(fallback, path.clone());
+            }
+        }
+    }
+    paths
+}
+
 /// Resolves the `--extern` dependencies and aliases for a planned compilation unit.
 pub fn resolve_extern_crates(
     unit: &PlannedCompilationUnit,
@@ -33,6 +56,14 @@ pub fn resolve_extern_crates(
 pub fn resolve_extern_crates_for_build_script(
     unit: &PlannedCompilationUnit,
     completed: &HashMap<String, PathBuf>,
+) -> Vec<(String, PathBuf)> {
+    build_script_externs(unit, completed, None)
+}
+
+pub(super) fn build_script_externs(
+    unit: &PlannedCompilationUnit,
+    completed: &HashMap<String, PathBuf>,
+    target: Option<&str>,
 ) -> Vec<(String, PathBuf)> {
     let pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
     let mut build_dep_names: HashSet<String> = HashSet::new();
@@ -53,7 +84,7 @@ pub fn resolve_extern_crates_for_build_script(
     if build_dep_names.is_empty() {
         return Vec::new();
     }
-    resolve_for_platform(unit, completed, true, None, true)
+    resolve_for_platform(unit, completed, true, target, true)
         .into_iter()
         .filter(|(name, _)| build_dep_names.contains(name))
         .collect()
