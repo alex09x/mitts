@@ -138,6 +138,19 @@ pub fn resolve_extern_crates_with_target(
                         .or_else(|| pkg_toml.build_dependencies.get(a))
                         .or_else(|| pkg_toml.dev_dependencies.get(a))
                 };
+                // A registry dependency can resolve to git through a workspace
+                // patch. Its declaration still names the registry version.
+                // Don't apply that fallback when the manifest explicitly
+                // distinguishes a git dependency from a registry one.
+                let patched_git = dep_source.is_some_and(|s| s.starts_with("git+"))
+                    && !alias_list
+                        .iter()
+                        .map(|(alias, _)| alias.as_str())
+                        .chain(std::iter::once(pkg_name_only))
+                        .any(|name| {
+                            matches!(find_dep(name),
+                            Some(super::manifest::TomlDependency::Detailed(d)) if d.git.is_some())
+                        });
                 for (alias, ver_req) in alias_list {
                     let ver_matches = match (ver_req, dep_version) {
                         (Some(req_str), Some(ver_str)) => {
@@ -170,7 +183,9 @@ pub fn resolve_extern_crates_with_target(
                                 } else if d.git.is_some() {
                                     src.starts_with("git+")
                                 } else {
-                                    src.starts_with("registry+") || src.starts_with("sparse+")
+                                    patched_git
+                                        || src.starts_with("registry+")
+                                        || src.starts_with("sparse+")
                                 }
                             }
                             _ => true,

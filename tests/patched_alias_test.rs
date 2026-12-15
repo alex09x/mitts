@@ -1,0 +1,79 @@
+// Mitts Build — extern aliases for patched dependencies
+// Copyright (c) 2026 Alexander Panasenko
+// Contact: alex@prod.codes
+// Author: https://prod.codes/about/
+// Project: https://github.com/alex09x/mitts
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use mitts::adapter::rust::{
+    dag_unit_externs::resolve_extern_crates, types::PlannedCompilationUnit,
+};
+use std::collections::HashMap;
+
+#[test]
+fn patched_registry_alias_keeps_its_versioned_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    std::fs::write(
+        &manifest,
+        r#"[package]
+name="terminal"
+version="0.1.0"
+[dependencies]
+term_28={package="term", version="0.28", optional=true}
+term_29={package="term", version="0.29", optional=true}
+[features]
+term_29=["dep:term_29"]
+"#,
+    )
+    .unwrap();
+    let id = "term@0.29.0 (git+https://example.org/term?rev=abc#abc)::lib:term";
+    let unit = PlannedCompilationUnit {
+        manifest_path: manifest,
+        features: vec!["term_29".into()],
+        dependencies: vec![id.into()],
+        ..Default::default()
+    };
+    let path = dir.path().join("libterm.rmeta");
+    let names = resolve_extern_crates(&unit, &HashMap::from([(id.to_string(), path.clone())]));
+    assert_eq!(names, vec![("term_29".to_string(), path)]);
+}
+
+#[test]
+fn explicit_git_and_registry_aliases_stay_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    std::fs::write(
+        &manifest,
+        r#"[package]
+name="terminal"
+version="0.1.0"
+[dependencies]
+upstream={package="term",version="0.29"}
+fork={package="term",git="https://example.org/term",version="0.29"}
+"#,
+    )
+    .unwrap();
+    let git = "term@0.29.0 (git+https://example.org/term#abc)::lib:term";
+    let registry = "term@0.29.0 (registry+https://github.com/rust-lang/crates.io-index)::lib:term";
+    let unit = PlannedCompilationUnit {
+        manifest_path: manifest,
+        dependencies: vec![git.into(), registry.into()],
+        ..Default::default()
+    };
+    let a = dir.path().join("libterm-git.rmeta");
+    let b = dir.path().join("libterm-registry.rmeta");
+    let names: HashMap<_, _> = resolve_extern_crates(
+        &unit,
+        &HashMap::from([
+            (git.to_string(), a.clone()),
+            (registry.to_string(), b.clone()),
+        ]),
+    )
+    .into_iter()
+    .collect();
+    assert_eq!(
+        names,
+        HashMap::from([("fork".to_string(), a), ("upstream".to_string(), b)])
+    );
+}
