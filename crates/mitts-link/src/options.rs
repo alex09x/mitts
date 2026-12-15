@@ -23,7 +23,7 @@ use crate::input::InputPlan;
 
 pub const HELP: &str =
     "Usage: mitts-link [-o OUTPUT] [-e ENTRY] [--gc-sections] [--strip-all] [--reserve-section-space] [--incremental-state DIR [--incremental-history]] \
-[-pie --dynamic-linker PATH | -shared [--soname NAME] [--version-script FILE]] \
+[-pie --dynamic-linker PATH | -shared [--soname NAME] [--version-script FILE]] [-rpath PATH] \
 [-L DIR] [-l NAME] [OBJECT | ARCHIVE]...\n\
 Links x86-64 ELF objects and GNU archives into a Linux executable or shared library.\n\
 Use -m elf64lriscv or -m aarch64linux for their Linux ELF targets.\n\
@@ -82,6 +82,8 @@ impl Options {
         let mut pie = false;
         let mut shared = false;
         let mut soname = None;
+        let mut runtime_paths = Vec::new();
+        let mut new_dtags = true;
         let mut export_script = None;
         let mut require_defined = false;
         let mut require_version_definitions = false;
@@ -130,6 +132,11 @@ impl Options {
                     pie = arg == "-pie" || arg == "--pie";
                 }
                 Some("-shared" | "--shared") => shared = true,
+                Some("--enable-new-dtags") => new_dtags = true,
+                Some("--disable-new-dtags") => new_dtags = false,
+                Some("-rpath" | "--rpath") => {
+                    runtime_paths.push(value(&mut args, "-rpath")?.into_encoded_bytes());
+                }
                 Some("-soname" | "--soname") => {
                     soname = Some(value(&mut args, "--soname")?.into_encoded_bytes());
                 }
@@ -171,6 +178,10 @@ impl Options {
                         hash_style = style;
                     } else if let Some(style) = suffix(&arg, "--build-id=") {
                         build_id = style;
+                    } else if let Some(path) =
+                        suffix(&arg, "--rpath=").or_else(|| suffix(&arg, "-rpath="))
+                    {
+                        runtime_paths.push(path.into_encoded_bytes());
                     } else if let Some(name) = suffix(&arg, "--soname=") {
                         soname = Some(name.into_encoded_bytes());
                     } else if let Some(path) = suffix(&arg, "--version-script=") {
@@ -259,6 +270,8 @@ impl Options {
         library_paths.machine = machine;
         let mut plan = InputPlan {
             machine,
+            runtime_path: (!runtime_paths.is_empty())
+                .then(|| (new_dtags, runtime_paths.join(&b':'))),
             ..InputPlan::default()
         };
         for (name, mut mode) in inputs {
