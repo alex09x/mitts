@@ -9,9 +9,34 @@
  */
 
 use super::manifest::{CargoToml, TomlDependency};
+mod git_aliases;
+
 use super::types::PlannedCompilationUnit;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+
+/// Snapshot just the dependency paths before evaluating cfgs or reading manifests.
+pub(super) fn snapshot(
+    unit: &PlannedCompilationUnit,
+    completed: &std::sync::Mutex<HashMap<String, PathBuf>>,
+) -> HashMap<String, PathBuf> {
+    let guard = completed.lock().unwrap();
+    let mut paths = HashMap::new();
+    for id in &unit.dependencies {
+        if let Some(path) = guard.get(id) {
+            paths.insert(id.clone(), path.clone());
+        } else {
+            let fallback = id
+                .strip_suffix(":host")
+                .map(String::from)
+                .unwrap_or_else(|| format!("{id}:host"));
+            if let Some(path) = guard.get(&fallback) {
+                paths.insert(fallback, path.clone());
+            }
+        }
+    }
+    paths
+}
 
 /// Resolves the `--extern` dependencies and aliases for a planned compilation unit.
 pub fn resolve_extern_crates(
@@ -32,6 +57,14 @@ pub fn resolve_extern_crates_for_build_script(
     unit: &PlannedCompilationUnit,
     completed: &HashMap<String, PathBuf>,
 ) -> Vec<(String, PathBuf)> {
+    build_script_externs(unit, completed, None)
+}
+
+pub(super) fn build_script_externs(
+    unit: &PlannedCompilationUnit,
+    completed: &HashMap<String, PathBuf>,
+    target: Option<&str>,
+) -> Vec<(String, PathBuf)> {
     let pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
     let mut build_dep_names: HashSet<String> = HashSet::new();
     let build_dep_tables = std::iter::once(&pkg_toml.build_dependencies).chain(
@@ -51,7 +84,7 @@ pub fn resolve_extern_crates_for_build_script(
     if build_dep_names.is_empty() {
         return Vec::new();
     }
-    resolve_extern_crates_with_target(unit, completed, true)
+    resolve_for_platform(unit, completed, true, target, true)
         .into_iter()
         .filter(|(name, _)| build_dep_names.contains(name))
         .collect()
@@ -62,7 +95,42 @@ pub fn resolve_extern_crates_with_target(
     completed: &HashMap<String, PathBuf>,
     for_host: bool,
 ) -> Vec<(String, PathBuf)> {
-    let pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
+    resolve_for_platform(unit, completed, for_host, None, false)
+}
+
+pub(crate) fn resolve_for_platform(
+    unit: &PlannedCompilationUnit,
+    completed: &HashMap<String, PathBuf>,
+    for_host: bool,
+    target: Option<&str>,
+    build_script: bool,
+) -> Vec<(String, PathBuf)> {
+    let mut pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
+    if !pkg_toml.target.is_empty() {
+        let start = unit
+            .workspace_root
+            .as_deref()
+            .unwrap_or(std::path::Path::new("."));
+        pkg_toml.target.retain(|spec, _| {
+            !super::target_filter::is_target_cfg_incompatible_with_target(
+                spec, for_host, target, start,
+            )
+            .unwrap_or(false)
+        });
+    }
+    if build_script {
+        pkg_toml.dependencies.clear();
+        pkg_toml.dev_dependencies.clear();
+        for spec in pkg_toml.target.values_mut() {
+            spec.dependencies.clear();
+            spec.dev_dependencies.clear();
+        }
+    } else {
+        pkg_toml.build_dependencies.clear();
+        for spec in pkg_toml.target.values_mut() {
+            spec.build_dependencies.clear();
+        }
+    }
     let aliases = pkg_toml.dependency_aliases();
 
     let mut extern_crates = Vec::new();
@@ -112,6 +180,7 @@ pub fn resolve_extern_crates_with_target(
 
             let norm_pkg = pkg_name_only.replace('-', "_");
             let mut matched_aliases = Vec::new();
+            let mut path_has_own_alias = false;
 
             // The package's own library (a bin or test linking its lib) is reached under
             // the package name, never through a dependency alias: a renamed dependency on
@@ -126,6 +195,19 @@ pub fn resolve_extern_crates_with_target(
 
             if is_own_lib {
                 // handled below without alias matching
+            } else if let Some(source) =
+                dep_source.and_then(|s| s.strip_prefix("git+")).filter(|_| {
+                    aliases
+                        .real_to_aliases
+                        .get(pkg_name_only)
+                        .is_some_and(|list| {
+                            list.len() > 1
+                                || pkg_toml.has_direct_dep_named(pkg_name_only, dep_version)
+                        })
+                })
+            {
+                matched_aliases =
+                    git_aliases::matching(unit, &pkg_toml, pkg_name_only, dep_version, source);
             } else if let Some(alias_list) = aliases
                 .real_to_aliases
                 .get(pkg_name_only)
@@ -137,7 +219,17 @@ pub fn resolve_extern_crates_with_target(
                         .get(a)
                         .or_else(|| pkg_toml.build_dependencies.get(a))
                         .or_else(|| pkg_toml.dev_dependencies.get(a))
+                        .or_else(|| {
+                            pkg_toml.target.values().find_map(|t| {
+                                t.dependencies
+                                    .get(a)
+                                    .or_else(|| t.build_dependencies.get(a))
+                                    .or_else(|| t.dev_dependencies.get(a))
+                            })
+                        })
                 };
+                let is_path = |a: &str| matches!(find_dep(a),Some(TomlDependency::Detailed(d)) if d.path.is_some());
+                let direct_path = is_path(pkg_name_only);
                 for (alias, ver_req) in alias_list {
                     let ver_matches = match (ver_req, dep_version) {
                         (Some(req_str), Some(ver_str)) => {
@@ -152,17 +244,14 @@ pub fn resolve_extern_crates_with_target(
                         }
                         _ => true,
                     };
-                    let src_matches = if alias_list.len() > 1 {
+                    let src_matches = if alias_list.len() > 1
+                        || pkg_toml.has_direct_dep_named(pkg_name_only, dep_version)
+                    {
                         match (dep_source, find_dep(alias)) {
                             (None, Some(super::manifest::TomlDependency::Detailed(d))) => {
                                 d.path.is_some()
-                                    || !alias_list.iter().any(|(oa, _)| {
-                                        matches!(
-                                            find_dep(oa),
-                                            Some(super::manifest::TomlDependency::Detailed(od))
-                                                if od.path.is_some()
-                                        )
-                                    })
+                                    || (!direct_path
+                                        && !alias_list.iter().any(|(oa, _)| is_path(oa)))
                             }
                             (Some(src), Some(super::manifest::TomlDependency::Detailed(d))) => {
                                 if d.path.is_some() {
@@ -179,6 +268,8 @@ pub fn resolve_extern_crates_with_target(
                         true
                     };
                     if ver_matches && src_matches {
+                        path_has_own_alias |=
+                            dep_source.is_none() && is_path(alias) && !direct_path;
                         matched_aliases.push(alias.clone());
                     }
                 }
@@ -260,9 +351,10 @@ pub fn resolve_extern_crates_with_target(
                 // A path dependency under the package's own name names the path package, not
                 // this registry or git one: walkdir-list has `walkdir = { path = ".." }` next to
                 // `walkdir2 = { package = "walkdir", version = "2" }`.
-                let name_is_path_package =
-                    dep_source.is_some() && unaliased_is_path(&pkg_toml, pkg_name_only);
-                if !name_is_path_package
+                let different_source = dep_source
+                    .is_some_and(|source| unaliased_conflicts(&pkg_toml, pkg_name_only, source));
+                if !path_has_own_alias
+                    && !different_source
                     && pkg_toml.has_direct_dep_named(pkg_name_only, dep_version)
                 {
                     add_extern(dep_crate, &chosen_artifact);
@@ -277,8 +369,8 @@ pub fn resolve_extern_crates_with_target(
     extern_crates
 }
 
-/// Whether the manifest depends on `name` under that name (not renamed) through `path`.
-fn unaliased_is_path(toml: &CargoToml, name: &str) -> bool {
+/// A direct path or Git declaration must not take an alias's registry artifact.
+fn unaliased_conflicts(toml: &CargoToml, name: &str, source: &str) -> bool {
     let norm = name.replace('-', "_");
     let mut tables = vec![
         &toml.dependencies,
@@ -292,10 +384,23 @@ fn unaliased_is_path(toml: &CargoToml, name: &str) -> bool {
             &spec.dev_dependencies,
         ]);
     }
+    let git = source.strip_prefix("git+");
     tables.into_iter().flatten().any(|(alias, dep)| {
-        alias.replace('-', "_") == norm
-            && matches!(dep, TomlDependency::Detailed(d)
-                if d.path.is_some()
-                    && d.package_name.as_deref().is_none_or(|p| p.replace('-', "_") == norm))
+        if alias.replace('-', "_") != norm {
+            return false;
+        }
+        match dep {
+            TomlDependency::Simple(_) => git.is_some(),
+            TomlDependency::Detailed(d) => {
+                d.package_name
+                    .as_deref()
+                    .is_none_or(|p| p.replace('-', "_") == norm)
+                    && (d.path.is_some()
+                        || match git {
+                            Some(repo) => !git_aliases::matches_git(d, repo),
+                            None => d.git.is_some(),
+                        })
+            }
+        }
     })
 }

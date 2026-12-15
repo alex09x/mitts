@@ -43,6 +43,7 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
     };
     let mut input = input;
     alignment.install(&mut input.objects)?;
+    let mut bounds = input.define_bounds()?;
     let objects = &input.objects;
     let start = entry
         .map(|name| find_entry(objects, &input.requirements, name))
@@ -72,13 +73,14 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
     let live = if options.gc_sections {
         let mut graph = SectionGraph::new(objects, start.map(|(oid, _, section)| (oid, section)));
         startup.add_roots(&mut graph, objects);
+        bounds.connect(&mut graph);
         if let Some(frames) = unwind.as_mut() {
             frames.add_gc_edges(&mut graph, &symbols)?;
         }
         for &(object, sid) in &exports.targets {
             let section = objects[object].symbols[sid].section;
             if section != ABS && objects[object].sections[section as usize].allocated() {
-                graph.root_referenced(object, section as usize);
+                graph.root_export(object, sid, section as usize);
             }
         }
         let live = graph.reachable(&symbols);
@@ -100,9 +102,13 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
                     .got
                     .loader_relocation_count(objects, shared.is_some());
             let soname = shared.and_then(|shared| shared.soname.as_deref());
-            let tables = targets
-                .imports
-                .tables(libraries, objects, &exports, soname)?;
+            let tables = targets.imports.tables(
+                libraries,
+                objects,
+                &exports,
+                soname,
+                plan.runtime_path.as_ref(),
+            )?;
             Pie::new(
                 interpreter,
                 count,
@@ -117,6 +123,7 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
         objects,
         unwind.as_mut(),
         PlacementOptions {
+            bounds: Some(&bounds),
             header,
             live: live.as_ref(),
             fix_a53_843419: options.fix_a53_843419,

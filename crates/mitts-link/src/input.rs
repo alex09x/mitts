@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+pub(crate) mod bounds;
 mod requirements;
 mod selection;
 
@@ -41,6 +42,7 @@ pub struct Inputs<'a> {
 
 #[derive(Default)]
 pub struct InputPlan {
+    pub runtime_path: Option<(bool, Vec<u8>)>,
     pub machine: Machine,
     pub files: Vec<InputFile>,
     pub entries: Vec<InputEntry>,
