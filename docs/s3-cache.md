@@ -4,7 +4,9 @@ The experimental client in [#309](https://github.com/alex09x/mitts/pull/309) tal
 
 ## Try a build
 
-Provide temporary AWS credentials in the build environment using `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary sessions, `AWS_SESSION_TOKEN`. Use a trusted build environment since build scripts can inherit environment variables. Keep credentials out of the repository.
+Set `MITTS_S3_PROFILE` to select a section in the AWS shared credentials file. The default path is `~/.aws/credentials`. Set `AWS_SHARED_CREDENTIALS_FILE` to an absolute path to override it. Mitts reads the file again for each remote action, so a separate credential manager can rotate temporary role credentials. It reads `aws_access_key_id`, `aws_secret_access_key` and the optional `aws_session_token`. It does not execute profile commands or assume roles from the AWS config file.
+
+Without an explicit Mitts profile, environment credentials take precedence over `AWS_PROFILE` and then the default profile. Supply both `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary sessions. Keep credentials out of the repository. Only use a trusted build environment since build scripts can inherit environment variables. Region selection checks `MITTS_S3_REGION`, `AWS_REGION` and `AWS_DEFAULT_REGION` in that order.
 
 ```sh
 export MITTS_S3_BUCKET=example-build-cache
@@ -42,4 +44,4 @@ MITTS_S3_TEST_ROLE=writer MITTS_CACHE_DIR="$(mktemp -d)" mitts test --locked --t
 
 The reader checks that it imports itoa, runs hello-rust, and builds again with S3 disabled. It also changes the profile and CPU flags to check that the original remote result is skipped. The default test role runs both stages on one machine.
 
-For an independent permissions check, run `python3 scripts/s3_contract.py --help` with boto3 installed. This probe uses its own `pilot/` prefix and named profiles. The Rust client currently reads credentials from the environment.
+For a single-host test with two distinct identities set `MITTS_TEST_WRITER_PROFILE` and `MITTS_TEST_READER_PROFILE`. For an independent permissions check, run `python3 scripts/s3_contract.py --help` with boto3 installed. This probe uses its own `pilot/` prefix and named profiles.

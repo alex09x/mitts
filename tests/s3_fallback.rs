@@ -90,6 +90,8 @@ fn fallback(missing: bool) {
         .env("AWS_ACCESS_KEY_ID", "fixture")
         .env("AWS_SECRET_ACCESS_KEY", "fixture")
         .env_remove("AWS_SESSION_TOKEN")
+        .env_remove("MITTS_S3_PROFILE")
+        .env_remove("MITTS_S3_CA_BUNDLE")
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTC_WRAPPER")

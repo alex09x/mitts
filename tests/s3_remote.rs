@@ -17,7 +17,16 @@ fn restores_registry_library_into_empty_store() {
         std::fs::copy(Path::new("fixtures/hello-rust").join(path), dir.join(path)).unwrap();
     }
     let build = |mode: &str, cache: &str, target: &str, extra: &[&str]| {
-        let result = Command::new(env!("CARGO_BIN_EXE_mitts"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mitts"));
+        let profile = if mode == "write-only" {
+            "MITTS_TEST_WRITER_PROFILE"
+        } else {
+            "MITTS_TEST_READER_PROFILE"
+        };
+        if let Some(name) = std::env::var_os(profile) {
+            command.env("MITTS_S3_PROFILE", name);
+        }
+        let result = command
             .current_dir(dir)
             .env("CARGO_HOME", dir.join("cargo-home"))
             .args(["build", "--locked", "--cache-dir"])

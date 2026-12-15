@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use anyhow::{anyhow, ensure, Result};
+mod profile;
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use std::{env, io::Read, time::Duration};
 use url::Url;
@@ -34,7 +35,9 @@ impl Store {
             "read-only" | "write-only" | "read-write" => (),
             _ => return Err(anyhow!("invalid S3 mode")),
         }
-        let region = env::var("MITTS_S3_REGION").or_else(|_| env::var("AWS_REGION"))?;
+        let region = env::var("MITTS_S3_REGION")
+            .or_else(|_| env::var("AWS_REGION"))
+            .or_else(|_| env::var("AWS_DEFAULT_REGION"))?;
         let bucket = env::var("MITTS_S3_BUCKET")?;
         let root = env::var("MITTS_S3_PREFIX").unwrap_or_else(|_| "mitts".into());
         ensure!(
@@ -60,8 +63,7 @@ impl Store {
                         && matches!(endpoint.host_str(), Some("127.0.0.1" | "[::1]")))),
             "S3 needs HTTPS or loopback"
         );
-        let credentials =
-            Credentials::from_env().ok_or_else(|| anyhow!("missing AWS credentials"))?;
+        let credentials = profile::load()?;
         Ok(Some(Self {
             bucket: Bucket::new(endpoint, style, bucket, region)?,
             credentials,
