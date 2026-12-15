@@ -77,3 +77,35 @@ fork={package="term",git="https://example.org/term",version="0.29"}
         HashMap::from([("fork".to_string(), a), ("upstream".to_string(), b)])
     );
 }
+
+#[test]
+fn target_git_does_not_capture_a_different_patched_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    std::fs::write(
+        &manifest,
+        r#"[package]
+name="terminal"
+version="0.1.0"
+[dependencies]
+term_28={package="term",version="0.28"}
+term_29={package="term",version="0.29"}
+[target.'cfg(unix)'.dependencies]
+term={git="https://example.org/term",version="0.28"}
+"#,
+    )
+    .unwrap();
+    for (version, name) in [("0.28.0", "term"), ("0.29.0", "term_29")] {
+        let id = format!("term@{version} (git+https://example.org/term#abc)::lib:term");
+        let unit = PlannedCompilationUnit {
+            manifest_path: manifest.clone(),
+            dependencies: vec![id.clone()],
+            ..Default::default()
+        };
+        let path = dir.path().join("libterm.rmeta");
+        assert_eq!(
+            resolve_extern_crates(&unit, &HashMap::from([(id, path.clone())])),
+            vec![(name.into(), path)]
+        );
+    }
+}

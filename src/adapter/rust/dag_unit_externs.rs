@@ -142,16 +142,18 @@ pub fn resolve_extern_crates_with_target(
                 // patch. Its declaration still names the registry version.
                 // Don't apply that fallback when the manifest explicitly
                 // distinguishes a git dependency from a registry one.
-                let patched_git = dep_source.is_some_and(|s| s.starts_with("git+"))
-                    && !alias_list
-                        .iter()
-                        .map(|(alias, _)| alias.as_str())
-                        .chain(std::iter::once(pkg_name_only))
-                        .any(|name| {
-                            matches!(find_dep(name),
-                            Some(super::manifest::TomlDependency::Detailed(d)) if d.git.is_some())
-                        });
+                let git = dep_source
+                    .and_then(|s| s.strip_prefix("git+"))
+                    .map(|source| git_aliases(&pkg_toml, pkg_name_only, dep_version, source));
                 for (alias, ver_req) in alias_list {
+                    if let Some(explicit) = &git {
+                        if !explicit.is_empty() {
+                            if explicit.contains(alias.as_str()) {
+                                matched_aliases.push(alias.clone());
+                            }
+                            continue;
+                        }
+                    }
                     let ver_matches = match (ver_req, dep_version) {
                         (Some(req_str), Some(ver_str)) => {
                             if let (Ok(req), Ok(ver)) = (
@@ -178,12 +180,10 @@ pub fn resolve_extern_crates_with_target(
                                     })
                             }
                             (Some(src), Some(super::manifest::TomlDependency::Detailed(d))) => {
-                                if d.path.is_some() {
+                                if d.path.is_some() || d.git.is_some() {
                                     false
-                                } else if d.git.is_some() {
-                                    src.starts_with("git+")
                                 } else {
-                                    patched_git
+                                    git.is_some()
                                         || src.starts_with("registry+")
                                         || src.starts_with("sparse+")
                                 }
@@ -290,6 +290,59 @@ pub fn resolve_extern_crates_with_target(
     }
 
     extern_crates
+}
+
+fn git_aliases<'a>(
+    toml: &'a CargoToml,
+    package: &str,
+    version: Option<&str>,
+    source: &str,
+) -> HashSet<&'a str> {
+    let source = source.split('#').next().unwrap_or(source);
+    let (repo, query) = source.split_once('?').unwrap_or((source, ""));
+    let tables = [
+        &toml.dependencies,
+        &toml.build_dependencies,
+        &toml.dev_dependencies,
+    ]
+    .into_iter()
+    .chain(
+        toml.target
+            .values()
+            .flat_map(|s| [&s.dependencies, &s.build_dependencies, &s.dev_dependencies]),
+    );
+    tables
+        .flatten()
+        .filter_map(|(alias, dep)| {
+            let TomlDependency::Detailed(d) = dep else {
+                return None;
+            };
+            if d.package_name.as_deref().unwrap_or(alias) != package
+                || d.git
+                    .as_deref()?
+                    .trim_end_matches('/')
+                    .trim_end_matches(".git")
+                    != repo.trim_end_matches('/').trim_end_matches(".git")
+            {
+                return None;
+            }
+            if let (Some(req), Some(v)) = (&d.version, version) {
+                if !semver::VersionReq::parse(req)
+                    .ok()?
+                    .matches(&semver::Version::parse(v).ok()?)
+                {
+                    return None;
+                }
+            }
+            let wanted = match (&d.branch, &d.tag, &d.rev) {
+                (Some(b), _, _) => format!("branch={b}"),
+                (_, Some(t), _) => format!("tag={t}"),
+                (_, _, Some(r)) => format!("rev={r}"),
+                _ => String::new(),
+            };
+            (query == wanted).then_some(alias.as_str())
+        })
+        .collect()
 }
 
 /// Whether the manifest depends on `name` under that name (not renamed) through `path`.
