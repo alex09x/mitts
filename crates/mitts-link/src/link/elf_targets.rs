@@ -43,7 +43,7 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
     };
     let mut input = input;
     alignment.install(&mut input.objects)?;
-    let bounds = input.define_bounds()?;
+    let mut bounds = input.define_bounds()?;
     let objects = &input.objects;
     let start = entry
         .map(|name| find_entry(objects, &input.requirements, name))
@@ -80,7 +80,7 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
         for &(object, sid) in &exports.targets {
             let section = objects[object].symbols[sid].section;
             if section != ABS && objects[object].sections[section as usize].allocated() {
-                graph.root_referenced(object, section as usize);
+                graph.root_export(object, sid, section as usize);
             }
         }
         let live = graph.reachable(&symbols);

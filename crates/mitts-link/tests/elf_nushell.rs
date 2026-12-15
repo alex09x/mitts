@@ -168,6 +168,25 @@ fn weak_boundary_and_shared_library_reference() {
 }
 
 #[test]
+fn discarded_boundary_reference_does_not_keep_other_contributions() {
+    let d = fixture("dead");
+    assemble(&d,"entry",".text\n.global _start\n_start: mov item(%rip),%edi; mov $60,%eax; syscall\n.section entries,\"a\"\nitem: .long 42\n.section .text.dead,\"ax\"\nlea __start_entries(%rip),%rax\n");
+    for flags in ["a", "aw"] {
+        assemble(
+            &d,
+            "unused",
+            &format!(".section entries,\"{flags}\"\n.quad unresolved\n"),
+        );
+        run(linker(&d).args(["entry.o", "unused.o"]));
+        assert_eq!(
+            Command::new(d.join("out")).status().unwrap().code(),
+            Some(42)
+        );
+    }
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
 fn section_bounds() {
     let d = fixture("bounds");
     assemble(&d,"main",".text\n.global _start\n_start: lea __start_linkme_TESTS(%rip),%rax; lea __stop_linkme_TESTS(%rip),%rdx; sub %rax,%rdx; cmp $16,%rdx; jne fail; mov (%rax),%edi; add 8(%rax),%edi; jmp done\nfail: mov $1,%edi\ndone: mov $60,%eax; syscall\n");

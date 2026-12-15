@@ -9,6 +9,8 @@
  */
 
 use super::manifest::{CargoToml, TomlDependency};
+mod git_aliases;
+
 use super::types::PlannedCompilationUnit;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -126,6 +128,16 @@ pub fn resolve_extern_crates_with_target(
 
             if is_own_lib {
                 // handled below without alias matching
+            } else if let Some(source) =
+                dep_source.and_then(|s| s.strip_prefix("git+")).filter(|_| {
+                    aliases
+                        .real_to_aliases
+                        .get(pkg_name_only)
+                        .is_some_and(|list| list.len() > 1)
+                })
+            {
+                matched_aliases =
+                    git_aliases::matching(unit, &pkg_toml, pkg_name_only, dep_version, source);
             } else if let Some(alias_list) = aliases
                 .real_to_aliases
                 .get(pkg_name_only)
@@ -138,55 +150,7 @@ pub fn resolve_extern_crates_with_target(
                         .or_else(|| pkg_toml.build_dependencies.get(a))
                         .or_else(|| pkg_toml.dev_dependencies.get(a))
                 };
-                // A registry dependency can resolve to git through a workspace
-                // patch. Its declaration still names the registry version.
-                // Don't apply that fallback when the manifest explicitly
-                // distinguishes a git dependency from a registry one.
-                let git = dep_source
-                    .and_then(|s| s.strip_prefix("git+"))
-                    .map(|source| {
-                        (
-                            source,
-                            git_aliases(&pkg_toml, pkg_name_only, dep_version, source),
-                        )
-                    });
-                let patched = git.as_ref().is_some_and(|(source, explicit)| {
-                    if explicit.is_empty() {
-                        return true;
-                    }
-                    let Some(root) = unit.workspace_root.as_ref() else {
-                        return false;
-                    };
-                    let Ok(ws) = CargoToml::from_file(&root.join("Cargo.toml")) else {
-                        return false;
-                    };
-                    ws.patch.into_iter().any(|(index, dependencies)| {
-                        matches!(
-                            index.as_str(),
-                            "crates-io" | "https://github.com/rust-lang/crates.io-index"
-                        ) && !git_aliases(
-                            &CargoToml {
-                                dependencies,
-                                ..Default::default()
-                            },
-                            pkg_name_only,
-                            dep_version,
-                            source,
-                        )
-                        .is_empty()
-                    })
-                });
                 for (alias, ver_req) in alias_list {
-                    if git
-                        .as_ref()
-                        .is_some_and(|(_, explicit)| explicit.contains(alias.as_str()))
-                    {
-                        matched_aliases.push(alias.clone());
-                        continue;
-                    }
-                    if git.is_some() && !patched {
-                        continue;
-                    }
                     let ver_matches = match (ver_req, dep_version) {
                         (Some(req_str), Some(ver_str)) => {
                             if let (Ok(req), Ok(ver)) = (
@@ -213,12 +177,12 @@ pub fn resolve_extern_crates_with_target(
                                     })
                             }
                             (Some(src), Some(super::manifest::TomlDependency::Detailed(d))) => {
-                                if d.path.is_some() || d.git.is_some() {
+                                if d.path.is_some() {
                                     false
+                                } else if d.git.is_some() {
+                                    src.starts_with("git+")
                                 } else {
-                                    patched
-                                        || src.starts_with("registry+")
-                                        || src.starts_with("sparse+")
+                                    src.starts_with("registry+") || src.starts_with("sparse+")
                                 }
                             }
                             _ => true,
@@ -323,63 +287,6 @@ pub fn resolve_extern_crates_with_target(
     }
 
     extern_crates
-}
-
-fn git_aliases<'a>(
-    toml: &'a CargoToml,
-    package: &str,
-    version: Option<&str>,
-    source: &str,
-) -> HashSet<&'a str> {
-    let source = source.split('#').next().unwrap_or(source);
-    let (repo, query) = source.split_once('?').unwrap_or((source, ""));
-    let tables = [
-        &toml.dependencies,
-        &toml.build_dependencies,
-        &toml.dev_dependencies,
-    ]
-    .into_iter()
-    .chain(
-        toml.target
-            .values()
-            .flat_map(|s| [&s.dependencies, &s.build_dependencies, &s.dev_dependencies]),
-    );
-    tables
-        .flatten()
-        .filter_map(|(alias, dep)| {
-            let TomlDependency::Detailed(d) = dep else {
-                return None;
-            };
-            if d.package_name.as_deref().unwrap_or(alias) != package
-                || d.git
-                    .as_deref()?
-                    .trim_end_matches('/')
-                    .trim_end_matches(".git")
-                    != repo.trim_end_matches('/').trim_end_matches(".git")
-            {
-                return None;
-            }
-            if let (Some(req), Some(v)) = (&d.version, version) {
-                if !semver::VersionReq::parse(req)
-                    .ok()?
-                    .matches(&semver::Version::parse(v).ok()?)
-                {
-                    return None;
-                }
-            }
-            let wanted = match (&d.branch, &d.tag, &d.rev) {
-                (Some(b), _, _) => format!("branch={b}"),
-                (_, Some(t), _) => format!("tag={t}"),
-                (_, _, Some(r)) => format!("rev={r}"),
-                _ => String::new(),
-            };
-            let decoded = url::form_urlencoded::parse(query.as_bytes())
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>()
-                .join("&");
-            (query == wanted || decoded == wanted).then_some(alias.as_str())
-        })
-        .collect()
 }
 
 /// Whether the manifest depends on `name` under that name (not renamed) through `path`.

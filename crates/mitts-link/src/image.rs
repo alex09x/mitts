@@ -112,7 +112,7 @@ impl Image {
             }
         }
         if let Some(bounds) = bounds {
-            bounds.group(&mut section_order);
+            bounds.group(&mut section_order, live)?;
         }
         let header_slots = 4
             + usize::from(unwind.is_some())

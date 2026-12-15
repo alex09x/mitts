@@ -8,7 +8,7 @@
 //! Linker-provided boundaries for identifier-named ELF sections.
 use super::Inputs;
 use crate::gc::SectionGraph;
-use crate::object::{Symbol, EXEC, NOBITS, WRITE};
+use crate::object::Symbol;
 use std::collections::{BTreeMap, HashMap};
 
 type SectionId = (usize, usize);
@@ -17,6 +17,8 @@ type SectionId = (usize, usize);
 pub(crate) struct Bounds {
     groups: Vec<Vec<SectionId>>,
     index: HashMap<SectionId, usize>,
+    symbols: Vec<((usize, usize), usize)>,
+    nodes: Vec<usize>,
 }
 
 impl Bounds {
@@ -25,36 +27,56 @@ impl Bounds {
     }
 
     // A live reference to either endpoint must keep every contribution.
-    pub(crate) fn connect(&self, graph: &mut SectionGraph) {
+    pub(crate) fn connect(&mut self, graph: &mut SectionGraph) {
         for members in &self.groups {
-            for pair in members.windows(2) {
-                let a = graph.section(pair[0].0, pair[0].1);
-                let b = graph.section(pair[1].0, pair[1].1);
-                graph.edge(a, b);
-                graph.edge(b, a);
+            let node = graph.add_nodes(1);
+            self.nodes.push(node);
+            for &(oid, sid) in members {
+                graph.edge(node, graph.section(oid, sid));
             }
+        }
+        for &(symbol, idx) in &self.symbols {
+            graph.boundary(symbol, self.nodes[idx]);
         }
     }
 
-    pub(crate) fn group(&self, order: &mut [[Vec<SectionId>; 2]; 3]) {
+    pub(crate) fn group(
+        &self,
+        order: &mut [[Vec<SectionId>; 2]; 3],
+        live: Option<&crate::gc::LiveSections>,
+    ) -> crate::Result<()> {
         if self.is_empty() {
-            return;
+            return Ok(());
         }
+        let mut placed = vec![false; self.groups.len()];
         for entries in order.iter_mut().flatten() {
-            // Place complete, live groups in input order. GC may remove an entire group.
-            let mut append = Vec::new();
+            let mut append = BTreeMap::<usize, Vec<_>>::new();
             entries.retain(|id| {
                 let Some(&idx) = self.index.get(id) else {
                     return true;
                 };
-                let group = &self.groups[idx];
-                if *id == group[0] {
-                    append.extend_from_slice(group);
+                if live.is_some_and(|l| !l.node(self.nodes[idx])) {
+                    return true;
                 }
+                append.entry(idx).or_default().push(*id);
                 false
             });
-            entries.extend(append);
+            for (idx, members) in append {
+                if members.len() != self.groups[idx].len() {
+                    return Err("incompatible ELF section boundary contributions".into());
+                }
+                placed[idx] = true;
+                entries.extend(members);
+            }
         }
+        if placed
+            .iter()
+            .enumerate()
+            .any(|(i, p)| !p && live.is_none_or(|l| l.node(self.nodes[i])))
+        {
+            return Err("unsupported ELF boundary section layout".into());
+        }
+        Ok(())
     }
 }
 
@@ -109,13 +131,7 @@ impl<'a> Inputs<'a> {
                 continue;
             };
             let last = *req.sections.last().unwrap();
-            let mut class = None;
             for &(oid, sid) in &req.sections {
-                let section = &self.objects[oid].sections[sid];
-                let flags = (section.flags & (EXEC | WRITE), section.kind == NOBITS);
-                if class.replace(flags).is_some_and(|f| f != flags) {
-                    return Err("incompatible ELF section boundary contributions".into());
-                }
                 bounds.index.insert((oid, sid), bounds.groups.len());
             }
             for (name, (oid, sid), end) in [(req.start, first, false), (req.stop, last, true)] {
@@ -133,6 +149,7 @@ impl<'a> Inputs<'a> {
                     kind: 0,
                 });
                 self.requirements.define(name, oid, index, true);
+                bounds.symbols.push(((oid, index), bounds.groups.len()));
             }
             bounds.groups.push(req.sections);
         }

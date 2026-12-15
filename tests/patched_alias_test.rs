@@ -24,12 +24,15 @@ term_28={package="term", version="0.28", optional=true}
 term_29={package="term", version="0.29", optional=true}
 [features]
 term_29=["dep:term_29"]
+[patch.crates-io]
+term={git="https://example.org/term",rev="abc"}
 "#,
     )
     .unwrap();
     let id = "term@0.29.0 (git+https://example.org/term?rev=abc#abc)::lib:term";
     let unit = PlannedCompilationUnit {
         manifest_path: manifest,
+        workspace_root: Some(dir.path().to_path_buf()),
         features: vec!["term_29".into()],
         dependencies: vec![id.into()],
         ..Default::default()
@@ -125,13 +128,17 @@ term_28={package="term",version="0.28"}
 term_29={package="term",version="0.29"}
 [target.'cfg(unix)'.dependencies]
 term={git="https://example.org/term",version="0.28"}
+[patch.crates-io]
+term={git="https://example.org/patched"}
 "#,
     )
     .unwrap();
     for (version, name) in [("0.28.0", "term"), ("0.29.0", "term_29")] {
-        let id = format!("term@{version} (git+https://example.org/term#abc)::lib:term");
+        let repo = if name == "term" { "term" } else { "patched" };
+        let id = format!("term@{version} (git+https://example.org/{repo}#abc)::lib:term");
         let unit = PlannedCompilationUnit {
             manifest_path: manifest.clone(),
+            workspace_root: Some(dir.path().to_path_buf()),
             dependencies: vec![id.clone()],
             ..Default::default()
         };

@@ -73,7 +73,7 @@ pub fn link<'a>(
     let dynamic = interpreter.is_some() || shared.is_some();
     let entry = shared.is_none().then_some(entry);
     let mut input = Inputs::select(inputs, entry, dynamic, layout.is_some(), shared.is_some())?;
-    let bounds = input.define_bounds()?;
+    let mut bounds = input.define_bounds()?;
     // A frozen layout cannot account for changes to group membership yet.
     if !bounds.is_empty() {
         layout = None;
@@ -115,7 +115,7 @@ pub fn link<'a>(
         for &(object, symbol) in &exports.targets {
             let section = objects[object].symbols[symbol].section;
             if section != ABS && objects[object].sections[section as usize].allocated() {
-                graph.root_referenced(object, section as usize);
+                graph.root_export(object, symbol, section as usize);
             }
         }
         let live = graph.reachable(&symbols);
