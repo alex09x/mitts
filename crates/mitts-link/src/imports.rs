@@ -224,6 +224,7 @@ impl Imports {
         objects: &[Object<'_>],
         exports: &Exports,
         soname: Option<&[u8]>,
+        runtime_path: Option<&(bool, Vec<u8>)>,
     ) -> Result<DynamicSymbols> {
         let mut tables = DynamicSymbols {
             strings: vec![0],
@@ -235,6 +236,9 @@ impl Imports {
             tables.needed.push(soname);
         }
         tables.soname = soname.map(|name| tables.string(name)).transpose()?;
+        if let Some((new_dtags, path)) = runtime_path {
+            tables.runtime_path = Some((*new_dtags, tables.string(path)?));
+        }
         let mut versions = vec![BTreeMap::<&[u8], RequiredVersion>::new(); libraries.len()];
         let mut next_version = 2;
         let mut symbol_versions = vec![0u16];
@@ -312,6 +316,7 @@ pub struct DynamicSymbols {
     pub symbols: Vec<u8>,
     pub needed: Vec<u32>,
     pub soname: Option<u32>,
+    pub runtime_path: Option<(bool, u32)>,
     pub versions: Vec<u16>,
     pub verneed: Vec<u8>,
     pub verneed_count: u32,

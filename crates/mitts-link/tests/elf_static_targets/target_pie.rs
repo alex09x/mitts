@@ -144,6 +144,34 @@ int main(void) {
 "#;
 
 #[test]
+fn riscv64_initial_exec_tls_uses_positive_thread_offset() {
+    let entry = r#"
+        .text
+        .globl _start
+    _start:
+        la tp, simulated_tls
+        la.tls.ie t0, number
+        add t0, t0, tp
+        lw a0, 0(t0)
+        li a7, 93
+        ecall
+        .data
+        .p2align 3
+    simulated_tls:
+        .word 0
+        .word 42
+        .section .tdata,"awT",@progbits
+        .word 0
+        .globl number
+        .type number,@tls_object
+    number:
+        .word 0
+    "#;
+    let library = ".text\n.globl answer\nanswer: ret\n.data\n.globl outside\noutside: .word 0\n";
+    link_pie(RISCV64, "/lib/ld-linux-riscv64-lp64d.so.1", entry, library);
+}
+
+#[test]
 fn gcc_riscv64_general_dynamic_tls_is_independent_per_thread() {
     gcc_pie(
         RISCV64,
@@ -162,12 +190,108 @@ fn gcc_riscv64_local_exec_tls_is_independent_per_thread() {
 }
 
 #[test]
+fn gcc_riscv64_initial_exec_tls_is_independent_per_thread() {
+    gcc_pie(
+        RISCV64,
+        TLS_PROGRAM,
+        &["-fPIC", "-ftls-model=initial-exec", "-pthread"],
+    );
+}
+
+#[test]
 fn gcc_aarch64_tls_descriptors_are_independent_per_thread() {
     gcc_pie(
         ARM64,
         TLS_PROGRAM,
         &["-fPIC", "-ftls-model=global-dynamic", "-pthread"],
     );
+}
+
+#[test]
+fn gcc_aarch64_initial_exec_tls_is_independent_per_thread() {
+    gcc_pie(
+        ARM64,
+        TLS_PROGRAM,
+        &["-fPIC", "-ftls-model=initial-exec", "-pthread"],
+    );
+}
+
+#[test]
+fn gcc_aarch64_initial_exec_tls_from_shared_library() {
+    gcc_initial_exec_tls_from_shared_library(ARM64);
+}
+
+#[test]
+fn gcc_riscv64_initial_exec_tls_from_shared_library() {
+    gcc_initial_exec_tls_from_shared_library(RISCV64);
+}
+
+fn gcc_initial_exec_tls_from_shared_library(target: Target) {
+    if !target.native {
+        return;
+    }
+    let temp = Temp::new();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_mitts-link"), temp.0.join("ld.bfd")).unwrap();
+    let lib = temp.0.join("lib.c");
+    let main = temp.0.join("main.c");
+    fs::write(
+        &lib,
+        "__thread int number = 21;\nint read_number(void) { return number; }\n",
+    )
+    .unwrap();
+    fs::write(
+        &main,
+        TLS_PROGRAM
+            .replace(
+                "__thread int number = 21;",
+                "extern __thread int number;\nextern int read_number(void);",
+            )
+            .replace(
+                "pthread_t thread;",
+                "if (read_number() != 21) return 3;\n    pthread_t thread;",
+            ),
+    )
+    .unwrap();
+    let mut shared = Command::new("gcc");
+    shared
+        .args([
+            "-shared",
+            "-fPIC",
+            "-ftls-model=initial-exec",
+            "-fuse-ld=bfd",
+            "-fno-use-linker-plugin",
+            "-B",
+        ])
+        .arg(&temp.0)
+        .arg(&lib)
+        .args(["-Wl,--build-id=none,--hash-style=sysv", "-o"])
+        .arg(temp.0.join("libfixture.so"));
+    ok(&mut shared);
+    let mut executable = Command::new("gcc");
+    executable
+        .args([
+            "-fPIE",
+            "-pie",
+            "-fPIC",
+            "-ftls-model=initial-exec",
+            "-pthread",
+            "-fuse-ld=bfd",
+            "-fno-use-linker-plugin",
+            "-B",
+        ])
+        .arg(&temp.0)
+        .arg(&main)
+        .arg("-L")
+        .arg(&temp.0)
+        .arg("-lfixture")
+        .args(["-Wl,--build-id=none,--hash-style=sysv", "-o"])
+        .arg(temp.0.join("fixture"));
+    ok(&mut executable);
+    let result = Command::new(temp.0.join("fixture"))
+        .env("LD_LIBRARY_PATH", &temp.0)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
 }
 
 #[test]

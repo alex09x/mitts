@@ -10,7 +10,7 @@
 
 //! Doctest planning: resolves `rustdoc --test` inputs from the exact artifacts of a build.
 
-use super::dag_unit_externs::resolve_extern_crates;
+use super::dag_unit_externs::resolve_for_platform;
 use super::manifest::CargoToml;
 use super::types::{PlannedCompilationUnit, RustBuildOptions};
 use super::unit_env::compute_unit_rustc_env;
@@ -81,13 +81,14 @@ pub fn plan_doctests(opt: &RustBuildOptions, plan: &BuildPlan) -> Result<Vec<Doc
         if !seen.insert((lib.package_id.clone(), lib.package_name.clone())) {
             continue;
         }
-        if let Some(inv) = doctest_for_lib(
+        if let Some(inv) = doctest_for_platform(
             lib,
             &explanation.units,
             &completed,
             &plan.unit_cfgs,
             &plan.unit_env,
             &plan.unit_link_args,
+            super::key_flags::resolve_explicit_target(&plan_opt).as_deref(),
         )? {
             out.push(inv);
         }
@@ -103,6 +104,26 @@ pub fn doctest_for_lib(
     unit_cfgs: &BTreeMap<String, Vec<String>>,
     unit_env: &BTreeMap<String, HashMap<String, String>>,
     unit_link_args: &BTreeMap<String, Vec<String>>,
+) -> Result<Option<DoctestInvocation>> {
+    doctest_for_platform(
+        lib,
+        units,
+        completed,
+        unit_cfgs,
+        unit_env,
+        unit_link_args,
+        None,
+    )
+}
+
+fn doctest_for_platform(
+    lib: &PlannedCompilationUnit,
+    units: &[PlannedCompilationUnit],
+    completed: &HashMap<String, PathBuf>,
+    unit_cfgs: &BTreeMap<String, Vec<String>>,
+    unit_env: &BTreeMap<String, HashMap<String, String>>,
+    unit_link_args: &BTreeMap<String, Vec<String>>,
+    target: Option<&str>,
 ) -> Result<Option<DoctestInvocation>> {
     let package_dir = lib
         .manifest_path
@@ -153,7 +174,9 @@ pub fn doctest_for_lib(
         Some(p) => externs.push((crate_name.clone(), linkable(p))),
         None => missing.insert(0, lib.unit_id()),
     }
-    for (name, path) in resolve_extern_crates(&deps_unit, completed) {
+    for (name, path) in
+        resolve_for_platform(&deps_unit, completed, deps_unit.for_host, target, false)
+    {
         if name != crate_name {
             externs.push((name, linkable(&path)));
         }

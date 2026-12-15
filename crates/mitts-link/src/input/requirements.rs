@@ -94,6 +94,15 @@ impl<'a> SymbolRequirements<'a> {
         }
     }
 
+    // Weak references do not pull in archive members, but can still name
+    // boundaries of sections that were selected for other reasons.
+    pub(super) fn unresolved_names(&self) -> impl Iterator<Item = &'a [u8]> + '_ {
+        self.symbols
+            .iter()
+            .filter(|s| s.definition.is_none())
+            .map(|s| s.name.bytes)
+    }
+
     pub(super) fn pending_names(&self) -> impl Iterator<Item = SymbolName<'a>> + '_ {
         self.pending.iter().map(|&id| self.symbols[id].name)
     }

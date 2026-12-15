@@ -109,7 +109,18 @@ fn serve_on(
         for stream in listener.incoming().flatten() {
             let mut stream = stream;
             let mut buf = [0u8; 8192];
-            let n = stream.read(&mut buf).unwrap_or(0);
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let mut n = 0;
+            while n < buf.len() && !buf[..n].windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                match stream.read(&mut buf[n..]) {
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => n += read,
+                }
+            }
+            if !buf[..n].windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                continue;
+            }
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
             let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
             counter.fetch_add(1, Ordering::SeqCst);
@@ -133,6 +144,54 @@ fn serve_on(
         }
     });
     (format!("http://{addr}"), hits)
+}
+
+#[test]
+fn registry_mock_waits_for_complete_request_headers() {
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut routes = HashMap::new();
+    routes.insert("/index/config.json".to_string(), b"configuration".to_vec());
+    let _server = serve_on(routes, None, listener);
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(250)))
+        .unwrap();
+    stream.write_all(b"GET /index/con").unwrap();
+    let mut byte = [0u8; 1];
+    let result = stream.read(&mut byte);
+    assert!(
+        matches!(result, Err(ref e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)),
+        "server replied before the complete request: {result:?}"
+    );
+    stream
+        .write_all(b"fig.json HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.ends_with("configuration"), "{response}");
+
+    let mut incomplete = TcpStream::connect(address).unwrap();
+    incomplete
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    incomplete
+        .write_all(b"GET /index/config.json HTTP/1.1\r\n")
+        .unwrap();
+    incomplete.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut response = String::new();
+    incomplete.read_to_string(&mut response).unwrap();
+    assert!(
+        response.is_empty(),
+        "server replied to an incomplete request: {response}"
+    );
 }
 
 fn write_project(dir: &Path, cargo_config: &str, dep_line: &str) {

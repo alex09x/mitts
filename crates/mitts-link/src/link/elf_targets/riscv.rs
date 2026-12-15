@@ -26,6 +26,7 @@ const JAL: u32 = 17;
 const CALL: u32 = 18;
 const CALL_PLT: u32 = 19;
 pub(super) const GOT_HI20: u32 = 20;
+pub(super) const TLS_GOT_HI20: u32 = 21;
 pub(super) const TLS_GD_HI20: u32 = 22;
 const PCREL_HI20: u32 = 23;
 const PCREL_LO12_I: u32 = 24;
@@ -88,7 +89,7 @@ impl HighParts {
 }
 
 pub(super) fn is_paired_high(kind: u32) -> bool {
-    matches!(kind, GOT_HI20 | TLS_GD_HI20 | PCREL_HI20)
+    matches!(kind, GOT_HI20 | TLS_GOT_HI20 | TLS_GD_HI20 | PCREL_HI20)
 }
 
 pub(super) fn global_pointer(image: &Image, objects: &[Object<'_>]) -> Result<u64> {
@@ -169,9 +170,9 @@ pub(super) fn is_direct_relative(kind: u32) -> bool {
 pub(super) fn width(kind: u32) -> Result<usize> {
     match kind {
         ABS64 | CALL | CALL_PLT => Ok(8),
-        ABS32 | BRANCH | JAL | GOT_HI20 | TLS_GD_HI20 | PCREL_HI20 | PCREL_LO12_I
-        | PCREL_LO12_S | HI20 | LO12_I | LO12_S | PCREL32 | TPREL_HI20 | TPREL_LO12_I
-        | TPREL_LO12_S | TPREL_ADD => Ok(4),
+        ABS32 | BRANCH | JAL | GOT_HI20 | TLS_GOT_HI20 | TLS_GD_HI20 | PCREL_HI20
+        | PCREL_LO12_I | PCREL_LO12_S | HI20 | LO12_I | LO12_S | PCREL32 | TPREL_HI20
+        | TPREL_LO12_I | TPREL_LO12_S | TPREL_ADD => Ok(4),
         RVC_BRANCH | RVC_JUMP => Ok(2),
         ADD8..=ADD64 => Ok(1 << (kind - ADD8)),
         SUB8..=SUB64 => Ok(1 << (kind - SUB8)),
@@ -191,7 +192,7 @@ pub(super) fn apply(kind: u32, bytes: &mut [u8], target: i128, pc: i128) -> Resu
             high(&mut bytes[..4], delta)?;
             low_i(&mut bytes[4..], delta)
         }
-        GOT_HI20 | TLS_GD_HI20 | PCREL_HI20 => high(bytes, delta),
+        GOT_HI20 | TLS_GOT_HI20 | TLS_GD_HI20 | PCREL_HI20 => high(bytes, delta),
         HI20 | TPREL_HI20 => high(bytes, target),
         PCREL_LO12_I | LO12_I | TPREL_LO12_I => low_i(bytes, target),
         PCREL_LO12_S | LO12_S | TPREL_LO12_S => {

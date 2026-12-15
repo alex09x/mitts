@@ -93,6 +93,7 @@ impl Dynamic {
     pub fn size(&self) -> u64 {
         let mut tags = 8
             + u64::from(self.tables.soname.is_some())
+            + u64::from(self.tables.runtime_path.is_some())
             + self.tables.needed.len() as u64
             + self.startup_count as u64;
         if self.rela_size != 0 {
@@ -251,6 +252,9 @@ impl Dynamic {
         }
         if let Some(name) = self.tables.soname {
             tag(14, u64::from(name)); // DT_SONAME
+        }
+        if let Some((new_dtags, path)) = self.tables.runtime_path {
+            tag(if new_dtags { 29 } else { 15 }, u64::from(path)); // DT_RUNPATH / DT_RPATH
         }
         for &(kind, value) in &self.startup_tags {
             tag(kind, value);

@@ -1,6 +1,6 @@
 [package]
 name = "mitts"
-version = "0.5.21"
+version = "0.5.24"
 edition = "2021"
 authors = ["Alexander Panasenko <alex@prod.codes>"]
 license = "MIT OR Apache-2.0"
@@ -12,6 +12,7 @@ categories = ["development-tools::build-utils", "command-line-utilities"]
 exclude = ["/site/", "/benchmark-results/", "/readme/", "/scripts/", "/.github/", "/docs/data/"]
 
 [dependencies]
+memchr = "2"
 clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -21,6 +22,8 @@ semver = "1.0"
 indicatif = "0.17"
 anstream = "1.0"
 console = "0.15"
+# Cargo's own detection and encoding of OSC 9;4 terminal progress (`term.progress.term-integration`).
+anstyle-progress = "0.1.6"
 miette = { version = "7.6", features = ["fancy", "derive"] }
 toml = "1"
 # Already in the graph through toml; edits Cargo.toml in place for `add`, `remove`, `new`.

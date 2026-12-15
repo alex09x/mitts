@@ -151,6 +151,8 @@ pub enum BuildProgressEvent {
     /// the progress line only.
     Running(String),
     UnitFinished,
+    /// A unit failed; the progress shown to the terminal turns to the error state.
+    UnitFailed,
     CompilerMessage(String),
     Diagnostic(String),
 }

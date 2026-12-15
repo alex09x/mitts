@@ -34,6 +34,8 @@ const LDST64_ABS_LO12_NC: u32 = 286;
 const LDST128_ABS_LO12_NC: u32 = 299;
 const ADR_GOT_PAGE: u32 = 311;
 const LD64_GOT_LO12_NC: u32 = 312;
+const TLSIE_ADR_GOTTPREL_PAGE21: u32 = 541;
+const TLSIE_LD64_GOTTPREL_LO12_NC: u32 = 542;
 const TLSLE_ADD_HI12: u32 = 549;
 const TLSLE_ADD_LO12: u32 = 550;
 const TLSLE_ADD_LO12_NC: u32 = 551;
@@ -48,6 +50,13 @@ const TLSLE_LDST128_NC: u32 = 571;
 
 pub(super) fn uses_got(kind: u32) -> bool {
     matches!(kind, ADR_GOT_PAGE | LD64_GOT_LO12_NC)
+}
+
+pub(super) fn uses_initial_exec_tls(kind: u32) -> bool {
+    matches!(
+        kind,
+        TLSIE_ADR_GOTTPREL_PAGE21 | TLSIE_LD64_GOTTPREL_LO12_NC
+    )
 }
 
 pub(super) fn uses_tls_descriptor(kind: u32) -> bool {
@@ -100,11 +109,30 @@ pub(super) fn width(kind: u32) -> Result<usize> {
     match kind {
         ABS64 | PREL64 => Ok(8),
         ABS16 | PREL16 => Ok(2),
-        ABS32 | PREL32 | LD_PREL_LO19 | ADR_PREL_LO21 | ADR_PREL_PG_HI21 | ADR_PREL_PG_HI21_NC
-        | ADD_ABS_LO12_NC | LDST8_ABS_LO12_NC | TSTBR14 | CONDBR19 | JUMP26 | CALL26
-        | LDST16_ABS_LO12_NC | LDST32_ABS_LO12_NC | LDST64_ABS_LO12_NC | LDST128_ABS_LO12_NC
-        | ADR_GOT_PAGE | LD64_GOT_LO12_NC | TLSDESC_ADR_PAGE21 | TLSDESC_LD64_LO12
-        | TLSDESC_ADD_LO12 | TLSDESC_CALL => Ok(4),
+        ABS32
+        | PREL32
+        | LD_PREL_LO19
+        | ADR_PREL_LO21
+        | ADR_PREL_PG_HI21
+        | ADR_PREL_PG_HI21_NC
+        | ADD_ABS_LO12_NC
+        | LDST8_ABS_LO12_NC
+        | TSTBR14
+        | CONDBR19
+        | JUMP26
+        | CALL26
+        | LDST16_ABS_LO12_NC
+        | LDST32_ABS_LO12_NC
+        | LDST64_ABS_LO12_NC
+        | LDST128_ABS_LO12_NC
+        | ADR_GOT_PAGE
+        | LD64_GOT_LO12_NC
+        | TLSDESC_ADR_PAGE21
+        | TLSDESC_LD64_LO12
+        | TLSDESC_ADD_LO12
+        | TLSDESC_CALL
+        | TLSIE_ADR_GOTTPREL_PAGE21
+        | TLSIE_LD64_GOTTPREL_LO12_NC => Ok(4),
         _ if is_local_tls(kind) => Ok(4),
         _ => Err("unsupported AArch64 relocation".into()),
     }
@@ -119,7 +147,11 @@ pub(super) fn apply(kind: u32, bytes: &mut [u8], target: i128, pc: i128) -> Resu
         CONDBR19 | LD_PREL_LO19 => branch(bytes, delta, 19, 5),
         TSTBR14 => branch(bytes, delta, 14, 5),
         ADR_PREL_LO21 => adr(bytes, signed(delta, 21)?),
-        ADR_PREL_PG_HI21 | ADR_PREL_PG_HI21_NC | ADR_GOT_PAGE | TLSDESC_ADR_PAGE21 => {
+        ADR_PREL_PG_HI21
+        | ADR_PREL_PG_HI21_NC
+        | ADR_GOT_PAGE
+        | TLSDESC_ADR_PAGE21
+        | TLSIE_ADR_GOTTPREL_PAGE21 => {
             // ADRP uses 4 KiB pages even when the Linux loader uses 64 KiB.
             let pages = (target >> 12) - (pc >> 12);
             let value = if kind == ADR_PREL_PG_HI21_NC {
@@ -132,7 +164,9 @@ pub(super) fn apply(kind: u32, bytes: &mut [u8], target: i128, pc: i128) -> Resu
         ADD_ABS_LO12_NC | LDST8_ABS_LO12_NC | TLSDESC_ADD_LO12 => page_offset(bytes, target, 0),
         LDST16_ABS_LO12_NC => page_offset(bytes, target, 1),
         LDST32_ABS_LO12_NC => page_offset(bytes, target, 2),
-        LDST64_ABS_LO12_NC | LD64_GOT_LO12_NC | TLSDESC_LD64_LO12 => page_offset(bytes, target, 3),
+        LDST64_ABS_LO12_NC | LD64_GOT_LO12_NC | TLSDESC_LD64_LO12 | TLSIE_LD64_GOTTPREL_LO12_NC => {
+            page_offset(bytes, target, 3)
+        }
         LDST128_ABS_LO12_NC => page_offset(bytes, target, 4),
         _ if is_local_tls(kind) => local_tls(kind, bytes, target),
         _ => Err("unsupported AArch64 relocation".into()),

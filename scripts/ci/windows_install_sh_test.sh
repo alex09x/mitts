@@ -36,7 +36,8 @@ cat "$work/out"
 check '[ -f "$home/.cargo/bin/mitts.exe" ]' 'installs .cargo/bin/mitts.exe'
 check '"$home/.cargo/bin/mitts.exe" --version | grep -q "^mitts ${latest#v}"' "is $latest"
 check '"$home/.cargo/bin/mitts" --version > /dev/null' 'runs as plain `mitts` from this shell'
-check '[ -z "$(ls -A "$home/.cargo/bin" | grep -v "^mitts.exe$")" ]' 'bin holds mitts.exe alone'
+# Since 0.5.22 the Windows archive carries the mitts-link.exe sidecar next to mitts.exe.
+check '[ -z "$(ls -A "$home/.cargo/bin" | grep -v -e "^mitts.exe$" -e "^mitts-link.exe$")" ]' 'bin holds mitts.exe and mitts-link.exe alone'
 
 echo "== pinned $previous, then reinstalled over it"
 root="$work/pinned"
@@ -73,7 +74,7 @@ EOF
 fi
 check 'run MITTS_INSTALL_ROOT="$root" MITTS_VERSION="$latest" > /dev/null 2>&1' "reinstall of $latest completes"
 check '"$root/bin/mitts.exe" --version | grep -q "^mitts ${latest#v}"' "is $latest"
-check '[ "$(ls -A "$root/bin")" = mitts.exe ]' 'no staging or old copies left'
+check '[ -z "$(ls -A "$root/bin" | grep -v -e "^mitts.exe$" -e "^mitts-link.exe$")" ]' 'no staging or old copies left'
 
 rm -rf "$work"
 if [ $failures -gt 0 ]; then echo "FAILED: $failures"; exit 1; fi

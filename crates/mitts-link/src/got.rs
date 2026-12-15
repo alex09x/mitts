@@ -20,7 +20,7 @@ use crate::imports::{Binding, Imports};
 use crate::link::LinkTarget;
 use crate::object::Object;
 use crate::pie::Pie;
-use crate::tls::{self, TPOFF64};
+use crate::tls;
 
 pub const GOTPCREL: u32 = 9;
 pub const GOTPCRELX: u32 = 41;
@@ -214,7 +214,9 @@ fn write_slot(
             let symbol = imports.symbol_index(binding)?;
             match kind {
                 SlotKind::Address => pie.import(at as u64, symbol, pie.machine.dynamic_got(), 0),
-                SlotKind::ThreadOffset => pie.import(at as u64, symbol, TPOFF64, 0),
+                SlotKind::ThreadOffset => {
+                    pie.import(at as u64, symbol, pie.machine.tls_thread_offset(), 0)
+                }
                 SlotKind::DynamicIndex => {
                     pie.import(at as u64, symbol, pie.machine.tls_module(), 0)?;
                     pie.import(
@@ -240,7 +242,7 @@ fn write_slot(
             if let Some(pie) = pie.filter(|pie| pie.is_shared()) {
                 let offset = target.tls_offset(image, objects)?;
                 // A zero symbol index refers to this library's TLS block.
-                return pie.import(at as u64, 0, TPOFF64, offset);
+                return pie.import(at as u64, 0, pie.machine.tls_thread_offset(), offset);
             }
             let offset = target.thread_offset(image, objects)?;
             put(&mut image.bytes, at, offset.to_le_bytes());

@@ -12,6 +12,7 @@ use super::dag::CompilationDag;
 use super::dag_cache::ExecutionContext;
 use super::dag_scheduler::{UnitExecutionStatus, WaveWorkQueue};
 use super::dag_unit::execute_unit;
+use super::types::BuildProgressEvent;
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicUsize;
@@ -131,7 +132,12 @@ pub(crate) fn run_worker_loop(shared: &WorkerShared<'_>, ctx: &ExecutionContext<
         let exec_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _cache_phase = crate::core::cache_phase::enter_unit();
             let base_action_key = shared.deriver.compute_dynamic_key(&unit, &dep_refs)?;
-            let action_key = if dep_tainted {
+            let untracked_link = super::native_linker::untracked_windows_link_inputs(
+                cfg!(windows),
+                ctx.opt.native_linker.is_some(),
+                &unit,
+            );
+            let action_key = if dep_tainted || untracked_link {
                 super::dag_unit_publish::taint_unhashable_key(&base_action_key)
             } else {
                 base_action_key
@@ -184,6 +190,9 @@ pub(crate) fn run_worker_loop(shared: &WorkerShared<'_>, ctx: &ExecutionContext<
             Ok(Err(err)) => {
                 guard.resolved = true;
                 shared.failed_units.lock().unwrap().push(unit_id.clone());
+                if let Some(ref cb) = ctx.opt.progress {
+                    cb.0(BuildProgressEvent::UnitFailed);
+                }
                 if shared.work_queue.keeps_going() {
                     shared.work_queue.mark_failed_keep_going(
                         format!("{:#}", err),

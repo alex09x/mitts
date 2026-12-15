@@ -244,8 +244,10 @@ pub(super) fn place(section_address: u64, rela: &Relocation) -> Result<i128> {
 fn got_slot(machine: Machine, kind: u32) -> Option<SlotKind> {
     match machine {
         Machine::RiscV64 if kind == riscv::GOT_HI20 => Some(SlotKind::Address),
+        Machine::RiscV64 if kind == riscv::TLS_GOT_HI20 => Some(SlotKind::ThreadOffset),
         Machine::RiscV64 if kind == riscv::TLS_GD_HI20 => Some(SlotKind::DynamicIndex),
         Machine::AArch64 if aarch64::uses_got(kind) => Some(SlotKind::Address),
+        Machine::AArch64 if aarch64::uses_initial_exec_tls(kind) => Some(SlotKind::ThreadOffset),
         Machine::AArch64 if aarch64::uses_tls_descriptor(kind) => Some(SlotKind::TlsDescriptor),
         _ => None,
     }

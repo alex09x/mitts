@@ -77,6 +77,7 @@
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ('mitts-install-' + [Guid]::NewGuid())
     New-Item -ItemType Directory -Path $temporary | Out-Null
     $pending = $null
+    $pendingLink = $null
     try {
         if ($env:MITTS_ARCHIVE) {
             $archive = (Resolve-Path $env:MITTS_ARCHIVE).Path
@@ -130,6 +131,18 @@
         $binary = Join-Path $unpacked 'mitts.exe'
         $item = Get-Item $binary
         if ($item.LinkType -or $item.PSIsContainer) { Fail 'Release executable is not a regular file.' }
+        $members = @(& "$env:SystemRoot\System32\tar.exe" -tzf $archive)
+        if ($LASTEXITCODE -ne 0) { Fail 'Cannot read archive member list.' }
+        $linkMembers = @($members | Where-Object { $_ -eq 'mitts-link.exe' })
+        if ($linkMembers.Count -gt 1) { Fail 'Archive contains duplicate linker files.' }
+        $link = $null
+        if ($linkMembers.Count -eq 1) {
+            & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $unpacked mitts-link.exe
+            if ($LASTEXITCODE -ne 0) { Fail 'Cannot extract mitts-link.exe.' }
+            $link = Join-Path $unpacked 'mitts-link.exe'
+            $item = Get-Item $link
+            if ($item.LinkType -or $item.PSIsContainer) { Fail 'Release linker is not a regular file.' }
+        }
 
         New-Item -ItemType Directory -Force -Path $destination | Out-Null
         $final = Join-Path $destination 'mitts.exe'
@@ -145,16 +158,44 @@
         if ($installed -ne "mitts $plain" -and -not $installed.StartsWith("mitts $plain (")) {
             Fail "Unexpected binary version: $installed"
         }
-        # A running mitts.exe cannot be replaced, but it can be renamed: move it aside first.
-        if (Test-Path $final) {
-            $old = Join-Path $destination ('.mitts-old-' + [Guid]::NewGuid() + '.exe')
-            Move-Item -Force $final $old
-            Move-Item -Force $pending $final
-            Remove-Item -Force $old -ErrorAction SilentlyContinue
-        } else {
-            Move-Item -Force $pending $final
+        $finalLink = Join-Path $destination 'mitts-link.exe'
+        if ($link) {
+            if (Test-Path $finalLink -PathType Container) { Fail 'Linker install destination is a directory.' }
+            $pendingLink = Join-Path $destination ('.mitts-link-install-' + [Guid]::NewGuid() + '.exe')
+            Copy-Item $link $pendingLink
+            $linkVersion = (& $pendingLink --version) | Select-Object -First 1
+            if ($LASTEXITCODE -ne 0 -or -not $linkVersion -or -not $linkVersion.StartsWith('mitts-link ')) {
+                Fail 'Cannot execute the release linker.'
+            }
         }
-        $pending = $null
+        $old = $null
+        $oldLink = $null
+        $linkInstalled = $false
+        try {
+            # Running executables can be renamed before their replacements are installed.
+            if ($link) {
+                if (Test-Path $finalLink) {
+                    $oldLink = Join-Path $destination ('.mitts-old-link-' + [Guid]::NewGuid() + '.exe')
+                    Move-Item -Force $finalLink $oldLink
+                }
+                Move-Item -Force $pendingLink $finalLink
+                $pendingLink = $null
+                $linkInstalled = $true
+            }
+            if (Test-Path $final) {
+                $old = Join-Path $destination ('.mitts-old-' + [Guid]::NewGuid() + '.exe')
+                Move-Item -Force $final $old
+            }
+            Move-Item -Force $pending $final
+            $pending = $null
+        } catch {
+            if ($old -and (Test-Path $old)) { Move-Item -Force $old $final }
+            if ($linkInstalled -and (Test-Path $finalLink)) { Remove-Item -Force $finalLink }
+            if ($oldLink -and (Test-Path $oldLink)) { Move-Item -Force $oldLink $finalLink }
+            throw
+        }
+        if ($old) { Remove-Item -Force $old -ErrorAction SilentlyContinue }
+        if ($oldLink) { Remove-Item -Force $oldLink -ErrorAction SilentlyContinue }
         Write-Host "$installed installed at $final"
         $onPath = @(($env:PATH -split ';') | Where-Object { $_ -and ($_.TrimEnd('\') -ieq $destination.TrimEnd('\')) })
         if ($onPath.Count -eq 0) {
@@ -162,6 +203,7 @@
         }
     } finally {
         if ($pending -and (Test-Path $pending)) { Remove-Item -Force $pending }
+        if ($pendingLink -and (Test-Path $pendingLink)) { Remove-Item -Force $pendingLink }
         Remove-Item -Recurse -Force $temporary -ErrorAction SilentlyContinue
     }
 }

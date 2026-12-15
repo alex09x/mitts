@@ -718,6 +718,7 @@ mod registry_protocol;
 mod registry_upload;
 pub mod run;
 pub mod rustc;
+pub mod term_progress;
 pub mod terminal;
 pub mod test;
 pub mod test_doctest;

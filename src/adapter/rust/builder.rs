@@ -9,117 +9,21 @@
  */
 
 use super::planner::explain_plan;
-use super::types::{
-    BuildProgressEvent, EffectivePlanExplanation, RustAdapterError, RustBuildOptions,
-};
+use super::types::{BuildProgressEvent, RustAdapterError, RustBuildOptions};
 use crate::adapter::RustAdapter;
 use crate::core::action::{Action, ActionKind, ActionResult, BuildPlan};
-use crate::core::build_lock::{
-    FastBuildLock, FreshnessCheckArgs, FreshnessResult, RecordStateArgs, RecordStateOptions,
-};
+use crate::core::build_lock::{FastBuildLock, FreshnessCheckArgs, FreshnessResult};
 use crate::core::build_logger::BuildLogger;
-use crate::core::hash::Sha256;
 use anyhow::Result;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// Computes a deterministic SHA-256 hash of all build-affecting `RustBuildOptions` fields.
-pub fn compute_options_hash(
-    opt: &RustBuildOptions,
-    target_dir: &Path,
-    manifest_path: &Path,
-) -> String {
-    let mut bin_targets = opt.bin_targets.clone();
-    bin_targets.sort();
-    let mut exclude = opt.exclude.clone();
-    exclude.sort();
-    let mut test_targets = opt.test_targets.clone();
-    test_targets.sort();
-    let mut example_targets = opt.example_targets.clone();
-    example_targets.sort();
-    let mut features = opt.features.clone();
-    features.sort();
-    let mut packages: Vec<_> = opt.selected_package_names().collect();
-    packages.sort_unstable();
-    packages.dedup();
-
-    let mut payload = format!(
-        "jobs={}|compiler_protocol={}|manifest={}|target_dir={}|target={:?}|crate_types={:?}|start_dir={:?}|release={}|mode={:?}|no_cache={}|native={}|cargo={}|pkgs={:?}|exclude={:?}|bins={:?}|all_bins={}|examples={:?}|lib_only={}|doc_only={}|tests={:?}|all_tests={}|all_benches={}|all_examples={}|features={:?}|all_features={}|no_default_features={}|extra_args={:?}|diag_format={:?}|cache_dir={:?}",
-        crate::core::jobs::limit().unwrap_or(0),
-        super::compiler_remap::KEY_FLAG,
-        manifest_path.display(),
-        target_dir.display(),
-        opt.target_triple,
-        opt.crate_types,
-        opt.start_dir,
-        opt.release,
-        opt.mode,
-        opt.no_cache,
-        opt.native,
-        opt.cargo,
-        packages,
-        exclude,
-        bin_targets,
-        opt.all_bins,
-        example_targets,
-        opt.lib_only,
-        opt.doc_only,
-        test_targets,
-        opt.all_tests,
-        opt.all_benches,
-        opt.all_examples,
-        features,
-        opt.all_features,
-        opt.no_default_features,
-        opt.extra_args,
-        opt.effective_diagnostic_format(),
-        opt.cache_dir,
-    );
-    payload.push_str(&format!(
-        "|build_script_protocol={}",
-        super::build_script_keys::PROTOCOL
-    ));
-    // A build that skipped the rust-version check must not answer for one that does not.
-    if super::rust_version::is_ignored() {
-        payload.push_str("|ignore_rust_version");
-    }
-    if opt.test_all_examples {
-        payload.push_str("|test_all_examples");
-    }
-    if let Some(linker) = &opt.native_linker {
-        payload.push_str("|native_linker=");
-        payload.push_str(linker.key());
-    }
-    let config_overrides = super::cargo_config_cli::stamp();
-    if !config_overrides.is_empty() {
-        payload.push_str(&format!("|config_overrides={config_overrides}"));
-    }
-    if let Some(profile) = &opt.profile {
-        payload.push_str(&format!("|custom_profile={profile}"));
-    }
-    if !opt.bench_targets.is_empty() {
-        let mut benches = opt.bench_targets.clone();
-        benches.sort();
-        benches.dedup();
-        payload.push_str(&format!("|bench_targets={benches:?}"));
-    }
-    if super::compiler_wrappers::wrapper_cache_enabled() {
-        let project_dir = manifest_path.parent().unwrap_or(Path::new("."));
-        let config_dir = super::cargo_config::resolve_config_start_dir_with_opt(
-            project_dir,
-            opt.start_dir.as_deref(),
-        );
-        if let Ok(ids) = super::compiler_wrappers::resolve_wrapper_identities(&config_dir, true) {
-            if let Some(stamp) = super::compiler_wrappers::format_wrapper_identities_stamp(&ids) {
-                payload.push_str(&format!("|rustc_wrapper_identity={stamp}"));
-            }
-        }
-        if let Some(dir) = super::wrapper_outputs::declared_dir() {
-            payload.push_str(&format!("|rustc_wrapper_outputs={}", dir.display()));
-        }
-    }
-    Sha256::digest(payload.as_bytes())
-}
+#[path = "builder_options.rs"]
+mod options;
+#[path = "builder_state.rs"]
+mod state;
+pub use options::compute_options_hash;
+use state::{fast_lock_enabled, phase_times, record_state_and_trace};
 
 /// Executes the build purely natively with parallel rustc DAG compilation and CAS caching.
 pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
@@ -140,6 +44,13 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
     );
     let wrappers = crate::adapter::rust::compiler_wrappers::compiler_wrappers(&config_dir, true)?;
     let mut uncached_opt = opt.clone();
+    if cfg!(windows) && opt.native_linker.is_some() {
+        // Linker-read PDBs and manifests are not yet represented in the fast-lock inputs.
+        uncached_opt.fast_lock = Some(false);
+        if !opt.no_cache && !opt.quiet {
+            eprintln!("Mitts Link: Windows linked outputs are uncached while external PDB and manifest inputs are untracked");
+        }
+    }
     if !wrappers.is_empty() {
         if crate::adapter::rust::compiler_wrappers::wrapper_cache_enabled() {
             // Fail closed if any configured wrapper cannot be resolved or hashed on disk.
@@ -401,152 +312,4 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
     );
 
     Ok((plan, result))
-}
-
-fn phase_times(logger: &BuildLogger) -> Vec<(String, std::time::Duration)> {
-    logger
-        .phases()
-        .iter()
-        .map(|p| (p.name.clone(), p.duration))
-        .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn record_state_and_trace(
-    project_dir: &Path,
-    target_dir: &Path,
-    options_hash: &str,
-    profile: &str,
-    opt: &RustBuildOptions,
-    explanation: &EffectivePlanExplanation,
-    toolchain: &crate::core::action::ToolchainInfo,
-    plan: &BuildPlan,
-    result: &ActionResult,
-    logger: &mut BuildLogger,
-) {
-    if result.success
-        && !opt.no_cache
-        && fast_lock_enabled(opt)
-        && matches!(
-            opt.mode,
-            super::types::BuildMode::Build | super::types::BuildMode::Check
-        )
-    {
-        let mut outputs = Vec::new();
-        let mut bin_candidates = Vec::new();
-        for action in &plan.actions {
-            for out in &action.outputs {
-                outputs.push(out.clone());
-            }
-            if action.kind == ActionKind::CompileBin {
-                if let Some(first) = action.outputs.first() {
-                    bin_candidates.push(first.clone());
-                }
-            }
-        }
-        bin_candidates.sort();
-        let root_binary = if let Some(req_bin) = opt.bin_targets.first() {
-            bin_candidates
-                .iter()
-                .find(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.trim_end_matches(".exe") == req_bin)
-                })
-                .cloned()
-                .or_else(|| bin_candidates.into_iter().next())
-        } else {
-            bin_candidates.into_iter().next()
-        };
-        let mut extra_pkg_dirs: Vec<PathBuf> = Vec::new();
-        let ws_root = super::compiler_resolve::find_workspace_root(&explanation.manifest_path);
-        if ws_root != project_dir {
-            extra_pkg_dirs.push(ws_root);
-        }
-        for unit in &explanation.units {
-            if super::unit_inputs::is_mutable_unit(unit) {
-                let pkg_dir = super::key_flags::resolve_unit_pkg_dir(unit);
-                if pkg_dir != project_dir && !extra_pkg_dirs.contains(&pkg_dir) {
-                    extra_pkg_dirs.push(pkg_dir);
-                }
-            }
-        }
-
-        let root_binary_env = root_binary.as_ref().and_then(|rb| {
-            plan.actions
-                .iter()
-                .find(|a| a.outputs.contains(rb))
-                .map(|a| &a.env)
-        });
-        let mut root_binary_link_args: Vec<String> = plan
-            .unit_link_args
-            .values()
-            .flat_map(|v| v.iter().cloned())
-            .collect();
-        for art in plan.artifacts.values() {
-            if let Some(parent) = art.parent() {
-                root_binary_link_args.push(format!("-L{}", parent.display()));
-            }
-        }
-        if opt.native && !plan.artifacts.is_empty() {
-            let cas_artifacts = crate::core::cache_root::resolve(opt.cache_dir.as_deref())
-                .join("cas")
-                .join("artifacts");
-            root_binary_link_args.push(format!("-L{}", cas_artifacts.display()));
-        }
-
-        let _ = FastBuildLock::record_state_with_options(
-            &RecordStateArgs {
-                project_dir,
-                profile,
-                package: &opt.package,
-                features: &opt.features,
-                no_default_features: opt.no_default_features,
-                all_features: opt.all_features,
-                toolchain_version: &toolchain.version,
-                action_count: plan.actions.len(),
-                root_binary,
-                outputs: &outputs,
-                stderr: if result.stderr.is_empty() {
-                    None
-                } else {
-                    Some(&result.stderr)
-                },
-            },
-            &RecordStateOptions {
-                target_dir: Some(target_dir),
-                options_hash: Some(options_hash),
-                extra_package_dirs: &extra_pkg_dirs,
-                tracked_extra_files: Some(&plan.tracked_extra_files),
-                tracked_env_vars: Some(&plan.tracked_env_vars),
-                has_complete_inputs: !plan.inputs_incomplete,
-                root_binary_env,
-                root_binary_link_args: &root_binary_link_args,
-            },
-        );
-    }
-    let outcome = if result.success {
-        "Build completed successfully"
-    } else {
-        "Build failed"
-    };
-    let _ = logger.write_trace(profile, result.exit_code, outcome);
-}
-
-/// The fast build lock is on by default only for the default cache root: an isolated
-/// `--cache-dir` (tests, benchmarks) opts out unless `RustBuildOptions::fast_lock` or
-/// `MITTS_FAST_LOCK=1` says otherwise.
-fn fast_lock_enabled(opt: &RustBuildOptions) -> bool {
-    // The lock verifies only target/ outputs; a rustc wrapper's declared outputs live
-    // elsewhere and must be restored by the DAG on every build (issue 91).
-    if super::wrapper_outputs::declared_dir().is_some() {
-        return false;
-    }
-    opt.fast_lock
-        .or_else(|| {
-            std::env::var("MITTS_FAST_LOCK")
-                .ok()
-                .map(|v| !matches!(v.trim(), "" | "0" | "false"))
-        })
-        .unwrap_or(opt.cache_dir.is_none())
 }

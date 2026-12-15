@@ -13,7 +13,7 @@
 //! `target/doc`, as Cargo does. A crate whose rustdoc command is unchanged is not
 //! documented again.
 
-use crate::adapter::rust::dag_unit_externs::resolve_extern_crates;
+use crate::adapter::rust::dag_unit_externs::resolve_for_platform;
 use crate::adapter::rust::types::PlannedCompilationUnit;
 use crate::adapter::{BuildMode, RustAdapter, RustBuildOptions};
 use crate::core::hash::Sha256;
@@ -320,7 +320,13 @@ fn run(args: &DocArgs, single: bool) -> Result<i32> {
             argv.push("--cfg".into());
             argv.push(cfg.clone());
         }
-        let externs = resolve_extern_crates(unit, &completed);
+        let externs = resolve_for_platform(
+            unit,
+            &completed,
+            unit.for_host,
+            effective_target.as_deref(),
+            false,
+        );
         let dirs: HashSet<PathBuf> = externs
             .iter()
             .filter_map(|(_, p)| p.parent().map(Path::to_path_buf))

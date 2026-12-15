@@ -108,3 +108,54 @@ fn config_env_reaches_a_dependencys_build_script_and_a_change_reruns_it() {
         "and back, from the cache or a rerun"
     );
 }
+
+#[test]
+fn watched_environment_is_not_forwarded_as_rustc_env() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("dep/src")).unwrap();
+    fs::write(root.join("Cargo.toml"), "[package]\nname='consumer'\nversion='0.5.21'\nedition='2021'\n[dependencies]\nringish={path='dep'}\n").unwrap();
+    fs::write(
+        root.join("dep/Cargo.toml"),
+        "[package]\nname='ringish'\nversion='0.17.14'\nedition='2021'\n",
+    )
+    .unwrap();
+    fs::write(root.join("dep/build.rs"), r#"
+        fn main() {
+            for key in ["CARGO_PKG_NAME", "CARGO_PKG_VERSION_MINOR", "MITTS_TEST_WATCHED_ENV"] {
+                println!("cargo:rerun-if-env-changed={key}");
+            }
+            println!("cargo:rustc-env=MITTS_TEST_WATCHED_ENV=from-script");
+            println!("cargo:rustc-env=SEEN={}", std::env::var("MITTS_TEST_WATCHED_ENV").unwrap_or_else(|_| "unset".into()));
+        }
+    "#).unwrap();
+    fs::write(root.join("dep/src/lib.rs"), "pub fn values() -> &'static str { concat!(env!(\"CARGO_PKG_NAME\"), \"|\", env!(\"CARGO_PKG_VERSION_MINOR\"), \"|\", env!(\"MITTS_TEST_WATCHED_ENV\"), \"|\", env!(\"SEEN\")) }\n").unwrap();
+    fs::write(
+        root.join("src/main.rs"),
+        "fn main() { println!(\"{}\", ringish::values()); }\n",
+    )
+    .unwrap();
+    let run = |value: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mitts"));
+        command
+            .current_dir(root)
+            .args(["run", "-q", "--cache-dir"])
+            .arg(root.join("cache"))
+            .env("CARGO_HOME", root.join("cargo-home"))
+            .env("CARGO_PKG_NAME", "consumer")
+            .env("CARGO_PKG_VERSION_MINOR", "5")
+            .env_remove("MITTS_TEST_WATCHED_ENV")
+            .env_remove("MITTS_CACHE_DIR");
+        if let Some(value) = value {
+            command.env("MITTS_TEST_WATCHED_ENV", value);
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    assert_eq!(run(None), "ringish|17|from-script|unset");
+    assert_eq!(run(None), "ringish|17|from-script|unset");
+    assert_eq!(run(Some("first")), "ringish|17|from-script|first");
+    assert_eq!(run(Some("second")), "ringish|17|from-script|second");
+}
