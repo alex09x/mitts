@@ -8,21 +8,24 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-//! One rustc incremental session per crate in `mitts-incremental`: the last one written.
+//! One rustc incremental session per target in `mitts-incremental`.
 //!
 //! rustc keeps a directory per crate identity (`<crate>-<id>`); a crate gets another one
 //! whenever its features, flags, profile or toolchain change, and the old one was removed
 //! only after a week untouched. A busy checkout kept a week of them (11 GB in one target).
-//! Now, when a build compiles a crate into a session directory (a new one, or one that
-//! changed since the build began), the crate's other session directories are removed.
+//! Compare sessions only inside the same unit directory. Legacy flat sessions
+//! have no known owner and remain subject to the age-based sweep.
 
+use super::super::compiler_args::incremental::is_session_unit;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
 
 /// The session directories under a root and their modification times, before a build.
-pub(super) type Snapshot = BTreeMap<String, Option<SystemTime>>;
+type Sessions = BTreeMap<String, Option<SystemTime>>;
+// The root may be canonicalized between snapshot and cleanup.
+pub(super) type Snapshot = BTreeMap<std::ffi::OsString, Sessions>;
 
 /// The crate a session directory belongs to: `vb` for `vb-0jp4m9j6la1j3`.
 fn crate_of(dir_name: &str) -> Option<&str> {
@@ -43,6 +46,16 @@ pub(super) fn snapshot(root: &Path) -> Snapshot {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(is_session_unit)
+        .map(|unit| (unit.file_name(), unit_sessions(&unit.path())))
+        .collect()
+}
+
+fn unit_sessions(root: &Path) -> Sessions {
+    fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             crate_of(&name)?;
@@ -54,7 +67,16 @@ pub(super) fn snapshot(root: &Path) -> Snapshot {
 /// Removes the session directories of every crate a build wrote into (compared with
 /// `before`) other than the ones it wrote. The bytes freed.
 pub(super) fn prune(root: &Path, before: &Snapshot) -> u64 {
-    let now = snapshot(root);
+    snapshot(root)
+        .into_iter()
+        .filter_map(|(unit, now)| {
+            let old = before.get(&unit)?;
+            Some(prune_unit(&root.join(unit), old, &now))
+        })
+        .sum()
+}
+
+fn prune_unit(root: &Path, before: &Sessions, now: &Sessions) -> u64 {
     let written: HashSet<&str> = now
         .iter()
         .filter(|(name, time)| before.get(name.as_str()) != Some(time))
@@ -83,33 +105,34 @@ mod tests {
     #[test]
     fn a_compile_replaces_the_crates_other_sessions() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let unit = dir.path().join("u0123456789abcdef");
+        let root = unit.as_path();
         session(root, "app-0old");
         session(root, "app-0older");
-        session(root, "other-0x");
-        let before = snapshot(root);
-        // The build compiles `app` into a new session and leaves `other` alone.
+        let other = dir.path().join("ufedcba9876543210");
+        session(&other, "app-0x");
+        // The target lock resolves the root before cleanup, after the snapshot.
+        fs::create_dir(dir.path().join("alias")).unwrap();
+        let before = snapshot(&dir.path().join("alias/.."));
         session(root, "app-0new");
-        let freed = prune(root, &before);
+        let freed = prune(dir.path(), &before);
 
         assert!(root.join("app-0new").is_dir(), "this build's session");
         assert!(!root.join("app-0old").exists(), "replaced");
         assert!(!root.join("app-0older").exists(), "replaced");
-        assert!(
-            root.join("other-0x").is_dir(),
-            "a crate this build did not compile"
-        );
+        assert!(other.join("app-0x").is_dir(), "same name, different target");
         assert_eq!(freed, 10);
     }
 
     #[test]
     fn a_build_that_compiles_nothing_removes_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let unit = dir.path().join("u0123456789abcdef");
+        let root = unit.as_path();
         session(root, "app-0a");
         session(root, "app-0b");
-        let before = snapshot(root);
-        assert_eq!(prune(root, &before), 0);
+        let before = snapshot(dir.path());
+        assert_eq!(prune(dir.path(), &before), 0);
         assert!(root.join("app-0a").is_dir() && root.join("app-0b").is_dir());
     }
 
