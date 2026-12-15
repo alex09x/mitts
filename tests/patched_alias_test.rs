@@ -76,6 +76,89 @@ git_term={package="term",git="https://example.org/term",branch="feature/foo"}
 }
 
 #[test]
+fn plain_git_and_renamed_registry_do_not_shadow_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    std::fs::write(
+        &manifest,
+        r#"[package]
+name="terminal"
+version="0.1.0"
+[dependencies]
+term_registry={package="term",version="0.29"}
+term={git="https://example.org/term"}
+"#,
+    )
+    .unwrap();
+    let git = "term@0.29.0 (git+https://example.org/term#abc)::lib:term";
+    let registry = "term@0.29.0 (registry+https://github.com/rust-lang/crates.io-index)::lib:term";
+    let a = dir.path().join("libterm-git.rmeta");
+    let b = dir.path().join("libterm-registry.rmeta");
+    for ids in [[git, registry], [registry, git]] {
+        let unit = PlannedCompilationUnit {
+            manifest_path: manifest.clone(),
+            dependencies: ids.into_iter().map(String::from).collect(),
+            ..Default::default()
+        };
+        let names: HashMap<_, _> = resolve_extern_crates(
+            &unit,
+            &HashMap::from([
+                (git.to_string(), a.clone()),
+                (registry.to_string(), b.clone()),
+            ]),
+        )
+        .into_iter()
+        .collect();
+        assert_eq!(
+            names,
+            HashMap::from([
+                ("term".to_string(), a.clone()),
+                ("term_registry".to_string(), b.clone())
+            ])
+        );
+    }
+}
+
+#[test]
+fn git_alias_cannot_shadow_unrenamed_registry_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    std::fs::write(
+        &manifest,
+        r#"[package]
+name="terminal"
+version="0.1.0"
+[dependencies]
+fork={package="term",git="https://example.org/fork"}
+term="0.29"
+"#,
+    )
+    .unwrap();
+    let git = "term@0.29.0 (git+https://example.org/fork#abc)::lib:term";
+    let registry = "term@0.29.0 (registry+https://github.com/rust-lang/crates.io-index)::lib:term";
+    let a = dir.path().join("libterm-git.rmeta");
+    let b = dir.path().join("libterm-registry.rmeta");
+    let unit = PlannedCompilationUnit {
+        manifest_path: manifest,
+        dependencies: vec![git.into(), registry.into()],
+        ..Default::default()
+    };
+    let names: HashMap<_, _> = resolve_extern_crates(
+        &unit,
+        &HashMap::from([
+            (git.to_string(), a.clone()),
+            (registry.to_string(), b.clone()),
+        ]),
+    )
+    .into_iter()
+    .collect();
+    assert_eq!(
+        names,
+        HashMap::from([("fork".to_string(), a), ("term".to_string(), b)])
+    );
+}
+
+#[test]
 fn explicit_git_and_registry_aliases_stay_separate() {
     let dir = tempfile::tempdir().unwrap();
     let manifest = dir.path().join("Cargo.toml");

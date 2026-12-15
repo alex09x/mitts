@@ -12,7 +12,7 @@ use super::super::{
     types::PlannedCompilationUnit,
 };
 
-fn matches_git(d: &TomlDetailedDep, source: &str) -> bool {
+pub(super) fn matches_git(d: &TomlDetailedDep, source: &str) -> bool {
     let Some(url) = d.git.as_deref() else {
         return false;
     };

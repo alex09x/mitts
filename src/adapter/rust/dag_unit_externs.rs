@@ -133,7 +133,10 @@ pub fn resolve_extern_crates_with_target(
                     aliases
                         .real_to_aliases
                         .get(pkg_name_only)
-                        .is_some_and(|list| list.len() > 1)
+                        .is_some_and(|list| {
+                            list.len() > 1
+                                || pkg_toml.has_direct_dep_named(pkg_name_only, dep_version)
+                        })
                 })
             {
                 matched_aliases =
@@ -164,7 +167,9 @@ pub fn resolve_extern_crates_with_target(
                         }
                         _ => true,
                     };
-                    let src_matches = if alias_list.len() > 1 {
+                    let src_matches = if alias_list.len() > 1
+                        || pkg_toml.has_direct_dep_named(pkg_name_only, dep_version)
+                    {
                         match (dep_source, find_dep(alias)) {
                             (None, Some(super::manifest::TomlDependency::Detailed(d))) => {
                                 d.path.is_some()
@@ -272,11 +277,9 @@ pub fn resolve_extern_crates_with_target(
                 // A path dependency under the package's own name names the path package, not
                 // this registry or git one: walkdir-list has `walkdir = { path = ".." }` next to
                 // `walkdir2 = { package = "walkdir", version = "2" }`.
-                let name_is_path_package =
-                    dep_source.is_some() && unaliased_is_path(&pkg_toml, pkg_name_only);
-                if !name_is_path_package
-                    && pkg_toml.has_direct_dep_named(pkg_name_only, dep_version)
-                {
+                let different_source = dep_source
+                    .is_some_and(|source| unaliased_conflicts(&pkg_toml, pkg_name_only, source));
+                if !different_source && pkg_toml.has_direct_dep_named(pkg_name_only, dep_version) {
                     add_extern(dep_crate, &chosen_artifact);
                     if dep_crate != norm_pkg {
                         add_extern(&norm_pkg, &chosen_artifact);
@@ -289,8 +292,8 @@ pub fn resolve_extern_crates_with_target(
     extern_crates
 }
 
-/// Whether the manifest depends on `name` under that name (not renamed) through `path`.
-fn unaliased_is_path(toml: &CargoToml, name: &str) -> bool {
+/// A direct path or Git declaration must not take an alias's registry artifact.
+fn unaliased_conflicts(toml: &CargoToml, name: &str, source: &str) -> bool {
     let norm = name.replace('-', "_");
     let mut tables = vec![
         &toml.dependencies,
@@ -304,10 +307,23 @@ fn unaliased_is_path(toml: &CargoToml, name: &str) -> bool {
             &spec.dev_dependencies,
         ]);
     }
+    let git = source.strip_prefix("git+");
     tables.into_iter().flatten().any(|(alias, dep)| {
-        alias.replace('-', "_") == norm
-            && matches!(dep, TomlDependency::Detailed(d)
-                if d.path.is_some()
-                    && d.package_name.as_deref().is_none_or(|p| p.replace('-', "_") == norm))
+        if alias.replace('-', "_") != norm {
+            return false;
+        }
+        match dep {
+            TomlDependency::Simple(_) => git.is_some(),
+            TomlDependency::Detailed(d) => {
+                d.package_name
+                    .as_deref()
+                    .is_none_or(|p| p.replace('-', "_") == norm)
+                    && (d.path.is_some()
+                        || match git {
+                            Some(repo) => !git_aliases::matches_git(d, repo),
+                            None => d.git.is_some(),
+                        })
+            }
+        }
     })
 }
