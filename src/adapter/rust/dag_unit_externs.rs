@@ -114,6 +114,7 @@ pub fn resolve_extern_crates_with_target(
 
             let norm_pkg = pkg_name_only.replace('-', "_");
             let mut matched_aliases = Vec::new();
+            let mut path_has_own_alias = false;
 
             // The package's own library (a bin or test linking its lib) is reached under
             // the package name, never through a dependency alias: a renamed dependency on
@@ -152,7 +153,17 @@ pub fn resolve_extern_crates_with_target(
                         .get(a)
                         .or_else(|| pkg_toml.build_dependencies.get(a))
                         .or_else(|| pkg_toml.dev_dependencies.get(a))
+                        .or_else(|| {
+                            pkg_toml.target.values().find_map(|t| {
+                                t.dependencies
+                                    .get(a)
+                                    .or_else(|| t.build_dependencies.get(a))
+                                    .or_else(|| t.dev_dependencies.get(a))
+                            })
+                        })
                 };
+                let is_path = |a: &str| matches!(find_dep(a),Some(TomlDependency::Detailed(d)) if d.path.is_some());
+                let direct_path = is_path(pkg_name_only);
                 for (alias, ver_req) in alias_list {
                     let ver_matches = match (ver_req, dep_version) {
                         (Some(req_str), Some(ver_str)) => {
@@ -173,13 +184,8 @@ pub fn resolve_extern_crates_with_target(
                         match (dep_source, find_dep(alias)) {
                             (None, Some(super::manifest::TomlDependency::Detailed(d))) => {
                                 d.path.is_some()
-                                    || !alias_list.iter().any(|(oa, _)| {
-                                        matches!(
-                                            find_dep(oa),
-                                            Some(super::manifest::TomlDependency::Detailed(od))
-                                                if od.path.is_some()
-                                        )
-                                    })
+                                    || (!direct_path
+                                        && !alias_list.iter().any(|(oa, _)| is_path(oa)))
                             }
                             (Some(src), Some(super::manifest::TomlDependency::Detailed(d))) => {
                                 if d.path.is_some() {
@@ -196,6 +202,8 @@ pub fn resolve_extern_crates_with_target(
                         true
                     };
                     if ver_matches && src_matches {
+                        path_has_own_alias |=
+                            dep_source.is_none() && is_path(alias) && !direct_path;
                         matched_aliases.push(alias.clone());
                     }
                 }
@@ -279,7 +287,10 @@ pub fn resolve_extern_crates_with_target(
                 // `walkdir2 = { package = "walkdir", version = "2" }`.
                 let different_source = dep_source
                     .is_some_and(|source| unaliased_conflicts(&pkg_toml, pkg_name_only, source));
-                if !different_source && pkg_toml.has_direct_dep_named(pkg_name_only, dep_version) {
+                if !path_has_own_alias
+                    && !different_source
+                    && pkg_toml.has_direct_dep_named(pkg_name_only, dep_version)
+                {
                     add_extern(dep_crate, &chosen_artifact);
                     if dep_crate != norm_pkg {
                         add_extern(&norm_pkg, &chosen_artifact);

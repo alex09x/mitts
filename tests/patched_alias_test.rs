@@ -159,6 +159,45 @@ term="0.29"
 }
 
 #[test]
+fn target_path_and_registry_are_not_interchangeable() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    let local = "term@0.29.0::lib:term";
+    let registry = "term@0.29.0 (registry+https://github.com/rust-lang/crates.io-index)::lib:term";
+    let a = dir.path().join("libterm-local.rmeta");
+    let b = dir.path().join("libterm-registry.rmeta");
+    for (direct, other, plain, renamed) in [
+        ("path='local'", "version='0.29'", &a, &b),
+        ("version='0.29'", "path='local'", &b, &a),
+    ] {
+        std::fs::write(&manifest,format!("[package]\nname='terminal'\nversion='0.1.0'\n[dependencies]\nterm={{{direct}}}\n[target.'cfg(unix)'.dependencies]\nother={{package='term',{other}}}\n")).unwrap();
+        for ids in [[local, registry], [registry, local]] {
+            let unit = PlannedCompilationUnit {
+                manifest_path: manifest.clone(),
+                dependencies: ids.into_iter().map(String::from).collect(),
+                ..Default::default()
+            };
+            let names: HashMap<_, _> = resolve_extern_crates(
+                &unit,
+                &HashMap::from([
+                    (local.to_string(), a.clone()),
+                    (registry.to_string(), b.clone()),
+                ]),
+            )
+            .into_iter()
+            .collect();
+            assert_eq!(
+                names,
+                HashMap::from([
+                    ("term".to_string(), plain.clone()),
+                    ("other".to_string(), renamed.clone())
+                ])
+            );
+        }
+    }
+}
+
+#[test]
 fn explicit_git_and_registry_aliases_stay_separate() {
     let dir = tempfile::tempdir().unwrap();
     let manifest = dir.path().join("Cargo.toml");
