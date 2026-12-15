@@ -194,7 +194,16 @@ pub(crate) fn session_root(
     let profile_dir = &crate::adapter::rust::profile::profile_dir(inv.release);
     let root = inv.target_dir?.join(profile_dir).join(SESSIONS_DIR);
     prune_once(&root);
-    Some(root)
+    let key = Sha256::digest(session_unit(inv.unit).as_bytes());
+    Some(root.join(format!("u{}", &key[..16])))
+}
+
+/// Unlike legacy flat rustc session names, unit directories contain no dash.
+pub(crate) fn is_session_unit(entry: &std::fs::DirEntry) -> bool {
+    entry.file_name().to_str().is_some_and(|s| {
+        s.strip_prefix('u')
+            .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    }) && entry.file_type().is_ok_and(|t| t.is_dir())
 }
 
 /// The unit as its incremental session knows it: package name and manifest, target kind
@@ -231,6 +240,10 @@ fn prune_once(root: &Path) {
 }
 
 fn prune_stale(root: &Path, now: std::time::SystemTime) {
+    prune_level(root, now, true);
+}
+
+fn prune_level(root: &Path, now: std::time::SystemTime, top: bool) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
@@ -242,7 +255,13 @@ fn prune_stale(root: &Path, now: std::time::SystemTime) {
             .and_then(|m| m.modified().ok())
             .and_then(|t| now.duration_since(t).ok())
             .is_some_and(|age| age > STALE_AFTER);
-        if stale {
+        if top && is_session_unit(&entry) {
+            // rustc updates the child session, not the parent directory.
+            prune_level(&entry.path(), now, false);
+            if stale {
+                let _ = std::fs::remove_dir(entry.path());
+            }
+        } else if stale {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -309,15 +328,20 @@ mod tests {
     fn only_session_directories_untouched_for_a_week_are_pruned() {
         let temp = tempfile::tempdir().unwrap();
         let session = temp.path().join("vb-0jp4m9j6la1j3");
+        let unit = temp.path().join("u0123456789abcdef");
+        let nested = unit.join("vb-0jp4m9j6la1j3");
+        std::fs::create_dir_all(nested.join("s-1-working")).unwrap();
         std::fs::create_dir_all(session.join("s-1-working")).unwrap();
         std::fs::write(temp.path().join("not-a-session"), "").unwrap();
         let day = std::time::Duration::from_secs(24 * 60 * 60);
 
         prune_stale(temp.path(), std::time::SystemTime::now() + 6 * day);
         assert!(session.exists(), "six days old: kept");
+        assert!(nested.exists());
 
         prune_stale(temp.path(), std::time::SystemTime::now() + 8 * day);
         assert!(!session.exists(), "eight days old: removed");
+        assert!(!unit.exists());
         assert!(
             temp.path().join("not-a-session").exists(),
             "files are left alone"

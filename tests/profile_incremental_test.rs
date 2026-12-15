@@ -28,6 +28,7 @@ fn build(root: &Path, temp: &Path, extra: &[&str], env: &[(&str, &str)]) -> Outp
         .arg("--target-dir")
         .arg(temp.join("target"))
         .env_remove("MITTS_CACHE_DIR")
+        .env_remove("CARGO_PROFILE_DEV_DEBUG")
         .env_remove("CARGO_INCREMENTAL")
         .env_remove("CARGO_PROFILE_DEV_INCREMENTAL");
     for (k, v) in env {
@@ -48,6 +49,8 @@ fn sessions(incr: &Path, crate_name: &str) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(incr)
         .map(|rd| {
             rd.flatten()
+                .flat_map(|unit| std::fs::read_dir(unit.path()).into_iter().flatten())
+                .flatten()
                 .map(|e| e.path())
                 .filter(|p| {
                     p.is_dir()
@@ -326,6 +329,39 @@ fn mitts(root: &Path, temp: &Path, args: &[&str]) -> Output {
         String::from_utf8_lossy(&out.stderr)
     );
     out
+}
+
+#[test]
+fn editing_only_the_bin_preserves_the_same_named_library_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("ws");
+    write(
+        &root,
+        "Cargo.toml",
+        "[package]\nname='demo'\nversion='0.1.0'\nedition='2021'\n",
+    );
+    write(&root, "src/lib.rs", "pub fn value() -> u32 { 42 }");
+    write(&root, "src/main.rs", "fn main() { demo::value(); }");
+    let incr = temp.path().join("target/debug/mitts-incremental");
+    build(&root, temp.path(), &[], &[]);
+    let both = sessions(&incr, "demo");
+    assert_eq!(both.len(), 2);
+    write(
+        &root,
+        "src/main.rs",
+        "fn main() { println!(\"{}\", demo::value()); }",
+    );
+    build(&root, temp.path(), &[], &[]);
+    assert_eq!(sessions(&incr, "demo"), both);
+    write(&root, "src/lib.rs", "pub fn value() -> u32 { 43 }");
+    build(&root, temp.path(), &[], &[]);
+    let exe = format!("target/debug/demo{}", std::env::consts::EXE_SUFFIX);
+    let out = Command::new(temp.path().join(exe)).output().unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "43");
+    build(&root, temp.path(), &[], &[("CARGO_PROFILE_DEV_DEBUG", "2")]);
+    let changed = sessions(&incr, "demo");
+    assert_eq!(changed.len(), 2);
+    assert!(both.iter().all(|path| !changed.contains(path)));
 }
 
 /// A bin's unit-test harness and an integration test both compile as crate `tool`.
