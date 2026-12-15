@@ -251,10 +251,18 @@ pub fn build_script_package_is_mutable(unit: &PlannedCompilationUnit, pkg_dir: &
 /// when a script emits no `rerun-if-changed` / `rerun-if-env-changed` directive.
 pub fn package_inputs_digest(pkg_dir: &Path) -> Result<String> {
     let mut hasher = Sha256::new();
-    hasher.update(b"pkg_inputs_v2:");
+    hasher.update(b"pkg_inputs_v3:");
     // The raw manifest too: a script may read any of it, `[package.metadata]` included.
     let manifest = pkg_dir.join("Cargo.toml");
     hasher.update(Sha256::digest_file(&manifest)?.as_bytes());
+    // Ordinary units track resolved dependencies individually. A script with
+    // no rerun directives also observes lockfile-only edits in its package.
+    let lock = pkg_dir.join("Cargo.lock");
+    if lock.try_exists()? {
+        hasher.update(b"Cargo.lock=");
+        hasher.update(Sha256::digest_file(&lock)?.as_bytes());
+        hasher.update(b"\n");
+    }
     for (path, digest) in hash_package_full_inputs(pkg_dir, None, true)? {
         hasher.update(path.as_bytes());
         hasher.update(b"=");
@@ -334,6 +342,32 @@ fn compiled_host_triple() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lockfile_changes_invalidate_default_script_inputs_only() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='revision'\nversion='0.1.0'\n",
+        )?;
+        let lock = root.join("Cargo.lock");
+        let absent = package_inputs_digest(root)?;
+        let ordinary = super::super::inputs::hash_package_base_inputs(root, None, true)?;
+        fs::write(&lock, "version = 3\n")?;
+        let first = package_inputs_digest(root)?;
+        assert_ne!(first, absent);
+        assert_eq!(first, package_inputs_digest(root)?);
+        fs::write(&lock, "version = 4\n")?;
+        assert_ne!(first, package_inputs_digest(root)?);
+        assert_eq!(
+            ordinary,
+            super::super::inputs::hash_package_base_inputs(root, None, true)?
+        );
+        fs::remove_file(lock)?;
+        assert_eq!(absent, package_inputs_digest(root)?);
+        Ok(())
+    }
 
     /// Build scripts get the active rustc's host triple, which every host has (riscv64,
     /// powerpc64le, ...), not only the four Mitts was compiled with a constant for.
