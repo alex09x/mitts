@@ -70,8 +70,26 @@ fn restores_registry_library_into_empty_store() {
     let second = build("read-only", "b", "target-b", &[]);
     assert!(second.contains("[mitts::s3] imported itoa"), "{second}");
     assert!(!second.contains("[mitts::compile] • itoa"), "{second}");
-    let local = build("off", "b", "target-c", &[]);
+    let local = build("read-only", "b", "target-c", &["--offline"]);
     assert!(!local.contains("[mitts::compile] • itoa"), "{local}");
+    let objects = dir.join("b/cas/objects");
+    for entry in std::fs::read_dir(&objects).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(memchr::memmem::find(&bytes, dir.to_string_lossy().as_bytes()).is_none());
+            #[cfg(windows)]
+            {
+                let mut permissions = path.metadata().unwrap().permissions();
+                permissions.set_readonly(false);
+                std::fs::set_permissions(&path, permissions).unwrap();
+            }
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    let repaired = build("read-only", "b", "target-repair", &[]);
+    assert!(repaired.contains("[mitts::s3] imported itoa"), "{repaired}");
+    assert!(!repaired.contains("[mitts::compile] • itoa"), "{repaired}");
     let changed = build(
         "read-only",
         "d",

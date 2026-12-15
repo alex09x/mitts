@@ -99,16 +99,70 @@ impl Store {
             .bucket
             .put_object(Some(&self.credentials), &path)
             .sign(Duration::from_secs(60));
-        match self
-            .http
-            .put(signed.as_str())
-            .set("If-None-Match", "*")
-            .send_bytes(bytes)
-        {
-            Ok(r) if r.status() == 200 => Ok(()),
-            Err(ureq::Error::Status(412, _)) => Ok(()),
-            _ => Err(anyhow!("S3 PUT failed")),
+        for attempt in 0..3 {
+            match self
+                .http
+                .put(signed.as_str())
+                .set("If-None-Match", "*")
+                .send_bytes(bytes)
+            {
+                Ok(r) if r.status() == 200 => return Ok(()),
+                Err(ureq::Error::Status(412, _)) => return Ok(()),
+                Err(ureq::Error::Status(409 | 429 | 503, _)) if attempt < 2 => {
+                    std::thread::sleep(Duration::from_millis(50 << attempt));
+                }
+                _ => return Err(anyhow!("S3 PUT failed")),
+            }
         }
+        Err(anyhow!("S3 PUT retry budget exhausted"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn retry_conflict_then_accept_existing_key() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let store = Store {
+            bucket: Bucket::new(url, UrlStyle::Path, "cache", "us-east-1").unwrap(),
+            credentials: Credentials::new("fixture", "fixture"),
+            http: agent(None).unwrap(),
+            prefix: "pilot".into(),
+        };
+        let server = std::thread::spawn(move || {
+            for code in [409, 503, 412] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut request = BufReader::new(&stream);
+                let mut conditional = false;
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(request.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    conditional |= line.trim().eq_ignore_ascii_case("if-none-match: *");
+                }
+                assert!(conditional);
+                let mut data = [0; 4];
+                request.read_exact(&mut data).unwrap();
+                assert_eq!(&data, b"test");
+                write!(
+                    stream,
+                    "HTTP/1.1 {code} Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+        });
+        store.create("cas/fixed", b"test").unwrap();
+        server.join().unwrap();
     }
 }
 

@@ -64,6 +64,9 @@ pub fn compute_options_hash(
         opt.effective_diagnostic_format(),
         opt.cache_dir,
     );
+    if super::super::remote::enabled() {
+        payload.push_str("|s3_source_remap_v1");
+    }
     payload.push_str(&format!(
         "|build_script_protocol={}",
         super::super::build_script_keys::PROTOCOL

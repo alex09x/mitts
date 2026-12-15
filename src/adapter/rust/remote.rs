@@ -15,28 +15,44 @@ use anyhow::{ensure, Result};
 
 const LIMIT: u64 = 64 * 1024 * 1024;
 
+pub(super) fn enabled() -> bool {
+    matches!(
+        std::env::var("MITTS_S3_MODE").as_deref(),
+        Ok("read-only" | "write-only" | "read-write")
+    )
+}
+
+pub(super) fn portable_root(unit: &PlannedCompilationUnit) -> Option<String> {
+    if !enabled()
+        || unit.is_workspace
+        || !unit.dependencies.is_empty()
+        || !matches!(unit.kind.as_str(), "lib" | "rlib")
+        || !unit.env_vars.is_empty()
+        || super::unit_inputs::is_mutable_unit(unit)
+        || super::unit_env::unit_has_build_script(unit)
+    {
+        return None;
+    }
+    Some(format!(
+        "/mitts/registry/{}-{}",
+        unit.package_name, unit.version
+    ))
+}
+
 fn store(
     ctx: &ExecutionContext<'_>,
     unit: &PlannedCompilationUnit,
     key: &str,
     write: bool,
 ) -> Result<Option<Store>> {
-    if !matches!(
-        std::env::var("MITTS_S3_MODE").as_deref(),
-        Ok("read-only" | "write-only" | "read-write")
-    ) || !ctx.is_cache_enabled
+    if portable_root(unit).is_none()
+        || !ctx.is_cache_enabled
         || ctx.opt.offline
         || ctx.opt.frozen
         || super::cargo_config_tools::offline()
         || ctx.opt.no_cache
-        || !matches!(unit.kind.as_str(), "lib" | "rlib")
-        || unit.is_workspace
-        || !unit.dependencies.is_empty()
-        || !unit.env_vars.is_empty()
         || key.contains(":unhashable:")
         || key.contains(":ws_leak:")
-        || super::unit_inputs::is_mutable_unit(unit)
-        || super::unit_env::unit_has_build_script(unit)
         || [
             "RUSTC_WRAPPER",
             "RUSTC_WORKSPACE_WRAPPER",
@@ -120,6 +136,12 @@ fn publish(
     for o in &e.outputs {
         let data = std::fs::read(ctx.cas.object_path(&o.cas_hash))?;
         ensure!(data.len() as u64 == o.file_size && Sha256::digest(&data) == o.cas_hash);
+        if let Some(dir) = unit.manifest_path.parent() {
+            let spelling = dir.to_string_lossy();
+            ensure!(
+                !spelling.is_empty() && memchr::memmem::find(&data, spelling.as_bytes()).is_none()
+            );
+        }
         remote.create(&format!("cas/{}", o.cas_hash), &data)?;
     }
     let id = Sha256::digest(e.action_key.as_bytes());

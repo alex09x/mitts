@@ -157,6 +157,17 @@ pub fn try_restore_from_cache_with_directives_and_purity(
         }
         Ok(false)
     };
+    if super::remote::enabled()
+        && !is_mutable
+        && matched_entry.as_ref().is_some_and(|entry| {
+            entry.outputs.iter().any(|o| {
+                !fs::metadata(ctx.cas.object_path(&o.cas_hash))
+                    .is_ok_and(|m| m.len() == o.file_size)
+            })
+        })
+    {
+        matched_entry = None;
+    }
     let mut entry = match matched_entry {
         Some(e) => e,
         None => match super::remote::lookup(ctx, unit, action_key) {

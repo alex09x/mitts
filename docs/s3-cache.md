@@ -42,6 +42,10 @@ Use the same revision, Rust toolchain and compilation settings on two Linux x86-
 MITTS_S3_TEST_ROLE=writer MITTS_CACHE_DIR="$(mktemp -d)" mitts test --locked --test s3_remote -- --ignored
 ```
 
-The reader checks that it imports itoa, runs hello-rust, and builds again with S3 disabled. It also changes the profile and CPU flags to check that the original remote result is skipped. The default test role runs both stages on one machine.
+The reader imports itoa, runs hello-rust and builds offline. It removes the imported blobs from the disposable local cache and checks that the next online build repairs the entry from S3. It also changes the profile and CPU flags to check that the original remote result is skipped. The default test role runs both stages on one machine.
+
+In a remote-enabled build, Mitts remaps eligible dependency source directories to `/mitts/registry/<name>-<version>`. This affects debug paths and `file!()`. The remap is part of the action key. Keep the same mode and use `--offline` to reuse these entries without network access. Switching to `off` restores normal compiler paths and can cause a rebuild. A warm local hit makes no remote request, so enabling writes does not backfill a previously read-only cache.
+
+Concurrent creators use `If-None-Match: *`. A 412 response means another writer already created the key. Mitts retries HTTP 409, 429 and 503 on PUT twice. The owner must remove an existing corrupt object before a writer can replace it.
 
 For a single-host test with two distinct identities set `MITTS_TEST_WRITER_PROFILE` and `MITTS_TEST_READER_PROFILE`. For an independent permissions check, run `python3 scripts/s3_contract.py --help` with boto3 installed. This probe uses its own `pilot/` prefix and named profiles.

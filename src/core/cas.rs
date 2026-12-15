@@ -217,7 +217,7 @@ impl ContentAddressedStore {
         let dest_path = self.object_path(&hash);
         if dest_path.is_file() {
             if let Ok(dest_meta) = fs::metadata(&dest_path) {
-                if dest_meta.len() == file_size {
+                if dest_meta.len() == file_size && self.verify_object(&hash).unwrap_or(false) {
                     return Ok((hash, file_size));
                 }
             }
