@@ -78,18 +78,33 @@ fn restores_registry_library_into_empty_store() {
         if path.is_file() {
             let bytes = std::fs::read(&path).unwrap();
             assert!(memchr::memmem::find(&bytes, dir.to_string_lossy().as_bytes()).is_none());
-            #[cfg(windows)]
-            {
-                let mut permissions = path.metadata().unwrap().permissions();
-                permissions.set_readonly(false);
-                std::fs::set_permissions(&path, permissions).unwrap();
-            }
-            std::fs::remove_file(path).unwrap();
+            remove_fixture(&path);
         }
     }
     let repaired = build("read-only", "b", "target-repair", &[]);
     assert!(repaired.contains("[mitts::s3] imported itoa"), "{repaired}");
     assert!(!repaired.contains("[mitts::compile] • itoa"), "{repaired}");
+    let object = std::fs::read_dir(&objects)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let expected = std::fs::read(&object).unwrap();
+    let mut broken = expected.clone();
+    broken[0] ^= 1;
+    // Replace the directory entry, never write through a store hardlink.
+    remove_fixture(&object);
+    std::fs::write(&object, broken).unwrap();
+    #[cfg(unix)]
+    {
+        let mut permissions = object.metadata().unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&object, permissions).unwrap();
+    }
+    let repaired = build("read-only", "b", "target-corrupt", &[]);
+    assert!(repaired.contains("[mitts::s3] imported itoa"), "{repaired}");
+    assert_eq!(std::fs::read(&object).unwrap(), expected);
     let changed = build(
         "read-only",
         "d",
@@ -104,4 +119,19 @@ fn restores_registry_library_into_empty_store() {
         &["--config", "build.rustflags=['-Ctarget-cpu=native']"],
     );
     assert!(!native.contains("[mitts::s3] imported itoa"), "{native}");
+}
+
+fn remove_fixture(path: &Path) {
+    #[cfg(windows)]
+    {
+        // Windows requires clearing FILE_ATTRIBUTE_READONLY before unlink.
+        #[allow(clippy::permissions_set_readonly_false)]
+        fn clear_read_only(path: &Path) {
+            let mut permissions = path.metadata().unwrap().permissions();
+            permissions.set_readonly(false);
+            std::fs::set_permissions(path, permissions).unwrap();
+        }
+        clear_read_only(path);
+    }
+    std::fs::remove_file(path).unwrap();
 }

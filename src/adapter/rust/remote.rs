@@ -85,6 +85,7 @@ fn store(
     );
     if !super::cargo_config::load_cargo_config_rustflags(&start, Some(triple))?.is_empty()
         || ctx.opt.extra_args.iter().any(|s| s.contains("native"))
+        || super::compiler_remap::is_coverage_build(&ctx.opt.extra_args)
         || triple.ends_with(".json")
         || host == "unknown"
     {

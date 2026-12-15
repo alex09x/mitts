@@ -194,7 +194,7 @@ impl ContentAddressedStore {
         // Atomically rename to permanent content-addressed location
         if let Err(rename_err) = fs::rename(&tmp_file_path, &dest_path) {
             // If rename failed because destination already exists (from a concurrent worker), clean up tmp
-            if dest_path.is_file() {
+            if self.verify_object(&hash).unwrap_or(false) {
                 let _ = fs::remove_file(&tmp_file_path);
             } else {
                 let _ = fs::remove_file(&tmp_file_path);
@@ -239,7 +239,7 @@ impl ContentAddressedStore {
         }
 
         if let Err(rename_err) = fs::rename(&tmp_file_path, &dest_path) {
-            if dest_path.is_file() {
+            if self.verify_object(&hash).unwrap_or(false) {
                 let _ = fs::remove_file(&tmp_file_path);
             } else {
                 let _ = fs::remove_file(&tmp_file_path);
