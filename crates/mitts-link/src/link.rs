@@ -73,6 +73,11 @@ pub fn link<'a>(
     let dynamic = interpreter.is_some() || shared.is_some();
     let entry = shared.is_none().then_some(entry);
     let mut input = Inputs::select(inputs, entry, dynamic, layout.is_some(), shared.is_some())?;
+    let mut bounds = input.define_bounds()?;
+    // A frozen layout cannot account for changes to group membership yet.
+    if !bounds.is_empty() {
+        layout = None;
+    }
     let objects = &input.objects;
     let names = &input.names;
     let libraries = &input.libraries;
@@ -100,6 +105,7 @@ pub fn link<'a>(
         let mut graph =
             SectionGraph::new(objects, start.map(|(object, _, section)| (object, section)));
         startup.add_roots(&mut graph, objects);
+        bounds.connect(&mut graph);
         if reserve_section_space && layout.is_some() {
             graph.record_fde_bounds();
         }
@@ -109,7 +115,7 @@ pub fn link<'a>(
         for &(object, symbol) in &exports.targets {
             let section = objects[object].symbols[symbol].section;
             if section != ABS && objects[object].sections[section as usize].allocated() {
-                graph.root_referenced(object, section as usize);
+                graph.root_export(object, symbol, section as usize);
             }
         }
         let live = graph.reachable(&symbols);
@@ -170,7 +176,13 @@ pub fn link<'a>(
         .then(|| {
             let relocations = relative + got.loader_relocation_count(objects, shared.is_some());
             let soname = shared.and_then(|shared| shared.soname.as_deref());
-            let tables = imports.tables(libraries, objects, &exports, soname)?;
+            let tables = imports.tables(
+                libraries,
+                objects,
+                &exports,
+                soname,
+                inputs.runtime_path.as_ref(),
+            )?;
             Pie::new(
                 interpreter,
                 relocations,
@@ -185,9 +197,11 @@ pub fn link<'a>(
         objects,
         unwind.as_mut(),
         PlacementOptions {
+            bounds: Some(&bounds),
             live: live.as_ref(),
             record_standalone,
-            reserve_standalone: reserve_section_space.then_some(input.standalone.as_slice()),
+            reserve_standalone: (reserve_section_space && bounds.is_empty())
+                .then_some(input.standalone.as_slice()),
             ..PlacementOptions::default()
         },
         got.size()?,

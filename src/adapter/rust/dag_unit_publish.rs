@@ -12,6 +12,7 @@ mod aliases;
 mod inputs;
 mod keys;
 mod multi_crate_outputs;
+mod path_scan;
 
 pub(crate) use aliases::{publish_library_alias, publish_uplifted_library};
 pub use inputs::record_extra_inputs_in_ctx;
@@ -125,10 +126,19 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
     let artifact_key = artifact_disambiguator(&result_key, Some(args.staging_dir));
 
     // 3. Store executable binary in CAS from staging first (N3), then materialize in target/
+    let mut scanned_binary = None;
     if let Some(dest) = args.dest_binary {
         if let Some(ref bp) = args.output.primary_output {
             if bp.is_file() {
-                let stored_bin = ctx.cas.store_file(bp).ok();
+                let stored_bin = if let Some(root) = ws_root.as_ref() {
+                    let needle = root.to_string_lossy();
+                    let mut scan = path_scan::Scan::new(needle.as_bytes());
+                    let stored = ctx.cas.store_inspecting(bp, |chunk| scan.push(chunk)).ok();
+                    scanned_binary = stored.as_ref().map(|_| scan.found());
+                    stored
+                } else {
+                    ctx.cas.store_file(bp).ok()
+                };
                 if let Some(parent) = dest.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
@@ -286,49 +296,10 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
     // 6. Output byte scanning for workspace root leaks (P2): an artifact that embeds the
     // checkout path is published under a per-checkout key, and a marker lets later misses
     // in other checkouts take a per-checkout lock instead of queueing on the shared one.
-    let mut contains_ws_root_path = false;
-
-    if let Some(ref root) = ws_root {
-        let ws_needle = root.to_string_lossy().as_bytes().to_vec();
-        if !ws_needle.is_empty() {
-            let scan_file = |p: &Path| -> bool {
-                fs::read(p)
-                    .map(|b| {
-                        b.windows(ws_needle.len())
-                            .any(|w| w == ws_needle.as_slice())
-                    })
-                    .unwrap_or(false)
-            };
-            if let Some(bp) = args.dest_binary {
-                if scan_file(bp) {
-                    contains_ws_root_path = true;
-                }
-            }
-            if let Some(ref lp) = args.output.primary_output {
-                if scan_file(lp) {
-                    contains_ws_root_path = true;
-                }
-            }
-            if let Some(ref mp) = args.output.metadata_output {
-                if scan_file(mp) {
-                    contains_ws_root_path = true;
-                }
-            }
-            if link_output_sources
-                .iter()
-                .any(|path| scan_file(path.as_path()))
-            {
-                contains_ws_root_path = true;
-            }
-            // Debug info moved out of the artifact can carry the checkout path instead.
-            if super::split_debuginfo::staged_paths(args.staging_dir)
-                .iter()
-                .any(|path| scan_file(path))
-            {
-                contains_ws_root_path = true;
-            }
-        }
-    }
+    let contains_ws_root_path = ws_root.as_ref().is_some_and(|root| {
+        scanned_binary == Some(true)
+            || path_scan::remaining(root, &args, &link_output_sources, scanned_binary.is_some())
+    });
 
     let effective_action_key = if contains_ws_root_path {
         let root = ws_root.as_ref().unwrap();

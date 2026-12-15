@@ -34,6 +34,7 @@ pub struct SectionGraph {
     relocations_by_section: Vec<usize>,
     relocation_runs: Vec<RelocationRun>,
     reference_nodes: BTreeMap<usize, usize>,
+    boundaries: BTreeMap<(usize, usize), usize>,
     roots: Vec<usize>,
     fde_minimums: Vec<u64>,
 }
@@ -67,6 +68,7 @@ impl SectionGraph {
             relocations_by_section: vec![NO_EDGE; count],
             relocation_runs: Vec::new(),
             reference_nodes: BTreeMap::new(),
+            boundaries: BTreeMap::new(),
             fde_minimums: Vec::new(),
         };
         for (oid, object) in objects.iter().enumerate() {
@@ -146,6 +148,18 @@ impl SectionGraph {
         self.roots.push(node);
     }
 
+    pub fn boundary(&mut self, symbol: (usize, usize), node: usize) {
+        self.boundaries.insert(symbol, node);
+    }
+
+    pub fn root_export(&mut self, object: usize, symbol: usize, section: usize) {
+        if let Some(&node) = self.boundaries.get(&(object, symbol)) {
+            self.roots.push(node);
+        } else {
+            self.root_referenced(object, section);
+        }
+    }
+
     pub fn attach_reference_node(&mut self, section: usize) -> usize {
         let reference = self.add_nodes(1);
         self.reference_nodes.insert(section, reference);
@@ -160,6 +174,9 @@ impl SectionGraph {
         symbol: usize,
     ) -> Option<usize> {
         let (oid, sym) = symbols.definition(object, symbol)?;
+        if let Some(&node) = self.boundaries.get(&(oid, sym)) {
+            return Some(node);
+        }
         let symbol = &symbols.objects[oid].symbols[sym];
         if symbol.section == ABS {
             return None;

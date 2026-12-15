@@ -27,6 +27,22 @@ fn fixture_manifest() -> PathBuf {
 }
 
 #[test]
+fn missing_cas_input_reports_the_artifact_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let cas = ContentAddressedStore::new(temp.path().join("cas")).unwrap();
+    let input = temp.path().join("absent-artifact.rlib");
+    let error = cas.store_file(&input).unwrap_err();
+    assert!(
+        error.to_string().contains(&input.display().to_string()),
+        "{error:#}"
+    );
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::NotFound
+    );
+}
+
+#[test]
 fn test_cas_store_and_integrity_verification() {
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let cas_root = temp_dir.path().join("cas");

@@ -176,9 +176,13 @@ pub(crate) fn execute_unit(
     };
 
     // Gather dependencies' CAS artifact paths for --extern, resolving any Cargo package rename aliases
-    let extern_crates = super::dag_unit_externs::resolve_extern_crates(
+    let explicit_target = super::key_flags::resolve_explicit_target(ctx.opt);
+    let extern_crates = super::dag_unit_externs::resolve_for_platform(
         unit,
-        &ctx.completed_artifacts.lock().unwrap(),
+        &super::dag_unit_externs::snapshot(unit, ctx.completed_artifacts),
+        unit.for_host,
+        explicit_target.as_deref(),
+        false,
     );
 
     let directives = current_directives.unwrap_or_default();

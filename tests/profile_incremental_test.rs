@@ -77,6 +77,84 @@ fn workspace(root: &Path, dev_profile: &str) {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn executable_reuses_codegen_but_links_current_dependency() {
+    use std::os::unix::fs::MetadataExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("ws");
+    workspace(&root, "");
+    write(
+        &root,
+        "core/src/main.rs",
+        "fn main(){println!(\"{}\",core_lib::v());}",
+    );
+    let run = |value: &str| {
+        let output = build(
+            &root,
+            temp.path(),
+            &["-vv"],
+            &[("MITTS_SHARE_WORKSPACE_CRATES", "0")],
+        );
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(log.contains("--crate-type bin"), "{log}");
+        let out = Command::new(temp.path().join("target/debug/core_lib"))
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), value);
+    };
+    run("1");
+    // rustc may prune the previous generation before returning from the next
+    // build. Keep its objects open so a new file cannot recycle an old inode.
+    let incr = temp.path().join("target/debug/mitts-incremental");
+    let objects = |generation: &Path| {
+        std::fs::read_dir(generation)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|ext| ext == "o"))
+            .map(|p| std::fs::File::open(p).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let generations = |session: &Path| {
+        std::fs::read_dir(session)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_dir())
+            .collect::<Vec<_>>()
+    };
+    let before = sessions(&incr, "core_lib")
+        .into_iter()
+        .map(|dir| {
+            let first = generations(&dir);
+            assert_eq!(first.len(), 1);
+            let files = objects(&first[0]);
+            (dir, first, files)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(before.len(), 2);
+    write(
+        &root,
+        "core/src/lib.rs",
+        "pub fn v() -> u32 { 1 }\nconst _: () = ();\n",
+    );
+    run("1");
+    for (dir, first, files) in before {
+        let identity = |f: &std::fs::File| {
+            let m = f.metadata().unwrap();
+            (m.dev(), m.ino())
+        };
+        let reused = generations(&dir)
+            .into_iter()
+            .filter(|p| !first.contains(p))
+            .flat_map(|p| objects(&p))
+            .any(|new| files.iter().any(|old| identity(old) == identity(&new)));
+        assert!(reused, "no codegen reuse in {}", dir.display());
+    }
+    write(&root, "core/src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+    run("2");
+}
+
+#[test]
 fn dev_build_of_a_workspace_crate_is_incremental_and_reuses_its_session_after_an_edit() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("ws");

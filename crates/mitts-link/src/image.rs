@@ -79,6 +79,7 @@ impl Image {
         let header = options.header;
         let page = header.machine.page_alignment();
         let fix_a53_843419 = options.fix_a53_843419;
+        let bounds = options.bounds;
         let mut padding = padding::Padding::new(objects, options);
         let mut placements: Vec<_> = objects
             .iter()
@@ -109,6 +110,9 @@ impl Image {
                     section_order[class][usize::from(section.kind == NOBITS)].push((oid, sid));
                 }
             }
+        }
+        if let Some(bounds) = bounds {
+            bounds.group(&mut section_order, live)?;
         }
         let header_slots = 4
             + usize::from(unwind.is_some())

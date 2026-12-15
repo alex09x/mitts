@@ -59,6 +59,10 @@ pub(super) fn fingerprint(options: &Options, files: &[Proof]) -> Option<[u8; 32]
         &mut hasher,
         options.interpreter.as_deref().unwrap_or_default(),
     );
+    if let Some((new_dtags, path)) = &options.inputs.runtime_path {
+        field(&mut hasher, if *new_dtags { b"RUNPATH" } else { b"RPATH" });
+        field(&mut hasher, path);
+    }
     if let Some(shared) = &options.shared {
         field(&mut hasher, shared.soname.as_deref().unwrap_or_default());
         field(

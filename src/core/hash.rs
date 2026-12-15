@@ -52,7 +52,14 @@ impl Sha256 {
     }
 
     /// Computes the hex-encoded SHA-256 digest of a reader in 64KB chunks.
-    pub fn digest_reader<R: Read>(mut reader: R) -> Result<String> {
+    pub fn digest_reader<R: Read>(reader: R) -> Result<String> {
+        Self::digest_inspecting(reader, |_| {})
+    }
+
+    pub(crate) fn digest_inspecting(
+        mut reader: impl Read,
+        mut inspect: impl FnMut(&[u8]),
+    ) -> Result<String> {
         let mut hasher = Self::new();
         let mut buffer = [0u8; 65536];
         loop {
@@ -63,6 +70,7 @@ impl Sha256 {
                 break;
             }
             hasher.update(&buffer[..bytes_read]);
+            inspect(&buffer[..bytes_read]);
         }
         Ok(bytes_to_hex(&hasher.finalize()))
     }
