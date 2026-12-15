@@ -143,13 +143,10 @@ fn publish(
                 !spelling.is_empty() && memchr::memmem::find(&data, spelling.as_bytes()).is_none()
             );
         }
-        remote.create(&format!("cas/{}", o.cas_hash), &data)?;
+        remote.create("cas", &o.cas_hash, &data)?;
     }
     let id = Sha256::digest(e.action_key.as_bytes());
-    remote.create(
-        &format!("actions/{id}"),
-        &serde_json::to_vec(&(&id, &e.outputs))?,
-    )
+    remote.create("actions", &id, &serde_json::to_vec(&(&id, &e.outputs))?)
 }
 
 fn restore(
@@ -161,7 +158,7 @@ fn restore(
         return Ok(None);
     };
     let id = Sha256::digest(key.as_bytes());
-    let Some(record) = remote.get(&format!("actions/{id}"), 16384)? else {
+    let Some(record) = remote.get("actions", &id, 16384)? else {
         return Ok(None);
     };
     let (stored, outputs): (String, Vec<CachedOutput>) = serde_json::from_slice(&record)?;
@@ -172,7 +169,7 @@ fn restore(
         {
             continue;
         }
-        let Some(data) = remote.get(&format!("cas/{}", o.cas_hash), o.file_size)? else {
+        let Some(data) = remote.get("cas", &o.cas_hash, o.file_size)? else {
             return Ok(None);
         };
         ensure!(data.len() as u64 == o.file_size && Sha256::digest(&data) == o.cas_hash);

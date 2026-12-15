@@ -26,9 +26,13 @@ Use `read-only` on a consumer and `write-only` on a producer, or `read-write` fo
 The first implementation shares small leaf Rust libraries with immutable sources. It skips workspace packages, build scripts, extra Rust flags and outputs outside its supported rlib and metadata set. Each file is limited to 64 MiB. For a cache miss, the client looks up an action under the configured prefix (default `mitts`).
 
 ```text
-<prefix>/v1/<target>/<compiler-version-hash>/actions/<action-key-hash>
-<prefix>/v1/<target>/<compiler-version-hash>/cas/<sha256>
+<prefix>/v2/<target>/<compiler-version-hash>/actions/aa/bb/cc/<action-key-hash>
+<prefix>/v2/<target>/<compiler-version-hash>/cas/aa/bb/cc/<sha256>
 ```
+
+Each object uses the first six hex digits of its own hash in three pairs. For example, a blob whose SHA-256 starts with `0012ef` goes under `cas/00/12/ef/`. The filename keeps all 64 digits. Mitts computes the key directly without listing directories or creating empty prefixes.
+
+Use the same layout on readers and writers. The v2 client leaves flat v1 objects untouched and skips them on lookup. After upgrading, a writer needs to populate v2 on a local cache miss. Keep any v1 expiration rules until you retire the old data.
 
 The writer uploads blobs before the action record and uses conditional PUT. The reader checks lengths and hashes before publishing a local action. A missing blob or an unavailable bucket causes local compilation. A corrupt existing object may require the bucket owner to remove it. Conditional writes cannot repair an existing object under the same key.
 
@@ -56,13 +60,13 @@ Each target and compiler has its own namespace. This isolation can duplicate the
   "Rules": [
     {
       "ID": "mitts-actions",
-      "Filter": {"Prefix": "pilot/team/v1/x86_64-unknown-linux-gnu/COMPILER_HASH/actions/"},
+      "Filter": {"Prefix": "pilot/team/v2/x86_64-unknown-linux-gnu/COMPILER_HASH/actions/"},
       "Status": "Enabled",
       "Expiration": {"Days": 30}
     },
     {
       "ID": "mitts-blobs",
-      "Filter": {"Prefix": "pilot/team/v1/x86_64-unknown-linux-gnu/COMPILER_HASH/cas/"},
+      "Filter": {"Prefix": "pilot/team/v2/x86_64-unknown-linux-gnu/COMPILER_HASH/cas/"},
       "Status": "Enabled",
       "Expiration": {"Days": 60}
     },

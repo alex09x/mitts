@@ -32,8 +32,19 @@ fn reply(mut stream: TcpStream, missing: bool) -> bool {
         .split('?')
         .next()
         .unwrap();
-    let is_blob = path.contains("/cas/");
-    let (status, body) = if let Some((_, id)) = path.split_once("/actions/") {
+    let suffix = path.strip_prefix("/test/mitts/v2/").unwrap();
+    let parts: Vec<_> = suffix.split('/').collect();
+    let [target, compiler, kind, first, second, third, id] = parts.as_slice() else {
+        panic!("unexpected S3 path: {path}");
+    };
+    assert_eq!(compiler.len(), 64);
+    assert!(!target.is_empty());
+    assert_eq!(id.len(), 64);
+    assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!([*first, *second, *third], [&id[..2], &id[2..4], &id[4..6]]);
+    assert!(matches!(*kind, "cas" | "actions"));
+    let is_blob = *kind == "cas";
+    let (status, body) = if !is_blob {
         ("200 OK",serde_json::json!([id,[{"relative_path":"libitoa.rlib","cas_hash":"0".repeat(64),"file_size":4,"executable":false}]]).to_string())
     } else if missing {
         ("404 Not Found", String::new())
@@ -86,6 +97,7 @@ fn fallback(missing: bool) {
         .env("MITTS_S3_MODE", "read-only")
         .env("MITTS_S3_REGION", "us-east-1")
         .env("MITTS_S3_BUCKET", "test")
+        .env("MITTS_S3_PREFIX", "mitts")
         .env("MITTS_S3_ENDPOINT", format!("http://{addr}"))
         .env("AWS_ACCESS_KEY_ID", "fixture")
         .env("AWS_SECRET_ACCESS_KEY", "fixture")

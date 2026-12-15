@@ -25,6 +25,21 @@ fn valid(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
+// Use the same three byte prefixes for GET and PUT. The full digest is the leaf.
+fn object_key(kind: &str, hash: &str) -> Result<String> {
+    ensure!(matches!(kind, "actions" | "cas"), "invalid S3 object kind");
+    ensure!(
+        hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid S3 digest"
+    );
+    Ok(format!(
+        "{kind}/{}/{}/{}/{hash}",
+        &hash[..2],
+        &hash[2..4],
+        &hash[4..6]
+    ))
+}
+
 impl Store {
     pub fn configured(target: &str, compiler: &str, write: bool) -> Result<Option<Self>> {
         let mode = env::var("MITTS_S3_MODE").unwrap_or_default();
@@ -68,12 +83,12 @@ impl Store {
             bucket: Bucket::new(endpoint, style, bucket, region)?,
             credentials,
             http: agent(env::var_os("MITTS_S3_CA_BUNDLE").as_deref())?,
-            prefix: format!("{root}/v1/{target}/{compiler}"),
+            prefix: format!("{root}/v2/{target}/{compiler}"),
         }))
     }
 
-    pub fn get(&self, key: &str, limit: u64) -> Result<Option<Vec<u8>>> {
-        let path = format!("{}/{key}", self.prefix);
+    pub fn get(&self, kind: &str, hash: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+        let path = format!("{}/{}", self.prefix, object_key(kind, hash)?);
         let signed = self
             .bucket
             .get_object(Some(&self.credentials), &path)
@@ -93,8 +108,8 @@ impl Store {
         Ok(Some(data))
     }
 
-    pub fn create(&self, key: &str, bytes: &[u8]) -> Result<()> {
-        let path = format!("{}/{key}", self.prefix);
+    pub fn create(&self, kind: &str, hash: &str, bytes: &[u8]) -> Result<()> {
+        let path = format!("{}/{}", self.prefix, object_key(kind, hash)?);
         let signed = self
             .bucket
             .put_object(Some(&self.credentials), &path)
@@ -150,6 +165,19 @@ mod tests {
     use std::net::TcpListener;
 
     #[test]
+    fn three_levels_preserve_the_entire_digest() {
+        let hash = format!("0012ef{}", "a".repeat(58));
+        for kind in ["actions", "cas"] {
+            assert_eq!(
+                object_key(kind, &hash).unwrap(),
+                format!("{kind}/00/12/ef/{hash}")
+            );
+        }
+        assert!(object_key("cas", "0012").is_err());
+        assert!(object_key("actions", &"é".repeat(32)).is_err());
+    }
+
+    #[test]
     fn retry_conflict_then_accept_existing_key() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
@@ -166,6 +194,10 @@ mod tests {
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();
                 let mut request = BufReader::new(&stream);
+                let mut start = String::new();
+                request.read_line(&mut start).unwrap();
+                let expected = format!("PUT /cache/pilot/cas/ab/ab/ab/{}?", "ab".repeat(32));
+                assert!(start.starts_with(&expected));
                 let mut conditional = false;
                 loop {
                     let mut line = String::new();
@@ -186,7 +218,7 @@ mod tests {
                 .unwrap();
             }
         });
-        store.create("cas/fixed", b"test").unwrap();
+        store.create("cas", &"ab".repeat(32), b"test").unwrap();
         server.join().unwrap();
     }
 }
