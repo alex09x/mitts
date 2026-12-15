@@ -144,15 +144,48 @@ pub fn resolve_extern_crates_with_target(
                 // distinguishes a git dependency from a registry one.
                 let git = dep_source
                     .and_then(|s| s.strip_prefix("git+"))
-                    .map(|source| git_aliases(&pkg_toml, pkg_name_only, dep_version, source));
+                    .map(|source| {
+                        (
+                            source,
+                            git_aliases(&pkg_toml, pkg_name_only, dep_version, source),
+                        )
+                    });
+                let patched = git.as_ref().is_some_and(|(source, explicit)| {
+                    if explicit.is_empty() {
+                        return true;
+                    }
+                    let Some(root) = unit.workspace_root.as_ref() else {
+                        return false;
+                    };
+                    let Ok(ws) = CargoToml::from_file(&root.join("Cargo.toml")) else {
+                        return false;
+                    };
+                    ws.patch.into_iter().any(|(index, dependencies)| {
+                        matches!(
+                            index.as_str(),
+                            "crates-io" | "https://github.com/rust-lang/crates.io-index"
+                        ) && !git_aliases(
+                            &CargoToml {
+                                dependencies,
+                                ..Default::default()
+                            },
+                            pkg_name_only,
+                            dep_version,
+                            source,
+                        )
+                        .is_empty()
+                    })
+                });
                 for (alias, ver_req) in alias_list {
-                    if let Some(explicit) = &git {
-                        if !explicit.is_empty() {
-                            if explicit.contains(alias.as_str()) {
-                                matched_aliases.push(alias.clone());
-                            }
-                            continue;
-                        }
+                    if git
+                        .as_ref()
+                        .is_some_and(|(_, explicit)| explicit.contains(alias.as_str()))
+                    {
+                        matched_aliases.push(alias.clone());
+                        continue;
+                    }
+                    if git.is_some() && !patched {
+                        continue;
                     }
                     let ver_matches = match (ver_req, dep_version) {
                         (Some(req_str), Some(ver_str)) => {
@@ -183,7 +216,7 @@ pub fn resolve_extern_crates_with_target(
                                 if d.path.is_some() || d.git.is_some() {
                                     false
                                 } else {
-                                    git.is_some()
+                                    patched
                                         || src.starts_with("registry+")
                                         || src.starts_with("sparse+")
                                 }
@@ -340,7 +373,11 @@ fn git_aliases<'a>(
                 (_, _, Some(r)) => format!("rev={r}"),
                 _ => String::new(),
             };
-            (query == wanted).then_some(alias.as_str())
+            let decoded = url::form_urlencoded::parse(query.as_bytes())
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("&");
+            (query == wanted || decoded == wanted).then_some(alias.as_str())
         })
         .collect()
 }

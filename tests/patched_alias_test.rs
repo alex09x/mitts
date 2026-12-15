@@ -40,6 +40,39 @@ term_29=["dep:term_29"]
 }
 
 #[test]
+fn git_selector_and_patched_alias_can_name_the_same_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    let deps = r#"[package]
+name="terminal"
+version="0.1.0"
+[dependencies]
+registry_term={package="term",version="0.29"}
+git_term={package="term",git="https://example.org/term",branch="feature/foo"}
+"#;
+    let id = "term@0.29.0 (git+https://example.org/term?branch=feature%2Ffoo#abc)::lib:term";
+    let unit = PlannedCompilationUnit {
+        manifest_path: manifest.clone(),
+        workspace_root: Some(dir.path().to_path_buf()),
+        dependencies: vec![id.into()],
+        ..Default::default()
+    };
+    let artifacts = HashMap::from([(id.into(), dir.path().join("libterm.rmeta"))]);
+    let aliases = || {
+        let mut names: Vec<_> = resolve_extern_crates(&unit, &artifacts)
+            .into_iter()
+            .map(|e| e.0)
+            .collect();
+        names.sort();
+        names
+    };
+    std::fs::write(&manifest, deps).unwrap();
+    assert_eq!(aliases(), ["git_term"]);
+    std::fs::write(&manifest,format!("{deps}\n[patch.crates-io]\nterm={{git='https://example.org/term',branch='feature/foo'}}\n")).unwrap();
+    assert_eq!(aliases(), ["git_term", "registry_term"]);
+}
+
+#[test]
 fn explicit_git_and_registry_aliases_stay_separate() {
     let dir = tempfile::tempdir().unwrap();
     let manifest = dir.path().join("Cargo.toml");

@@ -68,7 +68,7 @@ struct Request<'a> {
 impl<'a> Inputs<'a> {
     pub(crate) fn define_bounds(&mut self) -> crate::Result<Bounds> {
         let mut requests = BTreeMap::<&[u8], Request>::new();
-        for name in self.requirements.pending_names().map(|n| n.bytes) {
+        for name in self.requirements.unresolved_names() {
             let (section, stop) = if let Some(s) = name.strip_prefix(b"__start_") {
                 (s, false)
             } else if let Some(s) = name.strip_prefix(b"__stop_") {
@@ -129,7 +129,7 @@ impl<'a> Inputs<'a> {
                     value,
                     size: 0,
                     binding: 1,
-                    visibility: 2,
+                    visibility: 3, // STV_PROTECTED: visible to consumers but not preemptible
                     kind: 0,
                 });
                 self.requirements.define(name, oid, index, true);
