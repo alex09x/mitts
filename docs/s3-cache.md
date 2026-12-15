@@ -34,6 +34,50 @@ The writer uploads blobs before the action record and uses conditional PUT. The 
 
 The owner sets expiration on the bucket. Start with a short lifetime for the disposable test prefix. Expiration is based on object age, not read frequency. An object referenced by a newer action can expire first. Check actual reclamation and old versions on your storage provider. Mitts does not set quotas or delete remote objects.
 
+## Bucket policy and retention
+
+Use a private bucket. The following example is an identity policy for trusted CI on one prefix. For a developer role, grant only `s3:GetObject`. Give untrusted jobs neither role. Review any other policies attached to those identities before relying on this restriction.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": ["s3:GetObject", "s3:PutObject"],
+    "Resource": "arn:aws:s3:::example-build-cache/pilot/team/*"
+  }]
+}
+```
+
+Each target and compiler has its own namespace. This isolation can duplicate the same bytes under separate prefixes. Existing S3 Lifecycle rules match literal prefixes. For the example below, replace `COMPILER_HASH` with the actual directory name and repeat for other targets and compilers. Merge the rules with any existing bucket policy for expiration. Replacing the entire Lifecycle configuration can remove unrelated rules.
+
+```json
+{
+  "Rules": [
+    {
+      "ID": "mitts-actions",
+      "Filter": {"Prefix": "pilot/team/v1/x86_64-unknown-linux-gnu/COMPILER_HASH/actions/"},
+      "Status": "Enabled",
+      "Expiration": {"Days": 30}
+    },
+    {
+      "ID": "mitts-blobs",
+      "Filter": {"Prefix": "pilot/team/v1/x86_64-unknown-linux-gnu/COMPILER_HASH/cas/"},
+      "Status": "Enabled",
+      "Expiration": {"Days": 60}
+    },
+    {
+      "ID": "mitts-incomplete",
+      "Filter": {"Prefix": "pilot/team/"},
+      "Status": "Enabled",
+      "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}
+    }
+  ]
+}
+```
+
+The client uses single PUT requests. The multipart rule is optional for buckets with other upload tools. On versioned buckets, configure noncurrent version expiration separately or old objects will continue using space. Check the provider's support for each rule. For a self-hosted endpoint, set a storage quota on its backing volume. The client has no remote garbage collector. A future collector would need to protect uploads in flight and objects referenced by other actions and preview deletions before applying them.
+
 ## Reproduce the two-host check
 
 Use the same revision, Rust toolchain and compilation settings on two Linux x86-64 machines. Pick a fresh, shared prefix. Supply separate credentials for the two roles. Run this on the writer first, then on the reader with `MITTS_S3_TEST_ROLE=reader`. Use a fresh temporary test cache on each host.
