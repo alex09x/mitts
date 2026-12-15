@@ -73,7 +73,7 @@ fn restores_registry_library_into_empty_store() {
     let local = build("read-only", "b", "target-c", &["--offline"]);
     assert!(!local.contains("[mitts::compile] • itoa"), "{local}");
     let objects = dir.join("b/cas/objects");
-    for entry in std::fs::read_dir(&objects).unwrap() {
+    for entry in mitts::core::cache_layout::entries(&objects).unwrap() {
         let path = entry.unwrap().path();
         if path.is_file() {
             let bytes = std::fs::read(&path).unwrap();
@@ -84,7 +84,7 @@ fn restores_registry_library_into_empty_store() {
     let repaired = build("read-only", "b", "target-repair", &[]);
     assert!(repaired.contains("[mitts::s3] imported itoa"), "{repaired}");
     assert!(!repaired.contains("[mitts::compile] • itoa"), "{repaired}");
-    let object = std::fs::read_dir(&objects)
+    let object = mitts::core::cache_layout::entries(&objects)
         .unwrap()
         .next()
         .unwrap()

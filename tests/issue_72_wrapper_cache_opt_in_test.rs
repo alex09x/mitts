@@ -183,7 +183,7 @@ fn issue_72_default_without_opt_in_stays_uncached_and_warns() {
         assert_eq!(ws.take_logged_lines().len(), 2, "run {run}");
     }
 
-    let shared_objects = fs::read_dir(ws.cache.join("cas/objects"))
+    let shared_objects = mitts::core::cache_layout::entries(ws.cache.join("cas/objects"))
         .map(|entries| entries.flatten().count())
         .unwrap_or(0);
     assert_eq!(shared_objects, 0);

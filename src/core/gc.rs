@@ -74,7 +74,7 @@ impl<'a> CacheGc<'a> {
     }
 
     fn active_locks(&self) -> HashSet<String> {
-        fs::read_dir(self.ac.locks_dir())
+        super::cache_layout::entries(self.ac.locks_dir())
             .into_iter()
             .flatten()
             .flatten()
@@ -124,7 +124,7 @@ impl<'a> CacheGc<'a> {
         }
         let mut objects: Vec<CasObjectMeta> = Vec::new();
         let mut total_bytes: u64 = 0;
-        for entry in fs::read_dir(&objects_dir)
+        for entry in super::cache_layout::entries(&objects_dir)
             .with_context(|| format!("Failed to read CAS objects dir {:?}", objects_dir))?
             .flatten()
         {
@@ -194,7 +194,13 @@ impl<'a> CacheGc<'a> {
             if has_active_lease && other_names(&obj.path) {
                 return None;
             }
-            remove_readonly_file(&obj.path).then_some(obj.size)
+            if !remove_readonly_file(&obj.path) {
+                return None;
+            }
+            if !has_active_lease {
+                super::cache_layout::trim(&objects_dir, &obj.path);
+            }
+            Some(obj.size)
         };
         if let Some(max_age) = opts.max_age {
             for obj in &objects {
@@ -342,7 +348,7 @@ impl<'a> CacheGc<'a> {
         }
 
         if !pruned_hashes.is_empty() {
-            if let Ok(entries) = fs::read_dir(self.ac.root()) {
+            if let Ok(entries) = super::cache_layout::entries(self.ac.root()) {
                 for p in entries.flatten().map(|e| e.path()) {
                     let Some(key) = p
                         .extension()
@@ -358,8 +364,10 @@ impl<'a> CacheGc<'a> {
                                 .iter()
                                 .any(|o| pruned_hashes.contains(&o.cas_hash))
                         })
+                        && fs::remove_file(&p).is_ok()
+                        && !has_active_lease
                     {
-                        let _ = fs::remove_file(&p);
+                        super::cache_layout::trim(self.ac.root(), &p);
                     }
                 }
             }

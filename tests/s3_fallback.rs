@@ -117,7 +117,9 @@ fn fallback(missing: bool) {
         result.status.success() && blobs > 0,
         "requests={blobs} {log}"
     );
-    assert!(!dir.join("cache/cas/objects").join("0".repeat(64)).exists());
+    let objects = dir.join("cache/cas/objects");
+    assert!(!objects.join("00/00/00").join("0".repeat(64)).exists());
+    assert!(!objects.join("0".repeat(64)).exists());
     let run = Command::new(
         dir.join("target/debug")
             .join(format!("hello-rust{}", std::env::consts::EXE_SUFFIX)),

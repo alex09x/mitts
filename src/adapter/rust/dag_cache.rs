@@ -231,12 +231,12 @@ pub fn try_restore_from_cache_with_directives_and_purity(
 
     let safe_eff = crate::core::action_cache::safe_key_file_name(&effective_key);
     let meta_dir = ctx.cas.root().join("metadata");
-    let eff_meta = meta_dir.join(format!("{safe_eff}.toml"));
+    let eff_meta = crate::core::cache_layout::path(&meta_dir, &safe_eff, ".toml");
     let meta_path = if eff_meta.is_file() {
         eff_meta
     } else {
         let safe_act = crate::core::action_cache::safe_key_file_name(action_key);
-        meta_dir.join(format!("{safe_act}.toml"))
+        crate::core::cache_layout::path(&meta_dir, &safe_act, ".toml")
     };
     let pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
     let has_links = pkg_toml.package.as_ref().is_some_and(|p| p.links.is_some());

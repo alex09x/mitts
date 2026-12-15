@@ -371,9 +371,8 @@ pub(crate) fn workspace_hash(ws_root: &Path) -> String {
 }
 
 fn ws_leak_marker(ac_root: &Path, result_key: &str) -> PathBuf {
-    ac_root
-        .join("ws_leak")
-        .join(Sha256::digest(result_key.as_bytes()))
+    let digest = Sha256::digest(result_key.as_bytes());
+    crate::core::cache_layout::path(&ac_root.join("ws_leak"), &digest, "")
 }
 
 /// Records that some checkout produced a path-embedding artifact for the coarse `action_key`.

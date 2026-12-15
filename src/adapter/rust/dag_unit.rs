@@ -187,10 +187,10 @@ pub(crate) fn execute_unit(
 
     let directives = current_directives.unwrap_or_default();
     let meta_dir = ctx.cas.root().join("metadata");
-    let _ = fs::create_dir_all(&meta_dir);
     if let Ok(toml_str) = toml::to_string(&directives) {
         let safe_meta_key = crate::core::action_cache::safe_key_file_name(&effective_action_key);
-        let _ = fs::write(meta_dir.join(format!("{}.toml", safe_meta_key)), toml_str);
+        let path = crate::core::cache_layout::path(&meta_dir, &safe_meta_key, ".toml");
+        let _ = crate::core::cache_layout::prepare(&path).and_then(|_| fs::write(path, toml_str));
     }
     super::dag_unit_build_script::record_completed_directives(
         &unit.unit_id(),

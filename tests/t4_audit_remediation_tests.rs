@@ -127,7 +127,7 @@ fn test_b1_gc_prunes_cas_artifacts_and_preserves_during_active_locks() {
     let mut seen_during_lease = HashSet::new();
     assert!(unique_inode_bytes(&cas_root.join("artifacts"), &mut seen_during_lease) > 0);
     drop(lease_guard);
-    let retained_hash = fs::read_dir(cas_root.join("objects"))
+    let retained_hash = mitts::core::cache_layout::entries(cas_root.join("objects"))
         .unwrap()
         .flatten()
         .find_map(|e| e.file_name().into_string().ok())

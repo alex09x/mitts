@@ -28,16 +28,9 @@ fn valid(value: &str) -> bool {
 // Use the same three byte prefixes for GET and PUT. The full digest is the leaf.
 fn object_key(kind: &str, hash: &str) -> Result<String> {
     ensure!(matches!(kind, "actions" | "cas"), "invalid S3 object kind");
-    ensure!(
-        hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
-        "invalid S3 digest"
-    );
-    Ok(format!(
-        "{kind}/{}/{}/{}/{hash}",
-        &hash[..2],
-        &hash[2..4],
-        &hash[4..6]
-    ))
+    let [a, b, c] =
+        super::cache_layout::levels(hash).ok_or_else(|| anyhow!("invalid S3 digest"))?;
+    Ok(format!("{kind}/{a}/{b}/{c}/{hash}"))
 }
 
 impl Store {

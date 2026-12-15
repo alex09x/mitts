@@ -261,7 +261,7 @@ fn a_build_that_hits_the_cache_marks_its_objects_used() {
         );
     };
     build("t1");
-    let objects: Vec<_> = fs::read_dir(cache.join("cas/objects"))
+    let objects: Vec<_> = mitts::core::cache_layout::entries(cache.join("cas/objects"))
         .unwrap()
         .flatten()
         .map(|e| e.path())
@@ -457,7 +457,7 @@ fn a_hit_from_a_second_checkout_records_its_project() {
     build("one");
     build("two");
     let ac = ActionCache::new(cache.join("ac")).unwrap();
-    let bin = fs::read_dir(ac.root())
+    let bin = mitts::core::cache_layout::entries(ac.root())
         .unwrap()
         .flatten()
         .filter_map(|e| {

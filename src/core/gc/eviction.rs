@@ -22,7 +22,6 @@
 
 use crate::core::action_cache::{ActionCache, ActionCacheEntry};
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Objects used more recently than this are kept while a build holds the cache.
@@ -50,7 +49,11 @@ pub fn superseded_executables(
 ) -> HashSet<String> {
     let mut entries: Vec<ActionCacheEntry> = Vec::new();
     let mut unscoped: HashSet<String> = HashSet::new();
-    for dir_entry in fs::read_dir(ac.root()).into_iter().flatten().flatten() {
+    for dir_entry in crate::core::cache_layout::entries(ac.root())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         let path = dir_entry.path();
         let Some(key) = path
             .extension()

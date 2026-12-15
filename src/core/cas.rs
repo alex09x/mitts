@@ -124,7 +124,7 @@ impl ContentAddressedStore {
 
     /// Returns the absolute path where an object with the given SHA-256 hash would reside.
     pub fn object_path(&self, hash: &str) -> PathBuf {
-        self.objects_dir.join(hash)
+        super::cache_layout::path(&self.objects_dir, hash, "")
     }
 
     /// Checks if an object exists in the store.
@@ -179,7 +179,7 @@ impl ContentAddressedStore {
             .join(format!("{}.{}.{}.tmp", hash, pid, counter));
 
         let _ = fs::create_dir_all(&self.tmp_dir);
-        let _ = fs::create_dir_all(&self.objects_dir);
+        super::cache_layout::prepare(&dest_path)?;
 
         reflink_or_copy(source_path, &tmp_file_path, false)
             .with_context(|| format!("Failed to stage file to {:?}", tmp_file_path))?;
@@ -229,6 +229,7 @@ impl ContentAddressedStore {
             .tmp_dir
             .join(format!("{}.{}.{}.tmp", hash, pid, counter));
 
+        super::cache_layout::prepare(&dest_path)?;
         fs::write(&tmp_file_path, bytes)
             .with_context(|| format!("Failed to write bytes to {:?}", tmp_file_path))?;
 
