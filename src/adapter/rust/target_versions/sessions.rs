@@ -19,12 +19,13 @@
 use super::super::compiler_args::incremental::is_session_unit;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::SystemTime;
 
 /// The session directories under a root and their modification times, before a build.
 type Sessions = BTreeMap<String, Option<SystemTime>>;
-pub(super) type Snapshot = BTreeMap<PathBuf, Sessions>;
+// The root may be canonicalized between snapshot and cleanup.
+pub(super) type Snapshot = BTreeMap<std::ffi::OsString, Sessions>;
 
 /// The crate a session directory belongs to: `vb` for `vb-0jp4m9j6la1j3`.
 fn crate_of(dir_name: &str) -> Option<&str> {
@@ -46,7 +47,7 @@ pub(super) fn snapshot(root: &Path) -> Snapshot {
         .flatten()
         .flatten()
         .filter(is_session_unit)
-        .map(|unit| (unit.path(), unit_sessions(&unit.path())))
+        .map(|unit| (unit.file_name(), unit_sessions(&unit.path())))
         .collect()
 }
 
@@ -68,7 +69,10 @@ fn unit_sessions(root: &Path) -> Sessions {
 pub(super) fn prune(root: &Path, before: &Snapshot) -> u64 {
     snapshot(root)
         .into_iter()
-        .filter_map(|(unit, now)| before.get(&unit).map(|old| prune_unit(&unit, old, &now)))
+        .filter_map(|(unit, now)| {
+            let old = before.get(&unit)?;
+            Some(prune_unit(&root.join(unit), old, &now))
+        })
         .sum()
 }
 
@@ -107,7 +111,9 @@ mod tests {
         session(root, "app-0older");
         let other = dir.path().join("ufedcba9876543210");
         session(&other, "app-0x");
-        let before = snapshot(dir.path());
+        // The target lock resolves the root before cleanup, after the snapshot.
+        fs::create_dir(dir.path().join("alias")).unwrap();
+        let before = snapshot(&dir.path().join("alias/.."));
         session(root, "app-0new");
         let freed = prune(dir.path(), &before);
 
