@@ -53,7 +53,7 @@ pub fn resolve_extern_crates_for_build_script(
     if build_dep_names.is_empty() {
         return Vec::new();
     }
-    resolve_extern_crates_with_target(unit, completed, true)
+    resolve_for_platform(unit, completed, true, None, true)
         .into_iter()
         .filter(|(name, _)| build_dep_names.contains(name))
         .collect()
@@ -64,7 +64,42 @@ pub fn resolve_extern_crates_with_target(
     completed: &HashMap<String, PathBuf>,
     for_host: bool,
 ) -> Vec<(String, PathBuf)> {
-    let pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
+    resolve_for_platform(unit, completed, for_host, None, false)
+}
+
+pub(crate) fn resolve_for_platform(
+    unit: &PlannedCompilationUnit,
+    completed: &HashMap<String, PathBuf>,
+    for_host: bool,
+    target: Option<&str>,
+    build_script: bool,
+) -> Vec<(String, PathBuf)> {
+    let mut pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
+    if !pkg_toml.target.is_empty() {
+        let start = unit
+            .workspace_root
+            .as_deref()
+            .unwrap_or(std::path::Path::new("."));
+        pkg_toml.target.retain(|spec, _| {
+            !super::target_filter::is_target_cfg_incompatible_with_target(
+                spec, for_host, target, start,
+            )
+            .unwrap_or(false)
+        });
+    }
+    if build_script {
+        pkg_toml.dependencies.clear();
+        pkg_toml.dev_dependencies.clear();
+        for spec in pkg_toml.target.values_mut() {
+            spec.dependencies.clear();
+            spec.dev_dependencies.clear();
+        }
+    } else {
+        pkg_toml.build_dependencies.clear();
+        for spec in pkg_toml.target.values_mut() {
+            spec.build_dependencies.clear();
+        }
+    }
     let aliases = pkg_toml.dependency_aliases();
 
     let mut extern_crates = Vec::new();

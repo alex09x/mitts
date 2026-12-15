@@ -170,7 +170,7 @@ fn target_path_and_registry_are_not_interchangeable() {
         ("path='local'", "version='0.29'", &a, &b),
         ("version='0.29'", "path='local'", &b, &a),
     ] {
-        std::fs::write(&manifest,format!("[package]\nname='terminal'\nversion='0.1.0'\n[dependencies]\nterm={{{direct}}}\n[target.'cfg(unix)'.dependencies]\nother={{package='term',{other}}}\n")).unwrap();
+        std::fs::write(&manifest,format!("[package]\nname='terminal'\nversion='0.1.0'\n[dependencies]\nterm={{{direct}}}\n[target.'cfg(any(unix,windows))'.dependencies]\nother={{package='term',{other}}}\n[target.'cfg(not(any(unix,windows)))'.dependencies]\nother={{package='term',{direct}}}\n")).unwrap();
         for ids in [[local, registry], [registry, local]] {
             let unit = PlannedCompilationUnit {
                 manifest_path: manifest.clone(),
@@ -248,7 +248,7 @@ version="0.1.0"
 [dependencies]
 term_28={package="term",version="0.28"}
 term_29={package="term",version="0.29"}
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(any(unix,windows))'.dependencies]
 term={git="https://example.org/term",version="0.28"}
 [patch.crates-io]
 term={git="https://example.org/patched"}
