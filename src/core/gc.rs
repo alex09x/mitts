@@ -110,6 +110,8 @@ impl<'a> CacheGc<'a> {
         }
         let gc_lock = FileLock::try_acquire_exclusive(&self.gc_lock_path())?;
         let has_active_lease = gc_lock.is_none();
+        let pending = self.cas.root().join(".pending-shard-cleanup");
+        let reclaim = !has_active_lease && pending.is_file();
         let active_keys = self.active_locks();
         let protected_hashes = self.active_cas_hashes(&active_keys);
         struct CasObjectMeta {
@@ -124,7 +126,7 @@ impl<'a> CacheGc<'a> {
         }
         let mut objects: Vec<CasObjectMeta> = Vec::new();
         let mut total_bytes: u64 = 0;
-        for entry in super::cache_layout::entries(&objects_dir)
+        for entry in super::cache_layout::scan(&objects_dir, reclaim)
             .with_context(|| format!("Failed to read CAS objects dir {:?}", objects_dir))?
             .flatten()
         {
@@ -347,9 +349,15 @@ impl<'a> CacheGc<'a> {
             }
         }
 
-        if !pruned_hashes.is_empty() {
-            if let Ok(entries) = super::cache_layout::entries(self.ac.root()) {
+        if has_active_lease && !pruned_hashes.is_empty() {
+            let _ = fs::File::create_new(&pending);
+        }
+        if reclaim || !pruned_hashes.is_empty() {
+            if let Ok(entries) = super::cache_layout::scan(self.ac.root(), reclaim) {
                 for p in entries.flatten().map(|e| e.path()) {
+                    if pruned_hashes.is_empty() {
+                        continue;
+                    }
                     let Some(key) = p
                         .extension()
                         .is_some_and(|e| e == "json")
@@ -358,17 +366,20 @@ impl<'a> CacheGc<'a> {
                     else {
                         continue;
                     };
-                    if !active_keys.contains(key)
-                        && self.ac.get(key).ok().flatten().is_some_and(|e| {
-                            e.outputs
-                                .iter()
-                                .any(|o| pruned_hashes.contains(&o.cas_hash))
-                        })
-                        && fs::remove_file(&p).is_ok()
-                        && !has_active_lease
-                    {
+                    if active_keys.contains(key) {
+                        continue;
+                    }
+                    let evicted = self.ac.get(key).ok().flatten().is_some_and(|e| {
+                        e.outputs
+                            .iter()
+                            .any(|o| pruned_hashes.contains(&o.cas_hash))
+                    });
+                    if evicted && fs::remove_file(&p).is_ok() && !has_active_lease {
                         super::cache_layout::trim(self.ac.root(), &p);
                     }
+                }
+                if reclaim {
+                    let _ = fs::remove_file(&pending);
                 }
             }
         }

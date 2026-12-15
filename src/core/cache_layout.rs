@@ -64,11 +64,28 @@ pub(crate) fn trim(root: &Path, file: &Path) {
 pub fn entries(
     root: impl AsRef<Path>,
 ) -> io::Result<impl Iterator<Item = io::Result<fs::DirEntry>>> {
-    let mut stack = vec![fs::read_dir(root)?];
+    scan(root.as_ref(), false)
+}
+
+/// Only an exclusive GC may reclaim empty directories left by an earlier
+/// eviction under a build lease. Check them during the scan, closing each
+/// directory before removing it. A child that still exists keeps its parent.
+pub(crate) fn scan(
+    root: &Path,
+    reclaim: bool,
+) -> io::Result<impl Iterator<Item = io::Result<fs::DirEntry>>> {
+    let mut stack = vec![(fs::read_dir(root)?, false)];
+    let mut current = root.to_owned();
     let mut prefix = String::with_capacity(6);
     Ok(std::iter::from_fn(move || loop {
-        let Some(next) = stack.last_mut()?.next() else {
-            stack.pop();
+        let Some(next) = stack.last_mut()?.0.next() else {
+            let (dir, occupied) = stack.pop()?;
+            drop(dir);
+            let parent = stack.last_mut()?;
+            if reclaim {
+                parent.1 |= occupied || fs::remove_dir(&current).is_err();
+                current.pop();
+            }
             prefix.truncate(prefix.len().saturating_sub(2));
             continue;
         };
@@ -85,6 +102,7 @@ pub fn entries(
             continue;
         };
         if ty.is_file() {
+            stack.last_mut()?.1 = true;
             let stem = s.split('.').next().unwrap_or_default();
             if prefix.is_empty()
                 || (prefix.len() == 6 && stem.starts_with(&prefix) && levels(stem).is_some())
@@ -98,7 +116,10 @@ pub fn entries(
         {
             match fs::read_dir(entry.path()) {
                 Ok(dir) => {
-                    stack.push(dir);
+                    if reclaim {
+                        current.push(s);
+                    }
+                    stack.push((dir, false));
                     prefix.push_str(s);
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
