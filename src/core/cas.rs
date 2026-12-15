@@ -145,7 +145,18 @@ impl ContentAddressedStore {
     /// Atomically stores a file into the CAS, marking it read-only (`0o444`).
     /// Returns the SHA-256 hash and file size in bytes.
     pub fn store_file(&self, source_path: &Path) -> Result<(String, u64)> {
-        let hash = Sha256::digest_file(source_path)
+        self.store_inspecting(source_path, |_| {})
+    }
+
+    /// Inspect exactly the bytes hashed for publication, including on an existing-object hit.
+    pub(crate) fn store_inspecting(
+        &self,
+        source_path: &Path,
+        inspect: impl FnMut(&[u8]),
+    ) -> Result<(String, u64)> {
+        let file = fs::File::open(source_path)
+            .with_context(|| format!("Failed to open artifact {}", source_path.display()))?;
+        let hash = Sha256::digest_inspecting(file, inspect)
             .with_context(|| format!("Failed to compute SHA-256 for {:?}", source_path))?;
         let metadata = fs::metadata(source_path)
             .with_context(|| format!("Failed to read metadata for {:?}", source_path))?;
