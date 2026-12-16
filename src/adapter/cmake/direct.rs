@@ -194,7 +194,13 @@ pub(super) fn record(
         .ok()
 }
 
-pub(super) fn lookup(shared: &Shared<'_>, edge: &Edge) -> Option<Probe> {
+pub(super) struct Verified {
+    pub probe: Probe,
+    pub inputs: Vec<(String, String)>,
+    pub key: String,
+}
+
+pub(super) fn lookup(shared: &Shared<'_>, edge: &Edge) -> Option<Verified> {
     if !super::trace::enabled() {
         return None;
     }
@@ -225,7 +231,11 @@ pub(super) fn lookup(shared: &Shared<'_>, edge: &Edge) -> Option<Probe> {
         if probe.stable(shared.build_dir, &inputs)
             && roots.key(shared, &probe, &inputs, edge)? == record.result_key
         {
-            return Some(probe);
+            return Some(Verified {
+                probe,
+                inputs,
+                key: record.result_key.clone(),
+            });
         }
     }
     None

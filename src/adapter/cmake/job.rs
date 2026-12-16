@@ -124,10 +124,12 @@ fn cached_edge(
             && direct.as_ref().is_none_or(|p| {
                 r.preprocessed
                     .as_ref()
-                    .is_some_and(|proof| proof.text == p.text)
+                    .is_some_and(|proof| proof.text == p.probe.text && r.discovered == p.inputs)
             })
     }) {
-        let key_now = if plan.kind == Kind::Compile {
+        let key_now = if direct.is_some() {
+            Some(cache::key_from(base, &record.discovered))
+        } else if plan.kind == Kind::Compile {
             cache::still_matches(&record.discovered, dir, shared.hasher)
                 .then(|| cache::key_from(base, &record.discovered))
         } else {
@@ -157,7 +159,13 @@ fn cached_edge(
         }
     }
     if let Some(verified) = direct {
-        if let Some((record, log)) = super::portable::restore(shared, edge, &verified, base) {
+        if let Some((record, log)) = super::portable::restore(
+            shared,
+            edge,
+            &verified.probe,
+            base,
+            Some((verified.key, verified.inputs)),
+        ) {
             return done(Outcome::Direct, Some(record), log);
         }
     }
@@ -172,7 +180,14 @@ fn cached_edge(
             // previous depfile is valid because the input paths are identical.
             if portable.is_some() {
                 if let Some(proof) = &updated.preprocessed {
-                    super::portable::publish(shared, edge, probe, proof, "", &updated.discovered);
+                    super::portable::publish(
+                        shared,
+                        edge,
+                        probe,
+                        Some(proof),
+                        "",
+                        &updated.discovered,
+                    );
                 }
             } else if let (Some(store), Some(key)) = (shared.store, updated.key.as_deref()) {
                 if let Err(error) =
@@ -185,7 +200,7 @@ fn cached_edge(
         }
     }
     if let Some(probe) = &probe {
-        if let Some((record, log)) = super::portable::restore(shared, edge, probe, base) {
+        if let Some((record, log)) = super::portable::restore(shared, edge, probe, base, None) {
             if let Some(roots) = &shared.roots {
                 if let Some(key) = roots.key(shared, probe, &record.discovered, edge) {
                     super::direct::record(shared, edge, probe, &record.discovered, &key);
@@ -222,12 +237,12 @@ fn cached_edge(
     let mut preprocessed = probe
         .as_ref()
         .filter(|p| log.is_empty() || p.portable.is_some())
-        .and_then(|p| p.remember(dir, edge, &hashed));
+        .and_then(|p| {
+            super::portable::publish(shared, edge, p, None, &log, &hashed)
+                .or_else(|| p.remember(dir, edge, &hashed))
+        });
     if let Some(proof) = &mut preprocessed {
         proof.diagnostics = !log.is_empty();
-    }
-    if let (Some(probe), Some(proof)) = (&probe, &preprocessed) {
-        super::portable::publish(shared, edge, probe, proof, &log, &hashed);
     }
     let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
         preprocessed,

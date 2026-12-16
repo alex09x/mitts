@@ -5,8 +5,39 @@
 // Project: https://github.com/alex09x/mitts
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use crate::core::cas::ContentAddressedStore;
+use crate::core::hash::Sha256;
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
+use std::fs;
 use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+// Verify the actual clone before replacing a workspace object. A corrupt
+// store hit or failed copy leaves the previous output intact.
+pub(super) fn restore_verified(cas: &ContentAddressedStore, hash: &str, dest: &Path) -> Option<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let parent = dest.parent()?;
+    fs::create_dir_all(parent).ok()?;
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let stage = parent.join(format!(".mitts-{}-{id}", std::process::id()));
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&stage).ok()?;
+    let tmp = stage.join("object");
+    let ok = cas.restore_object(hash, &tmp, false).is_ok()
+        && Sha256::digest_file(&tmp).ok().as_deref() == Some(hash)
+        && fs::rename(&tmp, dest).is_ok();
+    if !ok {
+        let _ = fs::remove_file(&tmp);
+    }
+    let _ = fs::remove_dir(stage);
+    ok.then_some(())
+}
 
 // Inspect the same chunks as the CAS hash, keeping just enough overlap
 // to catch paths split across reads, including reads shorter than a path.
@@ -78,6 +109,21 @@ pub(super) fn decode(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_object_never_replaces_previous_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let cas = ContentAddressedStore::new(dir.path().join("cas")).unwrap();
+        let (hash, _) = cas.store_bytes(b"original").unwrap();
+        let dest = dir.path().join("previous.o");
+        fs::write(&dest, b"keep").unwrap();
+        let path = cas.object_path(&hash);
+        fs::remove_file(&path).unwrap();
+        fs::write(path, b"tampered").unwrap();
+        assert!(restore_verified(&cas, &hash, &dest).is_none());
+        assert_eq!(fs::read(&dest).unwrap(), b"keep");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
 
     #[test]
     fn checkout_paths_can_cross_hash_chunks() {

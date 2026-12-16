@@ -214,24 +214,36 @@ pub fn publish(
     shared: &Shared<'_>,
     edge: &Edge,
     probe: &Probe,
-    proof: &Proof,
+    previous: Option<&Proof>,
     log: &str,
     inputs: &[(String, String)],
-) -> Option<()> {
+) -> Option<Proof> {
     let roots = shared.roots.as_ref()?;
     let store = shared.store?;
+    if !probe.stable(shared.build_dir, inputs) {
+        return None;
+    }
     let key = roots.key(shared, probe, inputs, edge)?;
     let stdout = roots.encode_diagnostics(edge, log)?;
     // Keep the raw object shareable across worktrees on CoW filesystems.
     let path = shared.build_dir.join(&edge.outputs[0]);
+    let before = super::hasher::Stamp::of(&path)?;
     let mut scan = packed::PathScan::default();
     let (cas_hash, file_size) = store
         .cas
         .store_inspecting(&path, |chunk| scan.push(chunk, &roots.roots))
         .ok()?;
-    if scan.found || cas_hash != proof.object {
+    if scan.found
+        || previous.is_some_and(|p| p.object != cas_hash)
+        || super::hasher::Stamp::of(&path)? != before
+    {
         return None;
     }
+    let proof = Proof {
+        text: probe.text.clone(),
+        object: cas_hash.clone(),
+        diagnostics: !log.is_empty(),
+    };
     let entry = ActionCacheEntry {
         action_key: key,
         action_id: format!("cmake:{}", edge.outputs[0]),
@@ -248,24 +260,33 @@ pub fn publish(
         target_scopes: Vec::new(),
     };
     store.ac.put(&entry).ok()?;
-    super::direct::record(shared, edge, probe, inputs, &entry.action_key)
+    super::direct::record(shared, edge, probe, inputs, &entry.action_key);
+    Some(proof)
 }
+
+type CheckedInputs = (String, Vec<(String, String)>);
 
 pub fn restore(
     shared: &Shared<'_>,
     edge: &Edge,
     probe: &Probe,
     base: &str,
+    verified: Option<CheckedInputs>,
 ) -> Option<(EdgeRecord, String)> {
     let candidate = probe.portable.as_ref()?;
     let roots = shared.roots.as_ref()?;
     let store = shared.store?;
     let dir = shared.build_dir;
-    let (key, discovered) = cache::result_key(base, &probe.paths, dir, shared.hasher)?;
+    let (key, portable, discovered) = match verified {
+        Some((id, inputs)) => (cache::key_from(base, &inputs), id, inputs),
+        None => {
+            let (local, inputs) = cache::result_key(base, &probe.paths, dir, shared.hasher)?;
+            (local, roots.key(shared, probe, &inputs, edge)?, inputs)
+        }
+    };
     if !probe.stable(dir, &discovered) {
         return None;
     }
-    let portable = roots.key(shared, probe, &discovered, edge)?;
     let entry = store.ac.get(&portable).ok()??;
     let [obj] = entry.outputs.as_slice() else {
         return None;
@@ -274,12 +295,14 @@ pub fn restore(
         || obj.relative_path != Path::new(&edge.outputs[0])
         || obj.cas_hash.len() != 64
         || !obj.cas_hash.bytes().all(|c| c.is_ascii_hexdigit())
-        || !store.cas.verify_object(&obj.cas_hash).ok()?
+        || obj.executable
     {
         return None;
     }
     let log = roots.decode_diagnostics(edge, &entry.stdout)?;
-    cache::restore(store, &entry, dir, shared.hasher).ok()?;
+    let dest = dir.join(&obj.relative_path);
+    shared.hasher.forget(&dest);
+    packed::restore_verified(&store.cas, &obj.cas_hash, &dest)?;
     // Use only this checkout's depfile, never write through a restored link.
     let file = dir.join(&edge.depfile);
     std::fs::create_dir_all(file.parent()?).ok()?;
@@ -288,11 +311,14 @@ pub fn restore(
         _ => {}
     }
     std::fs::write(file, &candidate.depfile).ok()?;
-    let mut proof = probe.remember(dir, edge, &discovered)?;
-    proof.diagnostics = !log.is_empty();
-    if proof.object != obj.cas_hash {
+    if !probe.stable(dir, &discovered) {
         return None;
     }
+    let proof = Proof {
+        text: probe.text.clone(),
+        object: obj.cas_hash.clone(),
+        diagnostics: !log.is_empty(),
+    };
     let record = EdgeRecord {
         command: command_digest(edge),
         key: Some(key),
