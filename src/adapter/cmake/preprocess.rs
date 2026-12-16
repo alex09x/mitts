@@ -20,6 +20,8 @@ use std::time::SystemTime;
 pub struct Proof {
     pub(super) text: String,
     pub(super) object: String,
+    #[serde(default)]
+    pub(super) diagnostics: bool,
 }
 
 pub struct Probe {
@@ -201,6 +203,7 @@ impl Probe {
             return None;
         }
         Some(Proof {
+            diagnostics: false,
             text: self.text.clone(),
             object: Sha256::digest_file(&dir.join(&edge.outputs[0])).ok()?,
         })
@@ -215,7 +218,8 @@ impl Probe {
         hasher: &Hasher,
     ) -> Option<EdgeRecord> {
         let proof = previous.preprocessed.as_ref()?;
-        if self.text != proof.text
+        if proof.diagnostics
+            || self.text != proof.text
             || !outputs_intact(dir, &previous.outputs, &edge.outputs)
             || previous.key.as_deref()? != cache::key_from(base, &previous.discovered)
             || Sha256::digest_file(&dir.join(&edge.outputs[0])).ok()? != proof.object

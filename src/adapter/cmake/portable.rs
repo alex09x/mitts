@@ -215,9 +215,10 @@ pub fn publish(
     let [obj] = entry.outputs.as_slice() else {
         return None;
     };
-    if obj.cas_hash != proof.object || !entry.stdout.is_empty() {
+    if obj.cas_hash != proof.object {
         return None;
     }
+    entry.stdout = roots.encode_diagnostics(edge, &entry.stdout)?;
     let bytes = std::fs::read(store.cas.object_path(&proof.object)).ok()?;
     if roots
         .roots
@@ -231,7 +232,12 @@ pub fn publish(
     super::direct::record(shared, edge, probe, inputs, &entry.action_key)
 }
 
-pub fn restore(shared: &Shared<'_>, edge: &Edge, probe: &Probe, base: &str) -> Option<EdgeRecord> {
+pub fn restore(
+    shared: &Shared<'_>,
+    edge: &Edge,
+    probe: &Probe,
+    base: &str,
+) -> Option<(EdgeRecord, String)> {
     let candidate = probe.portable.as_ref()?;
     let roots = shared.roots.as_ref()?;
     let store = shared.store?;
@@ -253,6 +259,7 @@ pub fn restore(shared: &Shared<'_>, edge: &Edge, probe: &Probe, base: &str) -> O
     {
         return None;
     }
+    let log = roots.decode_diagnostics(edge, &entry.stdout)?;
     cache::restore(store, &entry, dir, shared.hasher).ok()?;
     // Use only this checkout's depfile, never write through a restored link.
     let file = dir.join(&edge.depfile);
@@ -262,18 +269,20 @@ pub fn restore(shared: &Shared<'_>, edge: &Edge, probe: &Probe, base: &str) -> O
         _ => {}
     }
     std::fs::write(file, &candidate.depfile).ok()?;
-    let proof = probe.remember(dir, edge, &discovered)?;
+    let mut proof = probe.remember(dir, edge, &discovered)?;
+    proof.diagnostics = !log.is_empty();
     if proof.object != obj.cas_hash {
         return None;
     }
-    Some(EdgeRecord {
+    let record = EdgeRecord {
         command: command_digest(edge),
         key: Some(key),
         outputs: output_stamps(dir, &edge.outputs)?,
         preprocessed: Some(proof),
         discovered,
         ..Default::default()
-    })
+    };
+    Some((record, log))
 }
 
 #[cfg(test)]

@@ -87,6 +87,37 @@ fn shadowed_and_optional_headers_invalidate_direct_hits() {
 }
 
 #[test]
+fn portable_warnings_name_the_receiving_checkout() {
+    if ["cmake", "g++"]
+        .iter()
+        .any(|t| Command::new(t).arg("--version").output().is_err())
+    {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let a = temp.path().join("original");
+    let b = temp.path().join("recipient");
+    for root in [&a, &b] {
+        project(root);
+        fs::write(
+            root.join("main.cpp"),
+            "[[deprecated]] int old_api(){return 0;}\nint main(){return old_api();}\n",
+        )
+        .unwrap();
+    }
+    let first = build(&a, 0);
+    assert!(first.contains("warning:"), "{first}");
+    let second = build(&b, 0);
+    assert!(second.contains("portable)"), "{second}");
+    assert!(second.contains("recipient/main.cpp:2:"), "{second}");
+    assert_eq!(
+        first.matches("warning:").count(),
+        second.matches("warning:").count()
+    );
+    assert!(!second.contains("original/main.cpp"), "{second}");
+}
+
+#[test]
 fn tracing_disabled_still_checks_the_actual_include_search() {
     if ["cmake", "g++"]
         .iter()

@@ -157,8 +157,8 @@ fn cached_edge(
         }
     }
     if let Some(verified) = direct {
-        if let Some(record) = super::portable::restore(shared, edge, &verified, base) {
-            return done(Outcome::Direct, Some(record), String::new());
+        if let Some((record, log)) = super::portable::restore(shared, edge, &verified, base) {
+            return done(Outcome::Direct, Some(record), log);
         }
     }
     let probe = if plan.kind == Kind::Compile && shared.store.is_some() {
@@ -181,13 +181,13 @@ fn cached_edge(
         }
     }
     if let Some(probe) = &probe {
-        if let Some(record) = super::portable::restore(shared, edge, probe, base) {
+        if let Some((record, log)) = super::portable::restore(shared, edge, probe, base) {
             if let Some(roots) = &shared.roots {
                 if let Some(key) = roots.key(shared, probe, &record.discovered, edge) {
                     super::direct::record(shared, edge, probe, &record.discovered, &key);
                 }
             }
-            return done(Outcome::Portable, Some(record), String::new());
+            return done(Outcome::Portable, Some(record), log);
         }
     }
     let started = std::time::Instant::now();
@@ -213,10 +213,13 @@ fn cached_edge(
             eprintln!("warning: not cached: {error:#}");
         }
     }
-    let preprocessed = probe
+    let mut preprocessed = probe
         .as_ref()
-        .filter(|_| log.is_empty())
+        .filter(|p| log.is_empty() || p.portable.is_some())
         .and_then(|p| p.remember(dir, edge, &hashed));
+    if let Some(proof) = &mut preprocessed {
+        proof.diagnostics = !log.is_empty();
+    }
     if let (Some(probe), Some(proof)) = (&probe, &preprocessed) {
         super::portable::publish(shared, edge, probe, proof, &key, &hashed);
     }

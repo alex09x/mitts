@@ -16,6 +16,7 @@ pub mod cache;
 pub mod classify;
 pub mod configure;
 pub mod depfile;
+mod diagnostics;
 mod direct;
 pub mod exec;
 pub mod freshness;

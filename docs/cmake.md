@@ -56,8 +56,8 @@ digest and writes a local depfile. The log labels these hits `portable`.
 Archives and links keep their directory-specific keys.
 
 Start with native system GCC or G++ on Linux and an out-of-source build.
-The restrictions below for preprocessing also apply here. Diagnostics,
-unsupported commands and objects containing checkout paths can prevent reuse.
+The restrictions below for preprocessing also apply here. Unsupported
+commands and objects containing checkout paths can prevent reuse.
 This mode does not upload project objects to S3.
 
 On Linux, when `/usr/bin/strace` is available, Mitts can record the file lookups
@@ -71,8 +71,10 @@ a fresh check.
 The raw trace lives in a temporary private directory during the probe. The
 local cache retains search paths and tool metadata. Set
 `MITTS_CMAKE_TRACE=off` to disable recording and direct lookup. Missing,
-blocked or unsupported tracing falls back to preprocessing. A compiler
-warning can still require a local compile to preserve its diagnostic.
+blocked or unsupported tracing falls back to preprocessing. Mitts can replay
+plain GCC warnings that name the source file, rebasing the location to the
+receiving checkout. If the diagnostic format is unfamiliar, the compiler
+runs locally so the user still sees the warning.
 
 ## Editing shared headers
 
