@@ -74,6 +74,10 @@ pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
             | "-fno-exceptions"
             | "-fexceptions"
             | "-fno-rtti"
+            | "-pedantic"
+            | "-pedantic-errors"
+            | "-fstrict-aliasing"
+            | "-fno-strict-aliasing"
             | "-O"
             | "-O0"
             | "-O1"
@@ -85,6 +89,7 @@ pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
             | "-g0"
             | "-Wall"
             | "-Wextra"
+            | "-Weffc++"
             | "-Werror" => result.push(arg),
             _ if warning_flag(&arg) || arg.starts_with("-ffile-prefix-map=") => result.push(arg),
             _ if &arg == source && !input => {
@@ -259,6 +264,27 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strict_flags_reach_the_preprocessor_in_command_order() {
+        let edge = Edge {
+            command: "/usr/bin/g++ -pedantic-errors -pedantic -fstrict-aliasing -fno-strict-aliasing -Weffc++ -MD -MT a.o -MF a.d -o a.o -c a.cpp".into(),
+            inputs: vec!["a.cpp".into()],
+            outputs: vec!["a.o".into()],
+            depfile: "a.d".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            arguments(&edge).unwrap()[1..6],
+            [
+                "-pedantic-errors",
+                "-pedantic",
+                "-fstrict-aliasing",
+                "-fno-strict-aliasing",
+                "-Weffc++",
+            ]
+        );
+    }
 
     #[test]
     fn warning_and_path_mapping_flags_remain_ordered() {

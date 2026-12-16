@@ -61,6 +61,30 @@ fn build(root: &Path, result: i32) -> String {
 }
 
 #[test]
+fn strict_mode_reuses_only_matching_compile_options() {
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, options, hit) in [
+        ("producer", "-fno-strict-aliasing -fstrict-aliasing", false),
+        ("consumer", "-fno-strict-aliasing -fstrict-aliasing", true),
+        ("changed", "-fstrict-aliasing -fno-strict-aliasing", false),
+    ] {
+        let root = tmp.path().join(name);
+        project(&root);
+        let file = root.join("CMakeLists.txt");
+        let mut text = fs::read_to_string(&file).unwrap();
+        text.push_str(&format!(
+            "target_compile_options(app PRIVATE -pedantic -pedantic-errors {options})\n"
+        ));
+        fs::write(file, text).unwrap();
+        let log = build(&root, 5);
+        assert_eq!(log.contains("direct portable"), hit, "{log}");
+    }
+}
+
+#[test]
 fn shadowed_and_optional_headers_invalidate_direct_hits() {
     if ["cmake", "g++"]
         .iter()
