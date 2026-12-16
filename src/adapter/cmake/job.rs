@@ -28,6 +28,7 @@ pub enum Outcome {
     UpToDate,
     Preprocessed,
     Portable,
+    Direct,
     Restored,
     Ran,
     Failed,
@@ -109,8 +110,23 @@ fn cached_edge(
 ) -> Done {
     let dir = shared.build_dir;
     let command = command_digest(edge);
+    let portable = shared
+        .roots
+        .as_ref()
+        .filter(|roots| plan.kind == Kind::Compile && roots.arguments(edge).is_some());
+    let direct = portable.and_then(|_| super::direct::lookup(shared, edge));
+    // A depfile alone cannot prove that a higher-priority header is still absent.
+    let checked = portable.is_none() || direct.is_some();
     // Up to date: same key as last time and the outputs untouched since.
-    if let Some(record) = previous.filter(|r| r.command == command) {
+    if let Some(record) = previous.filter(|r| {
+        checked
+            && r.command == command
+            && direct.as_ref().is_none_or(|p| {
+                r.preprocessed
+                    .as_ref()
+                    .is_some_and(|proof| proof.text == p.text)
+            })
+    }) {
         let key_now = if plan.kind == Kind::Compile {
             cache::still_matches(&record.discovered, dir, shared.hasher)
                 .then(|| cache::key_from(base, &record.discovered))
@@ -122,7 +138,7 @@ fn cached_edge(
             return done(Outcome::UpToDate, None, String::new());
         }
     }
-    if let Some(store) = shared.store {
+    if let Some(store) = shared.store.filter(|_| portable.is_none()) {
         if let Some((key, entry, discovered)) =
             cache::lookup(store, plan.kind, base, dir, shared.hasher)
         {
@@ -138,6 +154,11 @@ fn cached_edge(
                 });
                 return done(Outcome::Restored, record, entry.stdout);
             }
+        }
+    }
+    if let Some(verified) = direct {
+        if let Some(record) = super::portable::restore(shared, edge, &verified, base) {
+            return done(Outcome::Direct, Some(record), String::new());
         }
     }
     let probe = if plan.kind == Kind::Compile && shared.store.is_some() {
@@ -161,6 +182,11 @@ fn cached_edge(
     }
     if let Some(probe) = &probe {
         if let Some(record) = super::portable::restore(shared, edge, probe, base) {
+            if let Some(roots) = &shared.roots {
+                if let Some(key) = roots.key(shared, probe, &record.discovered, edge) {
+                    super::direct::record(shared, edge, probe, &record.discovered, &key);
+                }
+            }
             return done(Outcome::Portable, Some(record), String::new());
         }
     }

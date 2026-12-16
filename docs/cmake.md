@@ -60,6 +60,20 @@ The restrictions below for preprocessing also apply here. Diagnostics,
 unsupported commands and objects containing checkout paths can prevent reuse.
 This mode does not upload project objects to S3.
 
+On Linux, when `/usr/bin/strace` is available, Mitts can record the file lookups
+of its own GCC preprocessing pass. That includes paths where GCC found no
+header. The first build pays for tracing. A new checkout can then skip
+preprocessing when the recorded search still matches, the input hashes agree
+and the cached object passes verification. The log calls this a
+`direct portable` hit. A new header earlier in the include path triggers
+a fresh check.
+
+The raw trace lives in a temporary private directory during the probe. The
+local cache retains search paths and tool metadata. Set
+`MITTS_CMAKE_TRACE=off` to disable recording and direct lookup. Missing,
+blocked or unsupported tracing falls back to preprocessing. A compiler
+warning can still require a local compile to preserve its diagnostic.
+
 ## Editing shared headers
 
 For a direct system GCC or G++ object build on Linux, Mitts can keep the local

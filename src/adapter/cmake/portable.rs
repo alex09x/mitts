@@ -16,13 +16,13 @@ use std::path::{Component, Path};
 
 pub struct Roots {
     // Longest first for matching. GCC applies the last prefix map first.
-    roots: [(String, &'static str); 2],
+    pub(super) roots: [(String, &'static str); 2],
     suffix: String,
 }
 
 pub struct Candidate {
-    digest: String,
-    depfile: String,
+    pub(super) digest: String,
+    pub(super) depfile: String,
 }
 
 impl Roots {
@@ -97,7 +97,7 @@ impl Roots {
 
     // Tag local and external names separately. Do not rewrite macros or
     // arbitrary substrings that happen to contain a checkout's path.
-    fn name(&self, path: &str) -> String {
+    pub(super) fn name(&self, path: &str) -> String {
         for (root, label) in &self.roots {
             if path == root.trim_end_matches('/') {
                 return label.trim_end_matches('/').into();
@@ -109,7 +109,7 @@ impl Roots {
         format!("external:{path}")
     }
 
-    pub fn candidate(&self, edge: &Edge, text: &[u8], deps: &str) -> Option<Candidate> {
+    pub(super) fn command_key(&self, edge: &Edge) -> Option<Vec<u8>> {
         let output = edge.outputs.first()?;
         if !relative(output) || !relative(&edge.depfile) || edge.data_inputs().len() != 1 {
             return None;
@@ -134,10 +134,15 @@ impl Roots {
                 *arg = format!("-I{}", self.name(dir));
             }
         }
+        serde_json::to_vec(&(args, output, toolchain::environment())).ok()
+    }
+
+    pub fn candidate(&self, edge: &Edge, text: &[u8], deps: &str) -> Option<Candidate> {
+        let output = edge.outputs.first()?;
         // The compiler maps file macros. Only canonicalize line marker paths
         // here; never scrub strings in the program text.
         let mut digest = Sha256::new();
-        digest.update(&serde_json::to_vec(&(args, output, toolchain::environment())).ok()?);
+        digest.update(&self.command_key(edge)?);
         for line in text.split_inclusive(|&b| b == b'\n') {
             if line.starts_with(b"# ") {
                 if let Some(pos) = memchr::memchr(b'"', line) {
@@ -162,7 +167,7 @@ impl Roots {
         })
     }
 
-    fn key(
+    pub(super) fn key(
         &self,
         shared: &Shared<'_>,
         probe: &Probe,
@@ -222,7 +227,8 @@ pub fn publish(
         return None;
     }
     entry.action_key = key;
-    store.ac.put(&entry).ok()
+    store.ac.put(&entry).ok()?;
+    super::direct::record(shared, edge, probe, inputs, &entry.action_key)
 }
 
 pub fn restore(shared: &Shared<'_>, edge: &Edge, probe: &Probe, base: &str) -> Option<EdgeRecord> {

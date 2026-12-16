@@ -18,15 +18,16 @@ use std::time::SystemTime;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Proof {
-    text: String,
+    pub(super) text: String,
     pub(super) object: String,
 }
 
 pub struct Probe {
+    pub(super) observations: Option<super::trace::Observations>,
     pub(super) portable: Option<super::portable::Candidate>,
-    text: String,
+    pub(super) text: String,
     pub(super) paths: Vec<String>,
-    started: i128,
+    pub(super) started: i128,
 }
 
 // Accept only ordinary object builds. In particular, debug information,
@@ -131,8 +132,8 @@ pub fn probe(edge: &Edge, dir: &Path, roots: Option<&super::portable::Roots>) ->
     args.extend(flags);
     // Keep line markers, including their filenames. Put dependencies in a
     // separate pipe so a failed check never touches the actual .o or .d.
-    let output = Command::new(&args[0])
-        .args(&args[1..])
+    let mut cmd = Command::new(&args[0]);
+    cmd.args(&args[1..])
         .args([
             "-E",
             "-fpch-preprocess",
@@ -146,9 +147,11 @@ pub fn probe(edge: &Edge, dir: &Path, roots: Option<&super::portable::Roots>) ->
             "-",
         ])
         .current_dir(dir)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
+        .stdin(Stdio::null());
+    let (output, observations) = match roots.and_then(|_| super::trace::run(&cmd)) {
+        Some(pair) => pair,
+        None => (cmd.output().ok()?, None),
+    };
     if !output.status.success()
         || output.stdout.is_empty()
         || memchr::memmem::find(&output.stdout, b"pch_preprocess").is_some()
@@ -170,9 +173,14 @@ pub fn probe(edge: &Edge, dir: &Path, roots: Option<&super::portable::Roots>) ->
     if paths.is_empty() {
         return None;
     }
+    let portable = roots.and_then(|r| r.candidate(edge, &output.stdout, deps));
     Some(Probe {
-        portable: roots.and_then(|r| r.candidate(edge, &output.stdout, deps)),
-        text: Sha256::digest(&output.stdout),
+        observations,
+        text: portable
+            .as_ref()
+            .map(|p| p.digest.clone())
+            .unwrap_or_else(|| Sha256::digest(&output.stdout)),
+        portable,
         paths,
         started,
     })

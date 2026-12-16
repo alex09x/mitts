@@ -1,0 +1,127 @@
+// Mitts Build — CMake cross-worktree header selection.
+// Copyright (c) 2026 Alexander Panasenko
+// Contact: alex@prod.codes
+// Author: https://prod.codes/about/
+// Project: https://github.com/alex09x/mitts
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+fn project(root: &Path) {
+    fs::create_dir_all(root.join("first")).unwrap();
+    fs::create_dir_all(root.join("fallback")).unwrap();
+    fs::write(
+        root.join("CMakeLists.txt"),
+        r#"cmake_minimum_required(VERSION 3.16)
+project(direct CXX)
+add_executable(app main.cpp)
+target_include_directories(app PRIVATE first fallback)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.cpp"),
+        r#"#include <value.h>
+#if __has_include(<optional.h>)
+#include <optional.h>
+#else
+#define EXTRA 0
+#endif
+int main() { return VALUE + EXTRA; }
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("fallback/value.h"), "#define VALUE 5\n").unwrap();
+}
+
+fn build(root: &Path, result: i32) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
+        .args(["cmake", "build", "--portable", "-v"])
+        .current_dir(root)
+        .env_remove("LD_LIBRARY_PATH")
+        .env("MITTS_CACHE_DIR", root.parent().unwrap().join("cache"))
+        .env("CXX", "g++")
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+    assert!(output.status.success(), "{log}");
+    assert_eq!(
+        Command::new(root.join("build/app"))
+            .status()
+            .unwrap()
+            .code(),
+        Some(result),
+        "{log}"
+    );
+    log
+}
+
+#[test]
+fn shadowed_and_optional_headers_invalidate_direct_hits() {
+    if ["cmake", "g++"]
+        .iter()
+        .any(|t| Command::new(t).arg("--version").output().is_err())
+    {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("one"), tmp.path().join("second checkout"));
+    project(&a);
+    project(&b);
+    build(&a, 5);
+    let log = build(&b, 5);
+    if std::env::var_os("MITTS_TEST_DIRECT").is_some() {
+        assert!(log.contains("direct portable"), "{log}");
+    }
+    fs::write(b.join("first/value.h"), "#define VALUE 8\n").unwrap();
+    build(&b, 8);
+    fs::write(b.join("first/optional.h"), "#define EXTRA 3\n").unwrap();
+    build(&b, 11);
+    fs::remove_file(b.join("first/value.h")).unwrap();
+    build(&b, 8);
+    build(&a, 5);
+}
+
+#[test]
+fn tracing_disabled_still_checks_the_actual_include_search() {
+    if ["cmake", "g++"]
+        .iter()
+        .any(|t| Command::new(t).arg("--version").output().is_err())
+    {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let a = root.join("a");
+    let b = root.join("b");
+    project(&a);
+    project(&b);
+    let run = |dir: &Path, value| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mitts"))
+            .args(["cmake", "build", "--portable"])
+            .current_dir(dir)
+            .env("CXX", "g++")
+            .env("MITTS_CMAKE_TRACE", "off")
+            .env("MITTS_CACHE_DIR", root.join("cache"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("direct portable"));
+        assert_eq!(
+            Command::new(dir.join("build/app")).status().unwrap().code(),
+            Some(value)
+        );
+    };
+    run(&a, 5);
+    run(&b, 5);
+    fs::write(b.join("first/value.h"), "#define VALUE 42\n").unwrap();
+    run(&b, 42);
+}

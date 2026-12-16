@@ -321,7 +321,7 @@ fn portable_checkouts_reuse_objects_and_keep_local_dependencies() {
     let b = next.join("build/app");
     assert_eq!(run(&a), "/mitts/src/main.cpp:7");
     let log = build(&next, &cache, &args);
-    assert_eq!(log.matches("(portable)").count(), 2, "{log}");
+    assert_eq!(log.matches("portable)").count(), 2, "{log}");
     assert_eq!(run(&b), run(&a));
     let deps = fs::read_to_string(next.join("build/CMakeFiles/app.dir/lib.cpp.o.d")).unwrap();
     assert!(!deps.contains("first"));

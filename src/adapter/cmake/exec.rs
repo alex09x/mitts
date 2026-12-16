@@ -148,6 +148,10 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
                     report.counts.restored += 1;
                     Some("preprocessed")
                 }
+                Outcome::Direct => {
+                    report.counts.restored += 1;
+                    Some("direct portable")
+                }
                 Outcome::Portable => {
                     report.counts.restored += 1;
                     Some("portable")

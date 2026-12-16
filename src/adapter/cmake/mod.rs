@@ -16,6 +16,7 @@ pub mod cache;
 pub mod classify;
 pub mod configure;
 pub mod depfile;
+mod direct;
 pub mod exec;
 pub mod freshness;
 pub mod graph;
@@ -29,6 +30,7 @@ mod preprocess;
 mod probes;
 pub mod state;
 pub mod toolchain;
+mod trace;
 
 use crate::core::action_cache::ActionCache;
 use crate::core::cache_root;
