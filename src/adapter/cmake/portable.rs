@@ -9,7 +9,8 @@ use super::job::{command_digest, Shared};
 use super::ninja::{shell_escape, Edge};
 use super::preprocess::{arguments, Probe, Proof};
 use super::state::{output_stamps, EdgeRecord};
-use super::{cache, classify, toolchain};
+use super::{cache, classify, packed, toolchain};
+use crate::core::action_cache::{ActionCacheEntry, CachedOutput};
 use crate::core::hash::Sha256;
 use anyhow::{ensure, Context, Result};
 use std::path::{Component, Path};
@@ -179,7 +180,7 @@ impl Roots {
         let mut headers: Vec<_> = inputs.iter().map(|(p, h)| (self.name(p), h)).collect();
         headers.sort();
         let data = (
-            "cmake-portable-v1",
+            "cmake-portable-v2",
             driver,
             &probe.portable.as_ref()?.digest,
             headers,
@@ -202,24 +203,14 @@ pub fn publish(
     edge: &Edge,
     probe: &Probe,
     proof: &Proof,
-    local: &str,
+    log: &str,
     inputs: &[(String, String)],
 ) -> Option<()> {
     let roots = shared.roots.as_ref()?;
     let store = shared.store?;
     let key = roots.key(shared, probe, inputs, edge)?;
-    let mut entry = store.ac.get(local).ok()??;
-    entry
-        .outputs
-        .retain(|o| o.relative_path == Path::new(&edge.outputs[0]));
-    let [obj] = entry.outputs.as_slice() else {
-        return None;
-    };
-    if obj.cas_hash != proof.object {
-        return None;
-    }
-    entry.stdout = roots.encode_diagnostics(edge, &entry.stdout)?;
-    let bytes = std::fs::read(store.cas.object_path(&proof.object)).ok()?;
+    let stdout = roots.encode_diagnostics(edge, log)?;
+    let bytes = packed::read(&shared.build_dir.join(&edge.outputs[0]))?;
     if roots
         .roots
         .iter()
@@ -227,7 +218,23 @@ pub fn publish(
     {
         return None;
     }
-    entry.action_key = key;
+    let blob = packed::pack(&bytes, &proof.object)?;
+    let (cas_hash, file_size) = store.cas.store_bytes(&blob).ok()?;
+    let entry = ActionCacheEntry {
+        action_key: key,
+        action_id: format!("cmake:{}", edge.outputs[0]),
+        created_at_secs: std::time::UNIX_EPOCH.elapsed().ok()?.as_secs(),
+        outputs: vec![CachedOutput {
+            relative_path: edge.outputs[0].clone().into(),
+            cas_hash,
+            file_size,
+            executable: false,
+        }],
+        stdout,
+        stderr: String::new(),
+        exit_code: 0,
+        target_scopes: Vec::new(),
+    };
     store.ac.put(&entry).ok()?;
     super::direct::record(shared, edge, probe, inputs, &entry.action_key)
 }
@@ -255,12 +262,14 @@ pub fn restore(
         || obj.relative_path != Path::new(&edge.outputs[0])
         || obj.cas_hash.len() != 64
         || !obj.cas_hash.bytes().all(|c| c.is_ascii_hexdigit())
-        || !store.cas.verify_object(&obj.cas_hash).ok()?
     {
         return None;
     }
     let log = roots.decode_diagnostics(edge, &entry.stdout)?;
-    cache::restore(store, &entry, dir, shared.hasher).ok()?;
+    let dest = dir.join(&obj.relative_path);
+    shared.hasher.forget(&dest);
+    let path = store.cas.object_path(&obj.cas_hash);
+    let original = packed::restore(&path, &obj.cas_hash, &dest)?;
     // Use only this checkout's depfile, never write through a restored link.
     let file = dir.join(&edge.depfile);
     std::fs::create_dir_all(file.parent()?).ok()?;
@@ -271,7 +280,7 @@ pub fn restore(
     std::fs::write(file, &candidate.depfile).ok()?;
     let mut proof = probe.remember(dir, edge, &discovered)?;
     proof.diagnostics = !log.is_empty();
-    if proof.object != obj.cas_hash {
+    if proof.object != original {
         return None;
     }
     let record = EdgeRecord {

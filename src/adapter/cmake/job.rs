@@ -170,7 +170,11 @@ fn cached_edge(
         if let Some(updated) = probe.reuse(record, edge, base, dir, shared.hasher) {
             // Remember the new header content for a future clean build. The
             // previous depfile is valid because the input paths are identical.
-            if let (Some(store), Some(key)) = (shared.store, updated.key.as_deref()) {
+            if portable.is_some() {
+                if let Some(proof) = &updated.preprocessed {
+                    super::portable::publish(shared, edge, probe, proof, "", &updated.discovered);
+                }
+            } else if let (Some(store), Some(key)) = (shared.store, updated.key.as_deref()) {
                 if let Err(error) =
                     cache::publish(store, edge, base, key, &updated.discovered, "", dir)
                 {
@@ -208,7 +212,9 @@ fn cached_edge(
     let Some((key, hashed)) = keyed else {
         return done(Outcome::Ran, None, log);
     };
-    if let Some(store) = shared.store {
+    // The local manifest is never consulted for portable compiles. The
+    // destination checkout also regenerates its own depfile on every hit.
+    if let Some(store) = shared.store.filter(|_| portable.is_none()) {
         if let Err(error) = cache::publish(store, edge, base, &key, &hashed, &log, dir) {
             eprintln!("warning: not cached: {error:#}");
         }
@@ -221,7 +227,7 @@ fn cached_edge(
         proof.diagnostics = !log.is_empty();
     }
     if let (Some(probe), Some(proof)) = (&probe, &preprocessed) {
-        super::portable::publish(shared, edge, probe, proof, &key, &hashed);
+        super::portable::publish(shared, edge, probe, proof, &log, &hashed);
     }
     let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
         preprocessed,

@@ -26,6 +26,7 @@ pub mod job;
 mod linker;
 pub mod ninja;
 pub mod ninja_mode;
+mod packed;
 mod portable;
 mod preprocess;
 mod probes;

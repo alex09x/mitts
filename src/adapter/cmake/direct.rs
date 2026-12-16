@@ -66,7 +66,7 @@ fn index(shared: &Shared<'_>, edge: &Edge) -> Option<String> {
         return None;
     }
     bytes.extend_from_slice(driver.as_bytes());
-    bytes.extend_from_slice(b"gcc-search-v1");
+    bytes.extend_from_slice(b"gcc-search-v2");
     Some(Sha256::digest(&bytes))
 }
 
@@ -186,7 +186,7 @@ pub(super) fn record(
         return None;
     }
     search.valid(roots)?;
-    let text = serde_json::to_string(&search).ok()?;
+    let text = super::packed::encode(&serde_json::to_string(&search).ok()?)?;
     let hash = checksum(&index, key, &text);
     store
         .ac
@@ -212,7 +212,7 @@ pub(super) fn lookup(shared: &Shared<'_>, edge: &Edge) -> Option<Probe> {
         if checksum(&index, &record.result_key, text) != *hash {
             continue;
         }
-        let search: Search = serde_json::from_str(text).ok()?;
+        let search: Search = serde_json::from_slice(&super::packed::decode(text)?).ok()?;
         let Some(probe) = search.probe(roots, edge, started) else {
             continue;
         };
