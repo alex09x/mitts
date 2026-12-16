@@ -22,6 +22,8 @@ const SCHEMA: u32 = 1;
 /// The last successful run of one edge, keyed by its first output.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EdgeRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preprocessed: Option<super::preprocess::Proof>,
     /// Elapsed time on the last real compile. Never used for cache validity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compile_us: Option<u64>,

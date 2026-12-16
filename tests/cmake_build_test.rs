@@ -211,6 +211,77 @@ fn newer_discovered_headers_do_not_force_unrelated_compiles() {
 }
 
 #[test]
+#[cfg(target_arch = "x86_64")]
+fn preprocessing_reuses_only_objects_unaffected_by_the_header_edit() {
+    use std::os::unix::fs::MetadataExt;
+    if !have("cmake") || !have("g++") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let cache = dir.join("cache");
+    fs::write(
+        dir.join("CMakeLists.txt"),
+        "cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nadd_executable(app main.cpp lib.cpp)\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.cpp"),
+        "#include \"config.h\"\n#include <cstdio>\nint f();\nint main(){printf(\"%d\\n\", f()+VALUE);}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("lib.cpp"),
+        "#include \"config.h\"\nint f(){return OFFSET;}\n",
+    )
+    .unwrap();
+    let header = dir.join("config.h");
+    let write =
+        |v, n| fs::write(&header, format!("#define VALUE {v}\n#define OFFSET {n}\n")).unwrap();
+    let app = dir.join("build/app");
+    let library = dir.join("build/CMakeFiles/app.dir/lib.cpp.o");
+    write(1, 2);
+    build(
+        dir,
+        &cache,
+        &[
+            "--",
+            "-DCMAKE_CXX_COMPILER=g++",
+            "-DCMAKE_BUILD_TYPE=Release",
+        ],
+    );
+    assert_eq!(run(&app), "3");
+    let held = fs::File::open(&library).unwrap();
+    write(4, 2);
+    let edit = build(dir, &cache, &["-v"]);
+    assert_eq!(run(&app), "6");
+    assert_eq!(
+        held.metadata().unwrap().ino(),
+        library.metadata().unwrap().ino(),
+        "{edit}"
+    );
+    assert!(edit.contains("preprocessed"), "{edit}");
+    assert!(summary(&build(dir, &cache, &[])).starts_with("(0 ran,"));
+    write(4, 9);
+    build(dir, &cache, &[]);
+    assert_eq!(run(&app), "13");
+    fs::remove_file(&library).unwrap();
+    write(7, 9);
+    build(dir, &cache, &[]);
+    assert_eq!(run(&app), "16");
+    fs::write(&header, "#error unexpected_header\n").unwrap();
+    let bad = Command::new(env!("CARGO_BIN_EXE_mitts"))
+        .current_dir(dir)
+        .env("MITTS_CACHE_DIR", &cache)
+        .args(["cmake", "build"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    let errors = [bad.stdout, bad.stderr].concat();
+    assert!(String::from_utf8_lossy(&errors).contains("unexpected_header"));
+}
+
+#[test]
 fn cmake_project_builds_and_reuses_the_cache() {
     if !have("cmake") || !have("c++") || !have("cc") {
         eprintln!("skipped: cmake or a C/C++ compiler is not installed");
@@ -228,12 +299,17 @@ fn cmake_project_builds_and_reuses_the_cache() {
     let out = build(&project, &cache, &[]);
     assert!(summary(&out).starts_with("(0 ran, 0 from cache"), "{out}");
 
-    // An unused define changes two compiles; their objects are the same, so nothing links.
+    // Both objects are unchanged. Eligible drivers can skip the two compiles.
     let header = project.join("include/core.h");
     let mut text = fs::read_to_string(&header).unwrap();
     text.push_str("#define EXTRA 1\n");
     fs::write(&header, text).unwrap();
-    assert!(summary(&build(&project, &cache, &[])).starts_with("(2 ran, 0 from cache"));
+    let edit = build(&project, &cache, &["-v"]);
+    let reused = edit.matches("(preprocessed)").count();
+    assert!(reused <= 2, "{edit}");
+    let expected = format!("({} ran, {reused} from cache", 2 - reused);
+    assert!(summary(&edit).starts_with(&expected), "{edit}");
+    assert_eq!(run(&app), "115");
 
     // A new build directory of the same project: only the custom command and the
     // library's version symlinks run.

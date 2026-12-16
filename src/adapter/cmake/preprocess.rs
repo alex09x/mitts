@@ -1,0 +1,257 @@
+// Mitts Build — validate local C/C++ objects after header edits.
+// Copyright (c) 2026 Alexander Panasenko
+// Contact: alex@prod.codes
+// Author: https://prod.codes/about/
+// Project: https://github.com/alex09x/mitts
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use super::classify;
+use super::hasher::{Hasher, Stamp};
+use super::ninja::Edge;
+use super::state::{outputs_intact, EdgeRecord};
+use super::{cache, depfile, freshness, ninja};
+use crate::core::hash::Sha256;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::SystemTime;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Proof {
+    text: String,
+    object: String,
+}
+
+pub struct Probe {
+    text: String,
+    paths: Vec<String>,
+    started: i128,
+}
+
+// Accept only ordinary object builds. In particular, debug information,
+// plugins, PCH, assembler inputs and extra outputs can depend on more than
+// the preprocessed stream. Never run a reconstructed shell command.
+fn arguments(edge: &Edge) -> Option<Vec<String>> {
+    let [output] = edge.outputs.as_slice() else {
+        return None;
+    };
+    let source = edge.inputs.first()?;
+    if !matches!(
+        Path::new(source).extension()?.to_str()?,
+        "c" | "cc" | "cpp" | "cxx" | "C"
+    ) || !output.ends_with(".o")
+        || !edge.rspfile.is_empty()
+    {
+        return None;
+    }
+    let words = classify::split(&edge.command)?;
+    let mut args = words.into_iter();
+    let mut result = vec![args.next()?];
+    let (mut compile, mut input, mut out, mut dep) = (false, false, false, false);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" if !compile => compile = true,
+            "-o" if !out && args.next()? == *output => out = true,
+            "-MF" if !dep && args.next()? == edge.depfile => dep = true,
+            "-MT" | "-MQ" => {
+                args.next()?;
+            }
+            "-isystem" | "-I" | "-D" | "-U" | "-iquote" => {
+                result.push(arg);
+                result.push(args.next()?);
+            }
+            "-MD" | "-MP" => {}
+            "-fPIC"
+            | "-fpic"
+            | "-fpie"
+            | "-fPIE"
+            | "-pthread"
+            | "-fvisibility-inlines-hidden"
+            | "-fno-exceptions"
+            | "-fno-rtti"
+            | "-O"
+            | "-O0"
+            | "-O1"
+            | "-O2"
+            | "-O3"
+            | "-Os"
+            | "-Ofast"
+            | "-Og"
+            | "-g0"
+            | "-Wall"
+            | "-Wextra"
+            | "-Werror" => result.push(arg),
+            _ if &arg == source && !input => {
+                input = true;
+                result.push(arg);
+            }
+            _ if [
+                "-I",
+                "-D",
+                "-U",
+                "-std=",
+                "-fvisibility=",
+                "-march=",
+                "-mtune=",
+            ]
+            .iter()
+            .any(|prefix| arg.starts_with(prefix)) =>
+            {
+                result.push(arg)
+            }
+            _ => return None,
+        }
+    }
+    (compile && input && out && dep).then_some(result)
+}
+
+pub fn probe(edge: &Edge, dir: &Path) -> Option<Probe> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let args = arguments(edge)?;
+    let program = Path::new(&args[0]).canonicalize().ok()?;
+    let name = program.file_name()?.to_str()?;
+    let name = name
+        .rsplit_once('-')
+        .filter(|(_, v)| v.parse::<u32>().is_ok())
+        .map_or(name, |(base, _)| base);
+    if program.parent()? != Path::new("/usr/bin")
+        || !matches!(name.rsplit('-').next(), Some("gcc" | "g++"))
+    {
+        return None;
+    }
+    let started = freshness::nanos(SystemTime::now());
+    // Keep line markers, including their filenames. Put dependencies in a
+    // separate pipe so a failed check never touches the actual .o or .d.
+    let output = Command::new(&args[0])
+        .args(&args[1..])
+        .args([
+            "-E",
+            "-fpch-preprocess",
+            "-Werror=date-time",
+            "-MD",
+            "-MT",
+            "mitts_probe",
+            "-MF",
+            "/dev/stderr",
+            "-o",
+            "-",
+        ])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success()
+        || output.stdout.is_empty()
+        || memchr::memmem::find(&output.stdout, b"pch_preprocess").is_some()
+        || memchr::memmem::find(&output.stdout, b".incbin").is_some()
+    {
+        return None;
+    }
+    let deps = std::str::from_utf8(&output.stderr).ok()?;
+    if !deps.starts_with("mitts_probe:") || deps.trim_end().replace("\\\n", "").contains('\n') {
+        return None;
+    }
+    let mut paths: Vec<_> = depfile::prerequisites(deps)
+        .ok()?
+        .iter()
+        .map(|p| ninja::canonicalize(p))
+        .collect();
+    paths.sort();
+    paths.dedup();
+    if paths.is_empty() {
+        return None;
+    }
+    Some(Probe {
+        text: Sha256::digest(&output.stdout),
+        paths,
+        started,
+    })
+}
+
+impl Probe {
+    fn stable(&self, dir: &Path, inputs: &[(String, String)]) -> bool {
+        self.paths.len() == inputs.len()
+            && self.paths.iter().zip(inputs).all(|(path, (name, _))| {
+                path == name
+                    && Stamp::of(&dir.join(path))
+                        .is_some_and(|s| s.mtime_ns < self.started && s.ctime_ns < self.started)
+            })
+    }
+
+    pub fn remember(self, dir: &Path, edge: &Edge, inputs: &[(String, String)]) -> Option<Proof> {
+        if !self.stable(dir, inputs) {
+            return None;
+        }
+        Some(Proof {
+            text: self.text,
+            object: Sha256::digest_file(&dir.join(&edge.outputs[0])).ok()?,
+        })
+    }
+
+    pub fn reuse(
+        &self,
+        previous: &EdgeRecord,
+        edge: &Edge,
+        base: &str,
+        dir: &Path,
+        hasher: &Hasher,
+    ) -> Option<EdgeRecord> {
+        let proof = previous.preprocessed.as_ref()?;
+        if self.text != proof.text
+            || !outputs_intact(dir, &previous.outputs, &edge.outputs)
+            || previous.key.as_deref()? != cache::key_from(base, &previous.discovered)
+            || Sha256::digest_file(&dir.join(&edge.outputs[0])).ok()? != proof.object
+        {
+            return None;
+        }
+        let (key, discovered) = cache::result_key(base, &self.paths, dir, hasher)?;
+        if !self.stable(dir, &previous.discovered) {
+            return None;
+        }
+        Some(EdgeRecord {
+            key: Some(key),
+            discovered,
+            ..previous.clone()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probes_never_write_the_real_object_or_depfile() {
+        let edge = Edge {
+            command: "/usr/bin/g++ -I'path with spaces' -O3 -MD -MT a.o -MF a.d -o a.o -c a.cpp"
+                .into(),
+            inputs: vec!["a.cpp".into()],
+            outputs: vec!["a.o".into()],
+            depfile: "a.d".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            arguments(&edge).unwrap(),
+            ["/usr/bin/g++", "-Ipath with spaces", "-O3", "a.cpp"]
+        );
+        for flag in [
+            "-g",
+            "-g3",
+            "-flto",
+            "-include-pch",
+            "-fplugin=x",
+            "@args",
+            "-save-temps",
+            "-fprofile-generate",
+            "-Wa,-a",
+            "-o extra.o",
+        ] {
+            let mut other = edge.clone();
+            other.command.push(' ');
+            other.command.push_str(flag);
+            assert!(arguments(&other).is_none(), "{flag}");
+        }
+    }
+}

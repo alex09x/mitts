@@ -26,6 +26,7 @@ use std::process::{Command, Stdio};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     UpToDate,
+    Preprocessed,
     Restored,
     Ran,
     Failed,
@@ -123,6 +124,7 @@ fn cached_edge(
         {
             if cache::restore(store, &entry, dir, shared.hasher).is_ok() {
                 let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
+                    preprocessed: None,
                     compile_us: previous.and_then(|r| r.compile_us),
                     command,
                     key: Some(key),
@@ -132,6 +134,25 @@ fn cached_edge(
                 });
                 return done(Outcome::Restored, record, entry.stdout);
             }
+        }
+    }
+    let probe = if plan.kind == Kind::Compile && shared.store.is_some() {
+        super::preprocess::probe(edge, dir)
+    } else {
+        None
+    };
+    if let (Some(probe), Some(record)) = (&probe, previous.filter(|r| r.command == command)) {
+        if let Some(updated) = probe.reuse(record, edge, base, dir, shared.hasher) {
+            // Remember the new header content for a future clean build. The
+            // previous depfile is valid because the input paths are identical.
+            if let (Some(store), Some(key)) = (shared.store, updated.key.as_deref()) {
+                if let Err(error) =
+                    cache::publish(store, edge, base, key, &updated.discovered, "", dir)
+                {
+                    eprintln!("warning: not cached: {error:#}");
+                }
+            }
+            return done(Outcome::Preprocessed, Some(updated), String::new());
         }
     }
     let started = std::time::Instant::now();
@@ -157,7 +178,11 @@ fn cached_edge(
             eprintln!("warning: not cached: {error:#}");
         }
     }
+    let preprocessed = probe
+        .filter(|_| log.is_empty())
+        .and_then(|p| p.remember(dir, edge, &hashed));
     let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
+        preprocessed,
         compile_us,
         command,
         key: Some(key),
@@ -206,6 +231,7 @@ fn plain_edge(shared: &Shared<'_>, edge: &Edge, previous: Option<&EdgeRecord>) -
         .filter_map(|o| super::hasher::Stamp::of(&dir.join(o)).map(|s| (o.clone(), s)))
         .collect();
     let record = EdgeRecord {
+        preprocessed: None,
         compile_us: None,
         command,
         key: None,

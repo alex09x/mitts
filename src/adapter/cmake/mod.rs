@@ -24,6 +24,7 @@ pub mod job;
 mod linker;
 pub mod ninja;
 pub mod ninja_mode;
+mod preprocess;
 mod probes;
 pub mod state;
 pub mod toolchain;

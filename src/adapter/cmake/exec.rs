@@ -144,6 +144,10 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
                     report.counts.up_to_date += 1;
                     None
                 }
+                Outcome::Preprocessed => {
+                    report.counts.restored += 1;
+                    Some("preprocessed")
+                }
                 Outcome::Restored => {
                     report.counts.restored += 1;
                     Some("cached")

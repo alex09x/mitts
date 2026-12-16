@@ -40,6 +40,19 @@ The key also contains the build directory, so for now a hit needs the same build
 path (another clone or directory builds again). Removing and recreating the build directory,
 switching branches back and forth, or reverting a change all restore from the cache.
 
+## Editing shared headers
+
+For a direct system GCC or G++ object build on Linux, Mitts can keep the local
+object when an edited header leaves the preprocessed source unchanged. The first
+eligible compile costs an extra preprocessing pass. After a header change, Mitts
+checks the preprocessed bytes with line markers, the dependency list, the original
+command and toolchain key, and the object digest. The build log labels this reuse
+`preprocessed` and includes it in the cache count.
+
+This check needs a previous local compile. It skips debug builds with `-g`, launchers,
+unknown flags and builds with `--no-cache`. If preprocessing fails, the compiler runs
+normally so the project gets its usual diagnostic.
+
 ## What runs uncached
 
 Custom commands and code generators, compiles behind a launcher (`ccache`, `clang-tidy`),
