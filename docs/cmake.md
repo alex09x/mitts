@@ -147,3 +147,27 @@ Each trial needs a new output directory per variant. The header edit changes
 a public version constant used by the consumer. It does not change every
 translation unit's preprocessed code. A change to a widely used inline
 function can cost much more.
+
+### CPU, memory and disk measurements
+
+On Linux, `scripts/cmake_benchmark.py` and `scripts/cmake_edit_cycle.py`
+record a `resources` object per measured command. The edit cycle indexes
+these objects by stage in `result.json`. The corpus runner writes JSONL and
+prints a resource table with `--summarize FILE`. Existing time fields remain
+available. On other systems the measurement reports wall time only.
+
+| Fields | Interpretation |
+|---|---|
+| `wall_s`, `user_s`, `system_s`, `cpu_s` | Elapsed seconds and CPU seconds from Linux wait4 for the command and children it waited for. |
+| `avg_cores` | CPU seconds divided by wall seconds. Eight fully busy threads for one second use about eight CPU seconds. |
+| `peak_process_rss_bytes` | Largest individual process RSS reported by wait4. |
+| `peak_tree_rss_bytes`, `rss_samples` | Largest sampled sum of resident process sizes, floored at the largest single process. Samples every 10 ms can miss short peaks and count shared memory more than once. |
+| `rchar`, `wchar`, `syscr`, `syscw` | Bytes and calls for read/write operations, including pipes and cached reads. |
+| `read_bytes`, `write_bytes`, `cancelled_write_bytes` | Linux storage I/O counters for this command. A warm page cache can yield zero disk reads. Writes include dirty pages that can be discarded before writeback. Cancellations can include pages dirtied by another process. Missing counters are null. |
+| `build_bytes`, `cache_extra_bytes`, `total_bytes` | Allocated blocks after each stage for the current build directory and its configured caches. Each inode counts once, build directory first. Reflinks can still share blocks. |
+
+Timing excludes the disk usage scan. The scan counts existing cache data
+too, so compare equally populated caches. Do not sum consecutive size
+snapshots. The numbers describe the workload, not device-level traffic or
+exclusive physical space. Background daemons outside the command tree are
+not included.

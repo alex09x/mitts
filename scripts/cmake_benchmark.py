@@ -37,6 +37,8 @@ import sys
 import time
 from pathlib import Path
 
+from cmake_resources import measure
+
 ARMS = ("make", "ninja", "ccache", "mitts")
 
 
@@ -55,6 +57,7 @@ def load() -> float:
 class Arm:
     def __init__(self, name: str, a, root: Path):
         self.name, self.a = name, a
+        self.caches = [root / "cache" / name] if name in ("mitts", "ccache") else []
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("MITTS_", "CCACHE_", "MAKEFLAGS"))}
         self.env["PATH"] = f"{a.tools}:{self.env['PATH']}"
         if name == "ccache":
@@ -85,9 +88,9 @@ class Arm:
         if self.name == "ccache":
             sh([f"{self.a.tools}/ccache", "-z"], env=self.env)
         before = load()
-        t = time.monotonic()
-        r = sh(self.build_cmd(build), env=self.env, check=False)
-        out = {"ok": r.returncode == 0, "secs": round(time.monotonic() - t, 3), "load": before}
+        r, resources = measure(self.build_cmd(build), env=self.env, build=build, caches=self.caches)
+        out = {"ok": r.returncode == 0, "secs": resources["wall_s"], "load": before,
+               "resources": resources}
         if not out["ok"]:
             out["tail"] = r.stdout[-1500:]
         if self.name == "mitts":
@@ -104,9 +107,8 @@ class Arm:
 
 def configure(arm: Arm, project: dict, src: Path, build: Path) -> dict:
     cmd = ["cmake", "-S", str(src), "-B", str(build), "-DCMAKE_BUILD_TYPE=Debug", *arm.configure_args(), *project.get("args", [])]
-    t = time.monotonic()
-    r = sh(cmd, env=arm.env, check=False)
-    out = {"ok": r.returncode == 0, "secs": round(time.monotonic() - t, 3)}
+    r, resources = measure(cmd, env=arm.env, build=build, caches=arm.caches)
+    out = {"ok": r.returncode == 0, "secs": resources["wall_s"], "resources": resources}
     if not out["ok"]:
         out["tail"] = r.stdout[-1500:]
     return out
@@ -168,8 +170,10 @@ def run_project(a, root: Path, project: dict, arms: list[Arm], emit):
             rec("oracle_ctest", **ctest(arm, build))
         wt2 = root / "w" / f"{arm.name}-clone2" / project["name"]
         clone(mirror_dir, wt2, head)
-        configure(arm, project, wt2 / sub, wt2 / "_build")
-        rec("S6_clone", **arm.build(wt2 / "_build"))
+        second = configure(arm, project, wt2 / sub, wt2 / "_build")
+        rec("S6_configure", **second)
+        if second["ok"]:
+            rec("S6_clone", **arm.build(wt2 / "_build"))
         if not a.keep:
             shutil.rmtree(wt)
             shutil.rmtree(wt2)
@@ -212,6 +216,21 @@ def summarize(path: Path):
             tests = f"{t[0]['total'] - (t[0]['failed'] or 0)}/{t[0]['total']}" if t else ""
             print(f"| {p} | {arm} | " + " | ".join(cell) + f" | {counts} | {tests} |")
 
+    if any("resources" in r for r in rows):
+        print("\n| project | arm | scenario | wall s | CPU s | cores | peak RSS MiB | read MiB | write MiB | build + cache MiB |")
+        print("|---|---|---|---:|---:|---:|---:|---:|---:|---:|")
+        for row in rows:
+            if not row.get("ok") or "resources" not in row:
+                continue
+            res = row["resources"]
+            cells = []
+            for key in ("wall_s", "cpu_s", "avg_cores", "peak_tree_rss_bytes", "read_bytes",
+                        "write_bytes", "total_bytes"):
+                value = res.get(key)
+                scale = 2**20 if key.endswith("_bytes") else 1
+                cells.append("–" if value is None else f"{value / scale:.3f}")
+            print(f"| {row['project']} | {row['arm']} | {row['scenario']} | " + " | ".join(cells) + " |")
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -242,7 +261,7 @@ def main():
         out.write(json.dumps(row) + "\n")
         out.flush()
         print(f"{row['project']:<18} {row['arm']:<7} {row['scenario']:<16} "
-              + " ".join(f"{k}={v}" for k, v in row.items() if k not in ("project", "arm", "scenario", "tail")), flush=True)
+              + " ".join(f"{k}={v}" for k, v in row.items() if k not in ("project", "arm", "scenario", "tail", "resources")), flush=True)
 
     emit({"project": "_run", "arm": "", "scenario": "provenance", "mitts": sh([a.mitts, "--version"]).stdout.strip(),
           "jobs": a.jobs, "replay": a.replay, "hop": a.hop, "nproc": os.cpu_count(),

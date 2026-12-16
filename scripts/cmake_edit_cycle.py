@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess as sp
-import time
+from cmake_resources import measure as measure_resources
 
 ARMS = ["ninja", "ccache", "mitts", "link", "make", "link-ccache", "portable"]
 PROJECTS = {
@@ -69,16 +69,16 @@ def study(args, arm, trial):
 
     def timed(stage, argv):
         log = root / (stage + ".log")
-        with log.open("wb") as out:
-            start = time.perf_counter()
-            rc = sp.call(argv, cwd=src, env=env, stdout=out, stderr=sp.STDOUT)
-            elapsed = time.perf_counter() - start
-        if rc:
+        result, resources = measure_resources(argv, cwd=src, env=env, build=build,
+                                              caches=[root / "cache", root / "ccache"])
+        log.write_text(result.stdout)
+        record["resources"][stage] = resources
+        if result.returncode:
             raise RuntimeError(f"{stage} failed, see {log}")
-        return round(elapsed, 5)
+        return resources["wall_s"]
 
     record = {"project": name, "commit": revision, "arm": arm, "trial": trial,
-              "jobs": args.jobs, "seconds": {}, "output": {}}
+              "jobs": args.jobs, "seconds": {}, "output": {}, "resources": {}}
 
     def measure(stage, code, ver):
         if arm in ("mitts", "link", "link-ccache", "portable"):
