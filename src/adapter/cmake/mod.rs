@@ -192,7 +192,7 @@ fn run_targets(
     let producers = graph::producers(manifest)?;
     let plan = graph::plan(manifest, &producers, targets, build)?;
     let linker = if mitts_link {
-        linker::Selection::prepare(manifest, &plan, verbose)?
+        linker::Selection::prepare(manifest, &plan, verbose, hasher)?
     } else {
         None
     };

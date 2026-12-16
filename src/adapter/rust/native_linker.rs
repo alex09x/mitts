@@ -123,7 +123,7 @@ impl NativeLinker {
         let backend = Backend::host()?;
         let source = find_sidecar()?;
         let directory = private_directory()?;
-        let (driver, key) = Self::identity(backend, source, Some(&directory))?;
+        let (driver, key) = Self::identity(backend, source, Some(&directory), Sha256::digest_file)?;
         Ok(Self {
             backend,
             driver,
@@ -133,14 +133,15 @@ impl NativeLinker {
     }
 
     /// Plan without creating a snapshot. Check the snapshot key before use.
-    pub(crate) fn planned_key() -> Result<String> {
-        Self::identity(Backend::host()?, find_sidecar()?, None).map(|(_, key)| key)
+    pub(crate) fn planned_key(hash: impl Fn(&Path) -> Result<String>) -> Result<String> {
+        Self::identity(Backend::host()?, find_sidecar()?, None, hash).map(|(_, key)| key)
     }
 
     fn identity(
         backend: Backend,
         source: PathBuf,
         directory: Option<&LinkerFiles>,
+        hash: impl Fn(&Path) -> Result<String>,
     ) -> Result<(String, String)> {
         let (binary, protocol) = match backend {
             Backend::MachO => ("mitts-link-bin", "macho-arm64-v1"),
@@ -178,15 +179,12 @@ impl NativeLinker {
                 std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700))?;
             }
         }
-        let mut key = format!("{protocol}:{}", Sha256::digest_file(&binary)?);
+        let mut key = format!("{protocol}:{}", hash(&binary)?);
         if matches!(
             backend,
             Backend::ElfX86_64 | Backend::ElfAarch64 | Backend::ElfRiscv64
         ) {
-            key.push_str(&format!(
-                ":gcc={driver:?}:{}",
-                Sha256::digest_file(Path::new(&driver))?
-            ));
+            key.push_str(&format!(":gcc={driver:?}:{}", hash(Path::new(&driver))?));
         }
         Ok((driver, key))
     }

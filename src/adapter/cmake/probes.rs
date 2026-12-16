@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod programs;
+
 type Answer = Arc<OnceLock<Option<String>>>;
 
 #[derive(Debug, Default)]
@@ -28,6 +30,8 @@ pub struct Search {
     identity: String,
     dirs: Vec<PathBuf>,
     files: HashMap<String, String>,
+    #[serde(default)]
+    programs: programs::Programs,
 }
 
 impl Probes {
@@ -68,6 +72,7 @@ impl Probes {
         }
         let identity = hasher.hash(&binary)?;
         let text = output_of(driver, &["-print-search-dirs"])?;
+        let first = programs::first_directory(&text, name, version);
         let list = text.lines().find_map(|l| l.strip_prefix("libraries: ="))?;
         let dirs: Vec<_> = std::env::split_paths(list).collect();
         if dirs.is_empty() || dirs.iter().any(|d| !d.is_absolute()) {
@@ -75,12 +80,13 @@ impl Probes {
         }
         let mut saved = self.saved.lock().ok()?;
         let search = saved.entry(driver.to_owned()).or_default();
-        if search.identity != identity || search.dirs != dirs {
+        if search.identity != identity || search.dirs != dirs || search.programs.first != first {
             self.changed.store(true, Ordering::Relaxed);
             *search = Search {
                 identity,
                 dirs,
                 files: HashMap::new(),
+                programs: programs::Programs::new(first),
             };
         }
         Some(String::new())

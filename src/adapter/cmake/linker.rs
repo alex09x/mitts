@@ -22,12 +22,23 @@ pub struct Selection {
 }
 
 impl Selection {
-    pub fn prepare(manifest: &Manifest, plan: &Plan, verbose: u8) -> anyhow::Result<Option<Self>> {
+    pub fn prepare(
+        manifest: &Manifest,
+        plan: &Plan,
+        verbose: u8,
+        hasher: &super::hasher::Hasher,
+    ) -> anyhow::Result<Option<Self>> {
         let kind = |i: usize| classify::edge_kind(&manifest.edges[i]);
         if !plan.edges.iter().any(|&i| kind(i) == Kind::Link) {
             return Ok(None);
         }
-        let key = NativeLinker::planned_key()?;
+        // The normal file memo only accelerates planning. A real link still
+        // hashes the private snapshot from scratch before it can execute.
+        let key = NativeLinker::planned_key(|path| {
+            hasher
+                .hash(&path.canonicalize()?)
+                .ok_or_else(|| anyhow::anyhow!("cannot hash linker input {}", path.display()))
+        })?;
         let mut commands = HashMap::new();
         for &i in &plan.edges {
             let edge = &manifest.edges[i];

@@ -97,8 +97,7 @@ pub fn tool_identity(program: &Path, hasher: &Hasher) -> Option<String> {
                 output_of(program, &["--version"])?
             ));
             for proper in ["cc1", "cc1plus"] {
-                let arg = format!("-print-prog-name={proper}");
-                if let Some(path) = output_of(program, &[&arg]) {
+                if let Some(path) = hasher.probes.program(program, proper, hasher) {
                     let path = PathBuf::from(path);
                     if path.is_absolute() {
                         if let Some(hash) = hasher.hash(&path) {
@@ -119,8 +118,7 @@ pub fn runtime_identity(driver: &Path, hasher: &Hasher) -> Option<String> {
         let mut payload = String::new();
         // The linker the driver runs when the command does not choose one.
         for program in ["ld", "collect2"] {
-            let arg = format!("-print-prog-name={program}");
-            let Some(found) = output_of(driver, &[&arg]) else {
+            let Some(found) = hasher.probes.program(driver, program, hasher) else {
                 continue;
             };
             let path = if found.contains('/') {
