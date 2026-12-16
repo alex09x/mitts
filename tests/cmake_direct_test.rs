@@ -82,6 +82,13 @@ fn local_plan_needs_no_shared_history_and_revalidates_missing_inputs() {
     let warm = build(&root, 5);
     assert!(warm.contains("local plan verified"), "{warm}");
     assert!(!tmp.path().join("cache").exists());
+    let untraced = build_with_mode(&root, 5, Some("off"));
+    assert!(!untraced.contains("local plan verified"));
+    build(&root, 5);
+    fs::remove_file(root.join("build/app")).unwrap();
+    let restored = build(&root, 5);
+    assert!(!restored.contains("local plan verified"));
+    assert!(build(&root, 5).contains("local plan verified"));
     fs::write(root.join("first/value.h"), "#define VALUE 10\n").unwrap();
     build(&root, 10);
     fs::write(root.join("first/optional.h"), "#define EXTRA 2\n").unwrap();

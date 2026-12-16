@@ -86,7 +86,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
 
     let jobs = crate::core::jobs::limit()?;
     let mut manifest = ninja::load(&build, "build.ninja")?;
-    if let Some(count) = local::check(&build, options, &manifest) {
+    if let Some(count) = local::check(&build, options, &manifest, jobs) {
         if options.verbose > 0 {
             eprintln!("      local plan verified");
         }
@@ -176,7 +176,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         state.memo = hasher.into_memo();
     }
     if counts.failed == 0 && options.portable {
-        local::save(&build, &mut state, collector);
+        local::save(&build, &mut state, collector, &manifest, options);
     }
     let status = if counts.failed > 0 {
         "Failed"

@@ -141,7 +141,7 @@ impl Snapshot {
         (!out.files.is_empty()).then_some(out)
     }
 
-    fn validate(&self, shared: &job::Shared<'_>, plan: &graph::Plan) -> Option<usize> {
+    fn inputs(&self, shared: &job::Shared<'_>) -> Option<()> {
         let roots = shared.roots.as_ref()?;
         let started = freshness::nanos(std::time::SystemTime::now());
         self.search.valid(roots)?;
@@ -161,6 +161,11 @@ impl Snapshot {
                 return None;
             }
         }
+        Some(())
+    }
+
+    fn actions(&self, shared: &job::Shared<'_>, plan: &graph::Plan) -> Option<usize> {
+        let roots = shared.roots.as_ref()?;
         let mut count = 0;
         for &i in &plan.edges {
             let edge = shared.effective_edge(i);
@@ -195,12 +200,17 @@ impl Snapshot {
     }
 }
 
-pub(super) fn check(build: &Path, opts: &CmakeBuildOptions, manifest: &Manifest) -> Option<usize> {
+pub(super) fn check(
+    build: &Path,
+    opts: &CmakeBuildOptions,
+    manifest: &Manifest,
+    jobs: usize,
+) -> Option<usize> {
     if opts.no_cache || !opts.portable || !trace::enabled() {
         return None;
     }
-    let mut local = storage::load(build)?;
     let producers = graph::producers(manifest).ok()?;
+    let mut local = storage::load(build)?;
     let mut count = 0;
     if manifest
         .edges
@@ -249,11 +259,50 @@ pub(super) fn check(build: &Path, opts: &CmakeBuildOptions, manifest: &Manifest)
         previous: &HashMap::new(),
         console: false,
     };
-    Some(count + local.validate(&shared, &plan)?)
+    // Header checks and command/tool identity checks are independent.
+    // Nothing can execute until both agree on the complete requested plan.
+    if jobs > 1 && local.files.len() >= 64 {
+        return std::thread::scope(|scope| {
+            let inputs = std::thread::Builder::new()
+                .spawn_scoped(scope, || local.inputs(&shared))
+                .ok()?;
+            let actions = local.actions(&shared, &plan);
+            inputs.join().ok()??;
+            Some(count + actions?)
+        });
+    }
+    local.inputs(&shared)?;
+    Some(count + local.actions(&shared, &plan)?)
 }
 
-pub(super) fn save(build: &Path, state: &mut State, collector: Collector) -> Option<()> {
+pub(super) fn save(
+    build: &Path,
+    state: &mut State,
+    collector: Collector,
+    manifest: &Manifest,
+    opts: &CmakeBuildOptions,
+) -> Option<()> {
+    let producers = graph::producers(manifest).ok()?;
+    if producers.contains_key("build.ninja") {
+        let regen = graph::plan(manifest, &producers, &["build.ninja".into()], build).ok()?;
+        for i in regen.edges {
+            let edge = &manifest.edges[i];
+            if !edge.is_phony() && (!edge.generator || edge.outputs.first()? != "build.ninja") {
+                return None;
+            }
+        }
+    }
     let mut snapshot = Snapshot::collect(state, collector)?;
+    let targets = graph::targets(manifest, &opts.targets);
+    for i in graph::plan(manifest, &producers, &targets, build)
+        .ok()?
+        .edges
+    {
+        let edge = &manifest.edges[i];
+        if !edge.is_phony() && !snapshot.units.contains_key(edge.outputs.first()?) {
+            return None;
+        }
+    }
     snapshot.memo = std::mem::take(&mut state.memo);
     snapshot.searches = std::mem::take(&mut state.searches);
     storage::write(build, &snapshot)
