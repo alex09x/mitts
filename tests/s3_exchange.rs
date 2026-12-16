@@ -22,6 +22,8 @@ struct Bucket {
 
 impl Bucket {
     fn reply(&mut self, mut socket: TcpStream) {
+        // Only accept is polled. The request may arrive after the connection.
+        socket.set_nonblocking(false).unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -67,6 +69,23 @@ impl Bucket {
         .unwrap();
         socket.write_all(&body).unwrap();
     }
+}
+
+#[test]
+fn accepted_socket_waits_for_the_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (socket, _) = listener.accept().unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        client.write_all(b"GET /test HTTP/1.1\r\n\r\n").unwrap();
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).unwrap();
+        reply
+    });
+    Bucket::default().reply(socket);
+    assert!(writer.join().unwrap().starts_with("HTTP/1.1 404"));
 }
 
 struct Server {

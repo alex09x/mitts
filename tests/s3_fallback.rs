@@ -15,6 +15,7 @@ use std::sync::{
 use std::time::Duration;
 
 fn reply(mut stream: TcpStream, missing: bool) -> bool {
+    stream.set_nonblocking(false).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
