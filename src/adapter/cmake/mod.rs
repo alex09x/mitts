@@ -151,6 +151,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         }
     }
     let targets = graph::targets(&manifest, &options.targets);
+    hasher.local.enabled = local::eligible(options, &manifest);
     let report = run_targets(
         &manifest,
         &build,
@@ -175,7 +176,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         state.searches = std::mem::take(&mut hasher.probes).finish();
         state.memo = hasher.into_memo();
     }
-    if counts.failed == 0 && options.portable {
+    if counts.failed == 0 && collector.enabled {
         local::save(&build, &mut state, collector, &manifest, options);
     }
     let status = if counts.failed > 0 {

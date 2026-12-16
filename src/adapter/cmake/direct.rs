@@ -202,10 +202,12 @@ pub(super) fn record(
     search.valid(roots)?;
     let text = super::packed::encode(&serde_json::to_string(&search).ok()?)?;
     let hash = checksum(&index, key, &text);
-    shared
-        .hasher
-        .local
-        .note(edge, index.clone(), search, inputs);
+    if shared.hasher.local.enabled {
+        shared
+            .hasher
+            .local
+            .note(edge, index.clone(), search, inputs);
+    }
     store
         .ac
         .record_manifest_entry(&index, vec![(hash, text)], key)

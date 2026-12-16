@@ -27,13 +27,19 @@ struct Observation {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Collector(Mutex<HashMap<String, Observation>>);
+pub(super) struct Collector {
+    pub enabled: bool,
+    found: Mutex<HashMap<String, Observation>>,
+}
 
 impl Collector {
     // Only a validated search can supply negative dependencies. In particular,
     // a depfile or an untraced adaptive edit is insufficient.
     pub fn note(&self, edge: &Edge, index: String, search: Search, inputs: &[(String, String)]) {
-        if let Ok(mut found) = self.0.lock() {
+        if !self.enabled {
+            return;
+        }
+        if let Ok(mut found) = self.found.lock() {
             found.insert(
                 edge.outputs[0].clone(),
                 Observation {
@@ -66,7 +72,7 @@ struct Snapshot {
 
 impl Snapshot {
     fn collect(state: &State, collector: Collector) -> Option<Self> {
-        let mut found = collector.0.into_inner().ok()?;
+        let mut found = collector.found.into_inner().ok()?;
         if found.is_empty() {
             return None;
         }
@@ -200,13 +206,22 @@ impl Snapshot {
     }
 }
 
+// CMake may need to discover new source files before the selected graph
+// even exists. Such builds must use the regular generator path.
+pub(super) fn eligible(opts: &CmakeBuildOptions, manifest: &Manifest) -> bool {
+    opts.portable
+        && !opts.no_cache
+        && trace::enabled()
+        && !manifest.edges.iter().any(|e| e.rule == "VERIFY_GLOBS")
+}
+
 pub(super) fn check(
     build: &Path,
     opts: &CmakeBuildOptions,
     manifest: &Manifest,
     jobs: usize,
 ) -> Option<usize> {
-    if opts.no_cache || !opts.portable || !trace::enabled() {
+    if !eligible(opts, manifest) {
         return None;
     }
     let producers = graph::producers(manifest).ok()?;
@@ -306,4 +321,23 @@ pub(super) fn save(
     snapshot.memo = std::mem::take(&mut state.memo);
     snapshot.searches = std::mem::take(&mut state.searches);
     storage::write(build, &snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glob_verification_always_uses_the_generator_path() {
+        let manifest = super::super::ninja::parse_str(
+            "rule VERIFY_GLOBS\n  command = cmake -P verify.cmake\n  generator = 1\n\
+             build checked: VERIFY_GLOBS verify.cmake\n",
+        )
+        .unwrap();
+        let options = CmakeBuildOptions {
+            portable: true,
+            ..Default::default()
+        };
+        assert!(!eligible(&options, &manifest));
+    }
 }
