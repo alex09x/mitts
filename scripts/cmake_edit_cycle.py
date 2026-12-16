@@ -17,6 +17,9 @@ from cmake_resources import measure as measure_resources
 
 ARMS = ["ninja", "ccache", "mitts", "link", "make", "link-ccache", "portable"]
 PROJECTS = {
+    "pugixml": ("v1.14", "src/pugixml.cpp", "src/pugixml.hpp",
+                "MITTS_HEADER_REVISION 1", "MITTS_HEADER_REVISION 2",
+                "MITTS_HEADER_REVISION", "pugixml", ["-DPUGIXML_BUILD_TESTS=ON"]),
     "tinyxml2": ("10.0.0", "tinyxml2.cpp", "tinyxml2.h",
                  "TIXML2_PATCH_VERSION = 0", "TIXML2_PATCH_VERSION = 1",
                  "TIXML2_PATCH_VERSION", "tinyxml2", ["-Dtinyxml2_BUILD_TESTING=ON"]),
@@ -40,12 +43,19 @@ def prepare(repo, dst, name):
         out.write("\nadd_executable(edit_probe edit_probe.cpp)\n"
                   f"target_link_libraries(edit_probe PRIVATE {lib})\n"
                   'set_target_properties(edit_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")\n')
-    include = "fmt/base.h" if name == "fmt" else header
+    include = header.removeprefix("include/").removeprefix("src/")
     (dst / "edit_probe.cpp").write_text(
         f'#include <{include}>\n#include <cstdio>\nextern "C" int revision();\n'
         f'int main() {{ std::printf("%d:%d\\n", revision(), {version}); }}\n')
     cpp = dst / unit
-    cpp.write_bytes(cpp.read_bytes() + b'\nextern "C" int revision() { return 1; }\n')
+    definition = b'\nextern "C" int revision() { return 1; }\n'
+    if name == "pugixml":
+        # Upstream test_version.cpp enforces the actual release version.
+        with (dst / header).open("a") as out:
+            out.write(f"\n#define {old}\n")
+        # Two header-only tests include the implementation as well.
+        definition = b"\n#ifndef PUGIXML_HEADER_ONLY\n" + definition + b"#endif\n"
+    cpp.write_bytes(cpp.read_bytes() + definition)
     return revision, cpp, dst / header, old, new, flags
 
 
