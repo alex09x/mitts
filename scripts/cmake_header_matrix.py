@@ -25,6 +25,21 @@ from cmake_resources import measure
 
 # Target, public header, consumer check, extra CMake options.
 CASES = {
+    "utfcpp": ("utf8cpp", "source/utf8.h",
+               'std::string s = "abc"; return utf8::is_valid(s.begin(), s.end());', []),
+    "expected": ("expected", "include/tl/expected.hpp",
+                 'tl::expected<int, int> x(42); return x && *x == 42;', []),
+    "robin-map": ("robin_map", "include/tsl/robin_map.h",
+                  'tsl::robin_map<int, int> m; m[7] = 42; return m.at(7) == 42;', []),
+    "unordered_dense": ("unordered_dense", "include/ankerl/unordered_dense.h",
+                        'ankerl::unordered_dense::map<int, int> m; '
+                        'm[7] = 42; return m.at(7) == 42;', []),
+    "tinyobjloader": ("tinyobjloader", "tiny_obj_loader.h",
+                      'tinyobj::ObjReader r; return r.ParseFromString("v 1 2 3\\n", "", {}) '
+                      '&& r.GetAttrib().vertices.size() == 3;', []),
+    "gflags": ("gflags_static", "src/gflags.h.in",
+               'std::string value; return !gflags::GetCommandLineOption("missing_key", &value);',
+               []),
     "crc32c": ("crc32c", "include/crc32c/crc32c.h",
                'return crc32c::Crc32c("123456789", 9) == 0xe3069283u;', []),
     "snappy": ("snappy", "snappy.h",
@@ -83,7 +98,9 @@ def prepare(args, project, repo, arm, revision):
                   "target_compile_features(header_probe PRIVATE cxx_std_17)\n"
                   'set_target_properties(header_probe PROPERTIES '
                   'RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")\n')
-    include = header.removeprefix("include/")
+    # gflags configures its installed header from a template.
+    include = ("gflags/gflags.h" if name == "gflags" else
+               header.removeprefix("include/").removeprefix("source/"))
     (src / "mitts_header_probe.cpp").write_text(
         f'#include <{include}>\n#include <cstdio>\n#include <string>\n'
         f'static bool works() {{ {check} }}\n'

@@ -2,6 +2,12 @@
   "schema_version": "mitts_cmake_corpus_v1",
   "note": "CMake C/C++ projects for the experimental `mitts cmake build` study. Each entry is pinned to a release tag; the history replay walks the commits before it.",
   "projects": [
+    {"name": "utfcpp", "url": "https://github.com/nemtrif/utfcpp", "tag": "v4.0.5", "args": []},
+    {"name": "expected", "url": "https://github.com/TartanLlama/expected", "tag": "v1.1.0", "args": ["-DEXPECTED_BUILD_TESTS=OFF"]},
+    {"name": "robin-map", "url": "https://github.com/Tessil/robin-map", "tag": "v1.3.0", "args": []},
+    {"name": "unordered_dense", "url": "https://github.com/martinus/unordered_dense", "tag": "v4.5.0", "args": []},
+    {"name": "tinyobjloader", "url": "https://github.com/tinyobjloader/tinyobjloader", "tag": "v2.0.0rc13", "args": []},
+    {"name": "gflags", "url": "https://github.com/gflags/gflags", "tag": "v2.2.2", "args": ["-DGFLAGS_BUILD_TESTING=OFF"]},
     {"name": "snappy", "url": "https://github.com/google/snappy", "tag": "1.2.1", "args": ["-DSNAPPY_BUILD_TESTS=OFF", "-DSNAPPY_BUILD_BENCHMARKS=OFF"]},
     {"name": "re2", "url": "https://github.com/google/re2", "tag": "2023-03-01", "args": ["-DRE2_BUILD_TESTING=OFF"]},
     {"name": "crc32c", "url": "https://github.com/google/crc32c", "tag": "1.1.2", "args": ["-DCRC32C_BUILD_TESTS=OFF", "-DCRC32C_BUILD_BENCHMARKS=OFF", "-DCRC32C_USE_GLOG=OFF"]},
