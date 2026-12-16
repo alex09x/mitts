@@ -202,6 +202,32 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn ranked_queue_starts_the_longer_chain_before_independent_work() {
+        use super::super::dag_scheduler::WaveWorkQueue;
+        let node = |deps: &[&str], users: &[&str]| DagNode {
+            unit: PlannedCompilationUnit::default(),
+            dependencies: deps.iter().map(|s| s.to_string()).collect(),
+            dependents: users.iter().map(|s| s.to_string()).collect(),
+        };
+        let dag = CompilationDag {
+            nodes: HashMap::from([
+                ("a".into(), node(&[], &["b"])),
+                ("b".into(), node(&["a"], &["c"])),
+                ("c".into(), node(&["b"], &[])),
+                ("other".into(), node(&[], &[])),
+            ]),
+            leaves: vec!["other".into(), "a".into()],
+            roots: vec!["c".into(), "other".into()],
+        };
+        let queue = WaveWorkQueue::for_dag(&dag, true).unwrap();
+        assert_eq!(queue.pop_work().unwrap().0, "a");
+        queue.push_ready("b".into());
+        queue.mark_completed("a");
+        assert_eq!(queue.pop_work().unwrap().0, "b");
+        assert_eq!(queue.pop_work().unwrap().0, "other");
+    }
+
+    #[test]
     fn test_topological_waves_linear() {
         let u1 = PlannedCompilationUnit {
             package_id: "pkg1".to_string(),

@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+mod report;
 use super::dag::CompilationDag;
 use super::dag_cache::ExecutionContext;
 use super::dag_scheduler::WaveWorkQueue;
@@ -16,6 +17,7 @@ use crate::core::action::{Action, ActionResult, BuildPlan};
 use crate::core::action_cache::ActionCache;
 use crate::core::cas::ContentAddressedStore;
 use anyhow::Result;
+use report::snapshot_map;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -56,7 +58,8 @@ pub fn run_native_dag_build(
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let dag = CompilationDag::from_explanation(explanation)?;
-    let _ = dag.topological_waves()?;
+    let rank = cfg!(target_os = "macos") && opt.mode == super::types::BuildMode::Build;
+    let work_queue = Arc::new(WaveWorkQueue::for_dag(&dag, rank)?.keep_going(opt.keep_going));
 
     let completed_artifacts = Arc::new(Mutex::new(HashMap::<String, PathBuf>::new()));
     let completed_cfgs = Arc::new(Mutex::new(HashMap::<String, Vec<String>>::new()));
@@ -117,9 +120,6 @@ pub fn run_native_dag_build(
     let max_concurrency = crate::core::jobs::limit()?;
 
     let total_units = dag.len();
-    let initial_leaves = dag.leaf_ids().to_vec();
-    let work_queue =
-        Arc::new(WaveWorkQueue::with_total(initial_leaves, total_units).keep_going(opt.keep_going));
 
     let in_degrees: Arc<HashMap<String, std::sync::atomic::AtomicUsize>> = Arc::new(
         dag.node_ids()
@@ -192,7 +192,12 @@ pub fn run_native_dag_build(
         member_store: member_store.as_ref(),
     };
 
-    let cache_budget = crate::core::cache_phase::CachePhaseBudget::for_platform();
+    // The lock's presence is only a scheduling hint, never proof of freshness.
+    let rebuilding = rank
+        && !opt.release
+        && opt.profile.is_none()
+        && crate::core::FastBuildLock::lock_path_in_target(&target_dir, "dev").is_file();
+    let cache_budget = crate::core::cache_phase::CachePhaseBudget::for_platform(rebuilding);
     thread::scope(|s| {
         let mut handles = Vec::new();
 
@@ -354,34 +359,13 @@ pub fn run_native_dag_build(
     let actions = recorded_actions.lock().unwrap().clone();
     let stderr = compiler_messages.lock().unwrap().join("\n");
 
-    let n_compiled = compiled_actions.load(std::sync::atomic::Ordering::Relaxed);
-    let n_cached = cached_actions.load(std::sync::atomic::Ordering::Relaxed);
-    let n_tainted = resolved_keys
-        .lock()
-        .unwrap()
-        .values()
-        .filter(|k| k.contains(":unhashable:"))
-        .count();
-    let n_total = actions.len();
-    crate::core::build_report::set_counts(n_compiled, n_cached, n_total, false);
-    if !opt.quiet {
-        let stats = format!(
-            "[mitts::stats] compiled={} cached={} tainted={} total={} fast_lock=0",
-            n_compiled, n_cached, n_tainted, n_total
-        );
-        // Through the progress callback, so the line lands above the progress bar
-        // instead of on top of it.
-        match &opt.progress {
-            Some(cb) => cb.0(BuildProgressEvent::Diagnostic(stats)),
-            None => eprintln!("{stats}"),
-        }
-    }
-    if std::env::var("MITTS_STATS").as_deref() == Ok("json") {
-        eprintln!(
-            r#"{{"compiled": {}, "cached": {}, "tainted": {}, "total": {}, "fast_lock": 0}}"#,
-            n_compiled, n_cached, n_tainted, n_total
-        );
-    }
+    let n_tainted = report::report(
+        opt,
+        actions.len(),
+        &compiled_actions,
+        &cached_actions,
+        &resolved_keys,
+    );
 
     let result = ActionResult {
         action_id: "native-dag".to_string(),
@@ -413,16 +397,4 @@ pub fn run_native_dag_build(
         },
         result,
     ))
-}
-
-/// Snapshots a thread-safe unit map for post-build consumers (e.g. doctests).
-fn snapshot_map<T: Clone>(
-    completed: &Mutex<HashMap<String, T>>,
-) -> std::collections::BTreeMap<String, T> {
-    completed
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect()
 }
