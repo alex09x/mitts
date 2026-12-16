@@ -2,6 +2,11 @@
   "schema_version": "mitts_cmake_corpus_v1",
   "note": "CMake C/C++ projects for the experimental `mitts cmake build` study. Each entry is pinned to a release tag; the history replay walks the commits before it.",
   "projects": [
+    {"name": "snappy", "url": "https://github.com/google/snappy", "tag": "1.2.1", "args": ["-DSNAPPY_BUILD_TESTS=OFF", "-DSNAPPY_BUILD_BENCHMARKS=OFF"]},
+    {"name": "re2", "url": "https://github.com/google/re2", "tag": "2023-03-01", "args": ["-DRE2_BUILD_TESTING=OFF"]},
+    {"name": "crc32c", "url": "https://github.com/google/crc32c", "tag": "1.1.2", "args": ["-DCRC32C_BUILD_TESTS=OFF", "-DCRC32C_BUILD_BENCHMARKS=OFF", "-DCRC32C_USE_GLOG=OFF"]},
+    {"name": "cxxopts", "url": "https://github.com/jarro2783/cxxopts", "tag": "v3.2.0", "args": ["-DCXXOPTS_BUILD_TESTS=OFF", "-DCXXOPTS_BUILD_EXAMPLES=OFF"]},
+    {"name": "fast_float", "url": "https://github.com/fastfloat/fast_float", "tag": "v6.1.6", "args": ["-DFASTFLOAT_TEST=OFF"]},
     {"name": "fmt", "url": "https://github.com/fmtlib/fmt", "tag": "11.1.4", "args": ["-DFMT_TEST=ON"], "tests": true},
     {"name": "spdlog", "url": "https://github.com/gabime/spdlog", "tag": "v1.15.1", "args": ["-DSPDLOG_BUILD_TESTS=ON"], "tests": true},
     {"name": "json", "url": "https://github.com/nlohmann/json", "tag": "v3.11.3", "args": ["-DJSON_BuildTests=ON"], "tests": true},

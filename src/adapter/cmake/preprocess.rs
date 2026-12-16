@@ -78,6 +78,9 @@ pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
             | "-pedantic-errors"
             | "-fstrict-aliasing"
             | "-fno-strict-aliasing"
+            | "-fsigned-char"
+            | "-faligned-new"
+            | "-msse4.2"
             | "-O"
             | "-O0"
             | "-O1"
@@ -283,6 +286,23 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flatbuffers_and_crc32c_options_are_preserved_exactly() {
+        let mut edge = Edge {
+            command: "/usr/bin/g++ -fsigned-char -faligned-new -msse4.2 -MD -MT a.o -MF a.d -o a.o -c a.cpp".into(),
+            inputs: vec!["a.cpp".into()],
+            outputs: vec!["a.o".into()],
+            depfile: "a.d".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            arguments(&edge).unwrap()[1..4],
+            ["-fsigned-char", "-faligned-new", "-msse4.2"]
+        );
+        edge.command.push_str(" -faligned-new=unknown");
+        assert!(arguments(&edge).is_none());
+    }
 
     #[test]
     fn strict_flags_reach_the_preprocessor_in_command_order() {
