@@ -21,7 +21,7 @@ pub struct Selection {
 
 impl Selection {
     pub fn prepare(manifest: &Manifest, plan: &Plan, verbose: u8) -> anyhow::Result<Option<Self>> {
-        let kind = |i: usize| classify::kind(&manifest.edges[i].rule);
+        let kind = |i: usize| classify::edge_kind(&manifest.edges[i]);
         if !plan.edges.iter().any(|&i| kind(i) == Kind::Link) {
             return Ok(None);
         }
@@ -87,8 +87,16 @@ fn position_independent(edge: &Edge) -> Result<Option<Edge>, &'static str> {
 /// compiler driver. Keep that driver, and change only its linker selection.
 pub fn route(edge: &Edge, key: &str) -> Result<Edge, &'static str> {
     let unsupported = "expected one native C or C++ driver link without a launcher";
-    if !edge.rule.starts_with("C_") && !edge.rule.starts_with("CXX_") {
+    if !edge.rule.starts_with("C_")
+        && !edge.rule.starts_with("CXX_")
+        && !(edge.rule.starts_with("LINK_") && classify::edge_kind(edge) == Kind::Link)
+    {
         return Err(unsupported);
+    }
+    if edge.command.contains("-Wl,--dependency-file") {
+        return Err(
+            "link depfiles require a fresh configure with -DCMAKE_LINK_DEPENDS_USE_LINKER=FALSE",
+        );
     }
     if !edge.rspfile.is_empty() {
         return Err("linker response files are unsupported");
@@ -145,6 +153,20 @@ pub fn route(edge: &Edge, key: &str) -> Result<Edge, &'static str> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wefti_link_stays_a_link_after_driver_flags_are_injected() {
+        let mut edge = Edge {
+            rule: "LINK_EXECUTABLE".into(),
+            description: "Linking CXX executable example".into(),
+            command: ": && /usr/bin/c++ a.o -o example && :".into(),
+            ..Default::default()
+        };
+        edge.bindings.insert("COMMAND".into(), edge.command.clone());
+        let routed = route(&edge, "sidecar").unwrap();
+        assert_ne!(routed.command, edge.command);
+        assert_eq!(classify::edge_kind(&routed), Kind::Link);
+    }
 
     #[test]
     fn imported_data_uses_pic_and_respects_explicit_opt_out() {

@@ -24,6 +24,10 @@ mitts cmake build -v                                # commands, and why an edge 
    up its key in the cache and restores the outputs, or runs the command and stores them.
 4. When a `CMakeLists.txt` changes, CMake's own rule configures again before the build.
 
+You can also point `MITTS_CMAKE` at Wefti's `bin/cmake` compatibility command.
+Use a fresh build directory when switching generators or enabling Mitts Link.
+See [Comparing CMake and Wefti](cmake-diff.md) for the offline test procedure.
+
 ## What makes a cache key
 
 | Edge | Key |

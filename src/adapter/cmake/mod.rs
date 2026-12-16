@@ -56,7 +56,13 @@ pub fn build(options: &CmakeBuildOptions) -> Result<i32> {
     let cwd = std::env::current_dir()?;
     let source = cwd.join(options.source_dir.clone().unwrap_or_else(|| ".".into()));
     let build = cwd.join(options.build_dir.clone().unwrap_or_else(|| "build".into()));
-    configure::ensure_configured(&source, &build, &options.configure_args, options.verbose)?;
+    let mut args = options.configure_args.clone();
+    if options.mitts_link && !build.join("build.ninja").is_file() {
+        // CMake 4 and Wefti can request GNU ld depfiles. Mitts Link cannot emit
+        // these. Keep an explicit project/user override and diagnose it at link.
+        args.insert(0, "-DCMAKE_LINK_DEPENDS_USE_LINKER=FALSE".into());
+    }
+    configure::ensure_configured(&source, &build, &args, options.verbose)?;
     build_directory(&build.canonicalize()?, options)
 }
 

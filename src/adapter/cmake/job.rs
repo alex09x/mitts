@@ -83,7 +83,7 @@ pub fn process(shared: &Shared<'_>, index: usize) -> Done {
         .ok()
         .and_then(|p| cache::base_key(edge, p, shared.build_dir, shared.hasher).map(|b| (p, b)));
     let reason = match (&plan, &base) {
-        (Err(why), _) if classify::kind(&edge.rule) != Kind::Other => Some(why.clone()),
+        (Err(why), _) if classify::edge_kind(edge) != Kind::Other => Some(why.clone()),
         (Ok(_), None) => Some("an input cannot be hashed".to_string()),
         _ => None,
     };
@@ -235,7 +235,7 @@ fn run(shared: &Shared<'_>, edge: &Edge) -> (bool, String) {
     let dir = shared.build_dir;
     // A compile, archive or link output may be a link to a read-only store object after a
     // restore: the tool must write a new file, never into the store.
-    let replace = classify::kind(&edge.rule) != Kind::Other;
+    let replace = classify::edge_kind(edge) != Kind::Other;
     for output in &edge.outputs {
         let path = dir.join(output);
         if let Some(parent) = path.parent() {
@@ -258,7 +258,7 @@ fn run(shared: &Shared<'_>, edge: &Edge) -> (bool, String) {
     let mut command = Command::new("/bin/sh");
     command.current_dir(dir).stdin(Stdio::null());
     if let Some(linker) = shared.linker {
-        if classify::kind(&edge.rule) == Kind::Link {
+        if classify::edge_kind(edge) == Kind::Link {
             command.env("MITTS_CMAKE_LD_DIR", linker.tool.directory());
         }
     }

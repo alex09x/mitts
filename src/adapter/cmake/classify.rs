@@ -53,9 +53,35 @@ pub fn kind(rule: &str) -> Kind {
     }
 }
 
+/// Wefti emits generic rule names and puts the language in the description.
+/// Require both its command binding and C/C++ description so an unrelated
+/// Ninja rule with the same short name does not become a cached action.
+pub fn edge_kind(edge: &Edge) -> Kind {
+    let standard = kind(&edge.rule);
+    // The routed command has extra flags, while COMMAND stays as Ninja supplied it.
+    if standard != Kind::Other || !edge.bindings.contains_key("COMMAND") {
+        return standard;
+    }
+    let mut words = edge.description.split_whitespace();
+    let verb = words.next();
+    if !matches!(words.next(), Some("C" | "CXX")) {
+        return Kind::Other;
+    }
+    match (edge.rule.as_str(), verb, words.next()) {
+        ("COMPILE" | "COMPILE_DEPFILE", Some("Building"), Some("object")) => Kind::Compile,
+        ("STATIC_ARCHIVE", Some("Linking"), Some("static")) => Kind::Archive,
+        (
+            "LINK_DEPFILE" | "LINK_EXECUTABLE" | "LINK_SHARED_LIBRARY" | "LINK_MODULE_LIBRARY",
+            Some("Linking"),
+            Some("executable" | "shared" | "module"),
+        ) => Kind::Link,
+        _ => Kind::Other,
+    }
+}
+
 /// `Ok` with how to key the edge, or `Err` with why it runs uncached.
 pub fn classify(edge: &Edge, build_dir: &Path) -> Result<Cacheable, String> {
-    let kind = kind(&edge.rule);
+    let kind = edge_kind(edge);
     if kind == Kind::Other {
         return Err("not a compile, archive or link".into());
     }

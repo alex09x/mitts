@@ -36,6 +36,29 @@ fn edge(rule: &str, command: &str) -> Edge {
 }
 
 #[test]
+fn wefti_names_need_the_matching_command_and_language() {
+    use super::edge_kind;
+    for (name, description, expected) in [
+        ("COMPILE_DEPFILE", "Building C object a.o", Kind::Compile),
+        (
+            "STATIC_ARCHIVE",
+            "Linking CXX static library a.a",
+            Kind::Archive,
+        ),
+        ("LINK_EXECUTABLE", "Linking CXX executable demo", Kind::Link),
+        ("LINK_DEPFILE", "Linking C shared library a.so", Kind::Link),
+        ("COMPILE_DEPFILE", "Building ASM object a.o", Kind::Other),
+        ("CUSTOM_COMMAND", "Linking C executable demo", Kind::Other),
+    ] {
+        let mut e = edge(name, "example");
+        e.description = description.into();
+        assert_eq!(edge_kind(&e), Kind::Other);
+        e.bindings.insert("COMMAND".into(), e.command.clone());
+        assert_eq!(edge_kind(&e), expected);
+    }
+}
+
+#[test]
 fn rule_names_map_to_kinds() {
     assert_eq!(kind("CXX_COMPILER__fmt_unscanned_Debug"), Kind::Compile);
     assert_eq!(kind("C_COMPILER__zstd_"), Kind::Compile);
