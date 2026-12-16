@@ -96,8 +96,8 @@ pub fn select_test_targets(targets: &mut Vec<DiscoveredTarget>, opt: &RustBuildO
                 }
             }
             // `--test NAME` never names an example; `--tests` takes every tested example.
-            // In `mitts test`, `--example NAME` and `--examples` test examples too; with
-            // `--all-targets` (which also sets --tests) only `test = true` ones are tested.
+            // Explicit example selectors and test --all-targets include example
+            // harnesses even when the manifest omits test = true.
             TestRole::Example(ref ex) => {
                 (test_mode
                     && (opt.test_all_examples || opt.example_targets.iter().any(|n| n == ex)))

@@ -226,8 +226,8 @@ pub struct RustBuildOptions {
     /// The plan is only inspected (`metadata`, `tree`, `explain`), nothing is compiled:
     /// `package.rust-version` is not enforced, as in Cargo.
     pub inspect_only: bool,
-    /// `mitts test --examples`: every example is tested, `test = true` or not (with
-    /// `--tests` / `--all-targets` alone only `test = true` examples are).
+    /// `mitts test --examples` and `--all-targets` run every example harness.
+    /// `--tests` alone selects only examples with `test = true`.
     pub test_all_examples: bool,
     /// Store the project's own crates in the shared cache instead of the target's store
     /// (`member_store`); `MITTS_SHARE_WORKSPACE_CRATES=1` sets it for every command.

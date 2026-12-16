@@ -8,7 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use crate::adapter::{BuildMode, RustAdapter, RustBuildOptions};
+mod options;
+
+use crate::adapter::RustAdapter;
 use crate::cli::diagnostic::render_compiler_diagnostics;
 use crate::cli::message_format::{self, MessageFormat};
 use crate::cli::terminal::TerminalGuard;
@@ -229,65 +231,7 @@ pub fn handle_test(args: &TestArgs) -> i32 {
         return crate::cli::coverage::handle_coverage(&cov_args);
     }
 
-    let mut extra_args = Vec::new();
-    if args.workspace {
-        extra_args.push("--workspace".to_string());
-    }
-
-    let mut opt = RustBuildOptions {
-        manifest_path: crate::cli::manifest_discovery::discover_manifest(&args.manifest_path),
-        package: args
-            .package
-            .clone()
-            .or_else(|| args.packages.first().cloned()),
-        packages: args
-            .packages
-            .iter()
-            .skip(usize::from(args.package.is_none()))
-            .cloned()
-            .collect(),
-        package_versions: Vec::new(),
-        release: args.release,
-        profile: None,
-        target_dir: args.target_dir.clone(),
-        features: args.features.clone(),
-        no_default_features: args.no_default_features,
-        all_features: args.all_features,
-        extra_args,
-        no_cache: args.no_cache,
-        cache_dir: args.cache_dir.clone(),
-        target_triple: args.target.clone(),
-        locked: args.locked,
-        offline: args.offline,
-        frozen: args.frozen,
-        fast_lock: None,
-        native: true,
-        cargo: false,
-        verbose: args.verbose,
-        mode: BuildMode::Test,
-        progress: None,
-        start_dir: None,
-        test_targets: args.test.clone(),
-        all_tests: args.tests || args.all_targets,
-        all_benches: args.benches || args.all_targets,
-        bench_targets: args.bench_names.clone(),
-        all_examples: args.all_targets || args.examples,
-        bin_targets: args.bin.clone(),
-        all_bins: args.bins || args.all_targets,
-        lib_only: args.lib || args.all_targets,
-        doc_only: args.doc,
-        exclude: args.exclude.clone(),
-        example_targets: args.example.clone(),
-        test_all_examples: args.examples,
-        inspect_only: false,
-        keep_going: args.keep_going,
-        crate_types: Vec::new(),
-        quiet: args.quiet,
-        json_diagnostics: args.message_format.is_json(),
-        diagnostic_format: args.message_format.diagnostic_format(),
-        share_workspace_crates: false,
-        native_linker: None,
-    };
+    let mut opt = options::for_test(args);
     if let Err(code) = super::build_flags::apply_linker(&mut opt, args.linker) {
         return code;
     }
