@@ -124,6 +124,15 @@ pub(super) fn publish_link_outputs(
         }
     }
 
+    if let Some(relative) = super::wasm::required(unit, ctx) {
+        let (module, source) = super::wasm::publish(ctx, args.staging_dir, relative)?;
+        if unit.is_primary {
+            action_outputs.push(super::wasm::place(ctx, &module)?);
+        }
+        source_outputs.push(source);
+        cached_outputs.push(module);
+    }
+
     if let Some((_, artifact)) = preferred_artifact {
         ctx.completed_artifacts
             .lock()
