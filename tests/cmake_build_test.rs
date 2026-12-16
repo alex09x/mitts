@@ -27,7 +27,11 @@ fn have(program: &str) -> bool {
 
 /// Runs `mitts cmake build ARGS` in `project` and returns its combined output.
 fn build(project: &Path, cache: &Path, args: &[&str]) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_mitts"))
+    invoke(Path::new(env!("CARGO_BIN_EXE_mitts")), project, cache, args)
+}
+
+fn invoke(exe: &Path, project: &Path, cache: &Path, args: &[&str]) -> String {
+    let out = Command::new(exe)
         .args(["cmake", "build"])
         .args(args)
         .current_dir(project)
@@ -93,6 +97,74 @@ fn write_project(dir: &Path) {
     for (name, text) in files {
         fs::write(dir.join(name), text).unwrap();
     }
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn switching_to_mitts_link_relinks_only_the_requested_targets() {
+    use std::os::unix::fs::PermissionsExt;
+    if !have("cmake") || !have("g++") || !have("ld.bfd") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("demo with spaces");
+    let cache = tmp.path().join("store");
+    write_project(&project);
+    fs::write(
+        project.join("src/util.c"),
+        "#include <stdio.h>\nint util_value(void) { return stderr ? 5 : 0; }\n",
+    )
+    .unwrap();
+    let app = project.join("build/app");
+    let exe = tmp.path().join("mitts");
+    let sidecar = tmp.path().join("mitts-link");
+    fs::copy(env!("CARGO_BIN_EXE_mitts"), &exe).unwrap();
+    // Use a recording double in CI, or the real binary in the Linux linker lane.
+    let script =
+        "#!/bin/sh\necho called >> links.log\nexec \"${MITTS_TEST_CMAKE_LINKER:-ld.bfd}\" \"$@\"\n";
+    fs::write(&sidecar, script).unwrap();
+    fs::set_permissions(&sidecar, fs::Permissions::from_mode(0o755)).unwrap();
+    let build = |args: &[&str]| invoke(&exe, &project, &cache, args);
+    let calls = || {
+        fs::read_to_string(project.join("build/links.log"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    build(&[]);
+    assert_eq!(run(&app), "115");
+    let args = ["--linker=mitts", "--target", "app", "-v"];
+    let linked = build(&args);
+    assert!(linked.contains("Mitts Link"), "{linked}");
+    assert!(linked.lines().any(|l| l.ends_with(" -fPIC")), "{linked}");
+    assert_eq!(calls(), 2);
+    assert_eq!(run(&app), "115");
+    let warm = build(&args);
+    assert!(warm.contains("(0 ran,"), "{warm}");
+    fs::remove_file(&app).unwrap();
+    let restored = build(&args);
+    assert!(restored.contains("1 from cache"), "{restored}");
+    assert_eq!(calls(), 2);
+    assert_eq!(run(&app), "115");
+    fs::write(&sidecar, format!("{script}# different linker\n")).unwrap();
+    let changed = build(&args);
+    assert!(!changed.contains("Building CXX object"), "{changed}");
+    assert_eq!(calls(), 4);
+    let system = build(&[]);
+    assert!(!system.contains("0 from cache"), "{system}");
+    assert_eq!(calls(), 4);
+    assert_eq!(run(&app), "115");
+    fs::write(&sidecar, "#!/bin/sh\nexit 42\n").unwrap();
+    let failed = Command::new(&exe)
+        .current_dir(&project)
+        .env("MITTS_CACHE_DIR", &cache)
+        .args(["cmake", "build", "--linker=mitts", "--no-cache"])
+        .output()
+        .unwrap();
+    assert!(
+        !failed.status.success(),
+        "a failed linker must fail the build"
+    );
 }
 
 #[test]

@@ -9,6 +9,7 @@ the command may change. The design and the plan are in
 mitts cmake build                                   # source ., build directory ./build
 mitts cmake build -S . -B build -- -DCMAKE_BUILD_TYPE=Release
 mitts cmake build -B build --target fmt -j 16
+mitts cmake build -B build --linker=mitts -v
 mitts cmake build -v                                # commands, and why an edge ran uncached
 ```
 
@@ -42,7 +43,24 @@ compiles with `-MMD`, links with pre- or post-build steps, commands with shell e
 redirections, and PCH, C++20 modules and `dyndep`. Ninja's rules decide when they run: a
 missing output, a newer input, or a changed command. `-v` prints the reason per edge.
 
+## Try Mitts Link on Linux
+
+Pass `--linker=mitts` on each build to link executables, shared libraries and modules
+through the project's compiler driver. Install the matching `mitts-link` alongside
+`mitts` or on `PATH`. Without the flag the project keeps its usual linker. CMake's
+configure probes and custom commands keep their original tools in either mode.
+
+On Linux x86-64 this mode adds `-fPIC` to direct C and C++ compiles that need it.
+This lets the code access imported data such as `stderr` without copy relocations.
+Switching modes can recompile those objects once. Changing the linker binary
+invalidates links while compatible object files remain reusable.
+
+Start with a native GCC or G++ build. Linker overrides, LTO, response files and
+compiler launchers are outside this mode's scope. A linker error fails the build.
+Use `-v` to inspect the commands. GCC looks for the private copy of Mitts Link
+under the name `ld.bfd` in the directory passed via `-B`.
+
 ## Not yet
 
-Windows and macOS, keys independent of the build directory, Mitts Link for C++ links,
+Windows and macOS, keys independent of the build directory, cross-compilation,
 `cmake --install`, and CTest integration.

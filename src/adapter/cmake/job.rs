@@ -41,6 +41,7 @@ pub struct Done {
 }
 
 pub struct Shared<'a> {
+    pub linker: Option<&'a super::linker::Selection>,
     pub manifest: &'a Manifest,
     pub producers: &'a HashMap<String, usize>,
     pub build_dir: &'a Path,
@@ -48,6 +49,14 @@ pub struct Shared<'a> {
     pub hasher: &'a Hasher,
     pub previous: &'a HashMap<String, EdgeRecord>,
     pub console: bool,
+}
+
+impl Shared<'_> {
+    pub fn effective_edge(&self, index: usize) -> &Edge {
+        self.linker
+            .and_then(|s| s.commands.get(&index))
+            .unwrap_or(&self.manifest.edges[index])
+    }
 }
 
 pub fn command_digest(edge: &Edge) -> String {
@@ -58,6 +67,7 @@ pub fn process(shared: &Shared<'_>, index: usize) -> Done {
     let edge = &shared.manifest.edges[index];
     let previous = shared.previous.get(&edge.outputs[0]);
     let mut plan = classify::classify(edge, shared.build_dir);
+    let edge = shared.effective_edge(index);
     if let Ok(plan) = plan.as_mut() {
         // A file another edge of this build writes is no input of this one unless declared:
         // `-Wl,-soname,libfoo.so.1` names the symlink the next edge creates, which exists on
@@ -247,6 +257,11 @@ fn run(shared: &Shared<'_>, edge: &Edge) -> (bool, String) {
     let console = edge.pool == "console";
     let mut command = Command::new("/bin/sh");
     command.current_dir(dir).stdin(Stdio::null());
+    if let Some(linker) = shared.linker {
+        if classify::kind(&edge.rule) == Kind::Link {
+            command.env("MITTS_CMAKE_LD_DIR", linker.tool.directory());
+        }
+    }
     if console || shared.console {
         command.arg("-c").arg(&edge.command);
         let status = command.status();

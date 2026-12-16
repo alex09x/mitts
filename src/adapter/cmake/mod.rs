@@ -21,6 +21,7 @@ pub mod freshness;
 pub mod graph;
 pub mod hasher;
 pub mod job;
+mod linker;
 pub mod ninja;
 pub mod ninja_mode;
 pub mod state;
@@ -41,6 +42,7 @@ pub struct CmakeBuildOptions {
     pub targets: Vec<String>,
     pub cache_dir: Option<PathBuf>,
     pub no_cache: bool,
+    pub mitts_link: bool,
     pub verbose: u8,
     /// Arguments for the first configure (`-DCMAKE_BUILD_TYPE=Release`, ...).
     pub configure_args: Vec<String>,
@@ -94,6 +96,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
             &store,
             &hasher,
             &state,
+            false,
             jobs,
             options.verbose,
         )?;
@@ -116,6 +119,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         &store,
         &hasher,
         &state,
+        options.mitts_link,
         jobs,
         options.verbose,
     )?;
@@ -145,12 +149,19 @@ fn run_targets(
     store: &Option<cache::Store>,
     hasher: &hasher::Hasher,
     state: &state::State,
+    mitts_link: bool,
     jobs: usize,
     verbose: u8,
 ) -> Result<exec::Report> {
     let producers = graph::producers(manifest)?;
     let plan = graph::plan(manifest, &producers, targets, build)?;
+    let linker = if mitts_link {
+        linker::Selection::prepare(manifest, &plan, verbose)?
+    } else {
+        None
+    };
     let shared = job::Shared {
+        linker: linker.as_ref(),
         manifest,
         producers: &producers,
         build_dir: build,

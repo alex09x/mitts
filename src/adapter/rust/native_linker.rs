@@ -173,7 +173,11 @@ impl NativeLinker {
         })
     }
 
-    pub(super) fn key(&self) -> &str {
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory.0
+    }
+
+    pub(crate) fn key(&self) -> &str {
         &self.key
     }
 

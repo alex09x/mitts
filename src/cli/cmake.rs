@@ -62,6 +62,10 @@ pub struct CmakeBuildArgs {
     #[arg(long)]
     pub no_cache: bool,
 
+    /// Link C and C++ targets with Mitts Link on Linux
+    #[arg(long, value_enum)]
+    pub linker: Option<super::build_flags::Linker>,
+
     /// Print commands and why an edge ran uncached
     #[arg(short = 'v', long, action = clap::ArgAction::Count)]
     pub verbose: u8,
@@ -87,6 +91,7 @@ pub fn handle_cmake(args: &CmakeArgs) -> i32 {
                 targets: build_args.targets.clone(),
                 cache_dir: build_args.cache_dir.clone(),
                 no_cache: build_args.no_cache,
+                mitts_link: build_args.linker.is_some(),
                 verbose: build_args.verbose,
                 configure_args: build_args.configure_args.clone(),
             };

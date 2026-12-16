@@ -1,0 +1,177 @@
+// Mitts Build — select Mitts Link for CMake's C and C++ driver invocations.
+// Copyright (c) 2026 Alexander Panasenko
+// Contact: alex@prod.codes
+// Author: https://prod.codes/about/
+// Project: https://github.com/alex09x/mitts
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use super::classify::{self, Kind};
+use super::graph::Plan;
+use super::ninja::{Edge, Manifest};
+use super::toolchain;
+use crate::adapter::rust::native_linker::NativeLinker;
+use crate::core::hash::Sha256;
+use std::collections::HashMap;
+use std::path::Path;
+
+pub struct Selection {
+    pub tool: NativeLinker,
+    pub commands: HashMap<usize, Edge>,
+}
+
+impl Selection {
+    pub fn prepare(manifest: &Manifest, plan: &Plan, verbose: u8) -> anyhow::Result<Option<Self>> {
+        let kind = |i: usize| classify::kind(&manifest.edges[i].rule);
+        if !plan.edges.iter().any(|&i| kind(i) == Kind::Link) {
+            return Ok(None);
+        }
+        let tool = NativeLinker::prepare()?;
+        let mut commands = HashMap::new();
+        for &i in &plan.edges {
+            let edge = &manifest.edges[i];
+            let changed = match kind(i) {
+                Kind::Link => route(edge, tool.key()).map(Some),
+                Kind::Compile if cfg!(target_arch = "x86_64") => position_independent(edge),
+                _ => continue,
+            };
+            match changed {
+                Ok(Some(command)) => {
+                    commands.insert(i, command);
+                }
+                Ok(None) => {}
+                Err(e) => anyhow::bail!("--linker=mitts: {}: {e}", edge.outputs[0]),
+            }
+        }
+        if verbose > 0 {
+            eprintln!("      linker: Mitts Link");
+        }
+        Ok(Some(Self { tool, commands }))
+    }
+}
+
+// A PIE can still address imported data (stderr, C++ typeinfo) directly.
+// Use GOT references because Mitts Link does not emit ELF copy relocations.
+fn position_independent(edge: &Edge) -> Result<Option<Edge>, &'static str> {
+    let unsupported = "use a direct C/C++ compile with -fPIC";
+    let args = classify::split(&edge.command).ok_or(unsupported)?;
+    if args.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "-fno-pic" | "-fno-PIC" | "-fno-PIE" | "-fno-pie"
+        )
+    }) {
+        return Err("explicit non-PIC compilation is incompatible with Mitts Link");
+    }
+    if args
+        .iter()
+        .any(|s| s == "&&" || s == "--" || s.starts_with('@'))
+        || !args
+            .first()
+            .is_some_and(|s| toolchain::is_compiler_driver(Path::new(s)))
+    {
+        return Err(unsupported);
+    }
+    let mode = args
+        .iter()
+        .rev()
+        .find(|s| matches!(s.as_str(), "-fPIC" | "-fpic" | "-fPIE" | "-fpie"));
+    if mode.is_some_and(|s| matches!(s.as_str(), "-fPIC" | "-fpic")) {
+        return Ok(None);
+    }
+    let mut pic = edge.clone();
+    pic.command.push_str(" -fPIC");
+    Ok(Some(pic))
+}
+
+/// CMake supplies startup objects and language runtimes through the configured
+/// compiler driver. Keep that driver, and change only its linker selection.
+pub fn route(edge: &Edge, key: &str) -> Result<Edge, &'static str> {
+    let unsupported = "expected one native C or C++ driver link without a launcher";
+    if !edge.rule.starts_with("C_") && !edge.rule.starts_with("CXX_") {
+        return Err(unsupported);
+    }
+    if !edge.rspfile.is_empty() {
+        return Err("linker response files are unsupported");
+    }
+    let command = edge.command.trim();
+    let command = command
+        .strip_prefix(": && ")
+        .unwrap_or(command)
+        .trim_start();
+    let words = classify::split(command).ok_or(unsupported)?;
+    let driver = words.first().ok_or(unsupported)?;
+    let path = Path::new(driver);
+    if !path.is_absolute() || !toolchain::is_compiler_driver(path) {
+        return Err(unsupported);
+    }
+    let rest = command.strip_prefix(driver).ok_or(unsupported)?;
+    if !rest.starts_with(char::is_whitespace) || rest.contains('\n') {
+        return Err(unsupported);
+    }
+    for arg in words.iter().skip(1).take_while(|w| *w != "&&") {
+        if arg.starts_with("-fuse-ld")
+            || arg.starts_with("--ld-path")
+            || arg.starts_with("-B")
+            || arg.starts_with("-specs")
+            || arg.starts_with("--specs")
+            || arg.starts_with("-flto")
+            || arg.starts_with('@')
+            || arg.starts_with("--target")
+            || matches!(arg.as_str(), "-target" | "-m32" | "-mx32")
+        {
+            return Err("conflicting linker, LTO, cross-target or response-file option");
+        }
+    }
+    let driver = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let clang = driver
+        .file_name()
+        .is_some_and(|s| s.to_string_lossy().contains("clang"));
+    let flags = if clang {
+        r#"--ld-path="$MITTS_CMAKE_LD_DIR/ld.bfd""#
+    } else {
+        r#"-B"$MITTS_CMAKE_LD_DIR/" -fuse-ld=bfd -fno-use-linker-plugin"#
+    };
+    // The private directory changes per process. Only the staged tool's
+    // identity belongs in both the action key and Ninja freshness record.
+    let digest = Sha256::digest(key.as_bytes());
+    let mut routed = edge.clone();
+    let program = &words[0];
+    routed.command = format!(
+        "{program} {flags} -Wl,--hash-style=sysv -Wl,--build-id=none{rest} # mitts-link:{digest}"
+    );
+    Ok(routed)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imported_data_uses_pic_and_respects_explicit_opt_out() {
+        let mut edge = Edge {
+            command: "/usr/bin/cc -c a.c -o a.o".into(),
+            ..Default::default()
+        };
+        let pic = position_independent(&edge).unwrap().unwrap();
+        assert!(pic.command.ends_with(" -fPIC"));
+        assert!(position_independent(&pic).unwrap().is_none());
+        edge.command.push_str(" -fno-pic");
+        assert!(position_independent(&edge).is_err());
+    }
+
+    #[test]
+    fn linker_identity_only_changes_the_link_command() {
+        let mut edge = Edge {
+            rule: "CXX_EXECUTABLE_LINKER__app".into(),
+            command: ": && /usr/bin/c++ 'a b.o' -o app && :".into(),
+            ..Default::default()
+        };
+        let first = route(&edge, "one").unwrap();
+        assert_ne!(first.command, route(&edge, "two").unwrap().command);
+        assert!(first.command.contains("'a b.o' -o app && :"));
+        for flag in ["-fuse-ld=gold", "-B/tmp", "--ld-path=ld", "-flto", "@args"] {
+            edge.command = format!("/usr/bin/cc {flag} x.o -o app");
+            assert!(route(&edge, "one").is_err());
+        }
+    }
+}

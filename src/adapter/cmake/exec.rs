@@ -137,7 +137,7 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
                 };
                 println!("[{finished}/{total}] {label}{suffix}");
                 if verbose > 0 && done.outcome == Outcome::Ran {
-                    println!("      {}", edge.command);
+                    println!("      {}", shared.effective_edge(edge_index).command);
                 }
                 if verbose > 0 {
                     if let Some(why) = &done.uncached {
