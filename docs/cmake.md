@@ -59,8 +59,21 @@ This lets the code access imported data such as `stderr` without copy relocation
 Switching modes can recompile those objects once. Changing the linker binary
 invalidates links while compatible object files remain reusable.
 
-Start with a native GCC or G++ build. Linker overrides, LTO, response files and
-compiler launchers are outside this mode's scope. A linker error fails the build.
+Start with a native GCC or G++ build. You can also let ccache handle C++
+compilation while Mitts schedules the graph and caches archives and links.
+Use a fresh build directory for the first configure.
+
+```sh
+mitts cmake build -B build-ccache --linker=mitts -j8 -- \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+```
+
+Parallel builds start longer ready compiles first, based on the last measured
+compile time or source size when no timing is available. A cache restore
+does not replace a compilation time. Use `-j1` for serial execution.
+
+Linker overrides, LTO, response files and other compiler launchers are outside
+this mode's scope. A linker error fails the build.
 Use `-v` to inspect the commands. GCC looks for the private copy of Mitts Link
 under the name `ld.bfd` in the directory passed via `-B`.
 
@@ -68,3 +81,20 @@ under the name `ld.bfd` in the directory passed via `-B`.
 
 Windows and macOS, keys independent of the build directory, cross-compilation,
 `cmake --install`, and CTest integration.
+
+## Measure an edit cycle
+
+Use [cmake_edit_cycle.py](../scripts/cmake_edit_cycle.py) with trusted local
+Git repositories containing the tags in the script. It exports disposable copies,
+adds a consumer and checks its output after each build. Configuration is timed
+separately. The final copy runs the upstream tests with CTest.
+
+```sh
+python3 scripts/cmake_edit_cycle.py --sources /path/to/repos --project fmt \
+  --mitts /path/to/experimental/mitts --out /tmp/fmt-study --jobs 8 --trials 3
+```
+
+Each trial needs a new output directory per variant. The header edit changes
+a public version constant used by the consumer. It does not change every
+translation unit's preprocessed code. A change to a widely used inline
+function can cost much more.

@@ -52,8 +52,19 @@ impl Selection {
 // A PIE can still address imported data (stderr, C++ typeinfo) directly.
 // Use GOT references because Mitts Link does not emit ELF copy relocations.
 fn position_independent(edge: &Edge) -> Result<Option<Edge>, &'static str> {
-    let unsupported = "use a direct C/C++ compile with -fPIC";
+    let unsupported = "use a direct C/C++ compile or ccache with -fPIC";
     let args = classify::split(&edge.command).ok_or(unsupported)?;
+    let driver = match args.as_slice() {
+        [launcher, compiler, ..]
+            if Path::new(launcher)
+                .file_name()
+                .is_some_and(|n| n == "ccache") =>
+        {
+            compiler
+        }
+        [compiler, ..] => compiler,
+        _ => return Err(unsupported),
+    };
     if args.iter().any(|s| {
         matches!(
             s.as_str(),
@@ -65,9 +76,7 @@ fn position_independent(edge: &Edge) -> Result<Option<Edge>, &'static str> {
     if args
         .iter()
         .any(|s| s == "&&" || s == "--" || s.starts_with('@'))
-        || !args
-            .first()
-            .is_some_and(|s| toolchain::is_compiler_driver(Path::new(s)))
+        || !toolchain::is_compiler_driver(Path::new(driver))
     {
         return Err(unsupported);
     }
@@ -166,6 +175,23 @@ mod tests {
         let routed = route(&edge, "sidecar").unwrap();
         assert_ne!(routed.command, edge.command);
         assert_eq!(classify::edge_kind(&routed), Kind::Link);
+    }
+
+    #[test]
+    fn ccache_launcher_keeps_its_driver_and_does_not_bypass_the_launcher() {
+        let mut edge = Edge {
+            rule: "CXX_COMPILER__demo".into(),
+            command: "ccache /usr/bin/c++ -MD -MF demo.d -c demo.cc -o demo.o".into(),
+            ..Default::default()
+        };
+        let pic = position_independent(&edge).unwrap().unwrap();
+        assert_eq!(pic.command, format!("{} -fPIC", edge.command));
+        assert!(classify::classify(&pic, Path::new(".")).is_err());
+        assert!(position_independent(&pic).unwrap().is_none());
+        edge.command = "/usr/bin/ccache /usr/bin/gcc -c demo.c -o demo.o".into();
+        assert!(position_independent(&edge).unwrap().is_some());
+        edge.command = "ccache other-tool demo.cpp".into();
+        assert!(position_independent(&edge).is_err());
     }
 
     #[test]

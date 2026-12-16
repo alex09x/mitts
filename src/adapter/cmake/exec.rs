@@ -14,7 +14,8 @@
 use super::graph::Plan;
 use super::job::{self, Done, Outcome, Shared};
 use super::state::EdgeRecord;
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -31,6 +32,18 @@ pub struct Report {
     pub records: HashMap<String, EdgeRecord>,
 }
 
+type Ready = BinaryHeap<(u64, Reverse<usize>, usize)>;
+
+// Prefer measured durations. On a first build use file length to order
+// unmeasured compiles among themselves, without comparing bytes to time.
+fn priority(previous: Option<&EdgeRecord>, size: impl FnOnce() -> u64) -> u64 {
+    const MEASURED: u64 = 1 << 63;
+    match previous.and_then(|record| record.compile_us) {
+        Some(us) => MEASURED + us.min(MEASURED - 2),
+        None => size().min(MEASURED - 1),
+    }
+}
+
 pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report {
     let manifest = shared.manifest;
     let mut waiting: HashMap<usize, usize> = plan
@@ -38,12 +51,33 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
         .iter()
         .map(|&e| (e, plan.waits_for.get(&e).map_or(0, Vec::len)))
         .collect();
-    let mut ready: VecDeque<usize> = plan
-        .edges
-        .iter()
-        .copied()
-        .filter(|e| waiting[e] == 0)
-        .collect();
+    let mut sequence = 0;
+    let mut enqueue = |ready: &mut Ready, index: usize| {
+        let edge = &manifest.edges[index];
+        let score = if jobs <= 1 {
+            0
+        } else if edge.is_phony() {
+            u64::MAX
+        } else if super::classify::edge_kind(edge) == super::classify::Kind::Compile {
+            let previous = shared.previous.get(&edge.outputs[0]);
+            priority(previous, || {
+                edge.inputs
+                    .first()
+                    .and_then(|s| shared.build_dir.join(s).metadata().ok())
+                    .map_or(0, |m| m.len())
+            })
+        } else {
+            0
+        };
+        ready.push((score, Reverse(sequence), index));
+        sequence += 1;
+    };
+    let mut ready = Ready::new();
+    for &index in &plan.edges {
+        if waiting[&index] == 0 {
+            enqueue(&mut ready, index);
+        }
+    }
     let total = plan
         .edges
         .iter()
@@ -62,15 +96,15 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
     std::thread::scope(|scope| {
         loop {
             // Start what may start.
-            let mut deferred = VecDeque::new();
+            let mut deferred = Vec::new();
             while !stop && running < jobs.max(1) {
-                let Some(edge_index) = ready.pop_front() else {
+                let Some(item @ (_, _, edge_index)) = ready.pop() else {
                     break;
                 };
                 let edge = &manifest.edges[edge_index];
                 if edge.is_phony() {
                     // Nothing to run: its consumers may go at once.
-                    complete(edge_index, plan, &mut waiting, &mut ready);
+                    complete(edge_index, plan, &mut waiting, |i| enqueue(&mut ready, i));
                     continue;
                 }
                 let pool = edge.pool.clone();
@@ -81,7 +115,7 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
                 };
                 let used = in_pool.entry(pool).or_default();
                 if *used >= depth {
-                    deferred.push_back(edge_index);
+                    deferred.push(item);
                     continue;
                 }
                 *used += 1;
@@ -155,7 +189,7 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
                 report.records.insert(edge.outputs[0].clone(), record);
             }
             if done.outcome != Outcome::Failed {
-                complete(edge_index, plan, &mut waiting, &mut ready);
+                complete(edge_index, plan, &mut waiting, |i| enqueue(&mut ready, i));
             }
         }
     });
@@ -172,14 +206,48 @@ fn complete(
     edge: usize,
     plan: &Plan,
     waiting: &mut HashMap<usize, usize>,
-    ready: &mut VecDeque<usize>,
+    mut enqueue: impl FnMut(usize),
 ) {
     for &next in plan.unblocks.get(&edge).into_iter().flatten() {
         if let Some(count) = waiting.get_mut(&next) {
             *count -= 1;
             if *count == 0 {
-                ready.push_back(next);
+                enqueue(next);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn longest_ready_compile_first_with_fifo_ties() {
+        let known = EdgeRecord {
+            compile_us: Some(10),
+            ..Default::default()
+        };
+        let mut queue = Ready::new();
+        for (i, bytes) in [3, 17, 17].into_iter().enumerate() {
+            queue.push((priority(None, || bytes), Reverse(i), i));
+        }
+        queue.push((priority(Some(&known), || unreachable!()), Reverse(3), 3));
+        for i in [3, 1, 2, 0] {
+            assert_eq!(queue.pop().unwrap().2, i);
+        }
+    }
+
+    #[test]
+    fn a_job_is_not_ready_until_its_last_input_finishes() {
+        let mut plan = Plan::default();
+        plan.unblocks.insert(0, vec![2]);
+        plan.unblocks.insert(1, vec![2]);
+        let mut waiting = HashMap::from([(2, 2)]);
+        let mut ready = vec![];
+        complete(1, &plan, &mut waiting, |i| ready.push(i));
+        assert!(ready.is_empty());
+        complete(0, &plan, &mut waiting, |i| ready.push(i));
+        assert_eq!(ready, [2]);
     }
 }

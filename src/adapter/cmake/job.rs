@@ -123,6 +123,7 @@ fn cached_edge(
         {
             if cache::restore(store, &entry, dir, shared.hasher).is_ok() {
                 let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
+                    compile_us: previous.and_then(|r| r.compile_us),
                     command,
                     key: Some(key),
                     discovered,
@@ -133,7 +134,9 @@ fn cached_edge(
             }
         }
     }
+    let started = std::time::Instant::now();
     let (ok, log) = run(shared, edge);
+    let compile_us = (plan.kind == Kind::Compile).then(|| started.elapsed().as_micros() as u64);
     if !ok {
         return done(Outcome::Failed, None, log);
     }
@@ -155,6 +158,7 @@ fn cached_edge(
         }
     }
     let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
+        compile_us,
         command,
         key: Some(key),
         discovered: hashed,
@@ -177,14 +181,24 @@ fn plain_edge(shared: &Shared<'_>, edge: &Edge, previous: Option<&EdgeRecord>) -
     ) {
         return done(Outcome::UpToDate, None, String::new());
     }
-    // Taken before the command runs: an input changed while it ran reruns it next time.
-    let input_time = freshness::newest_input(shared.manifest, shared.producers, dir, edge, None)
-        .map(freshness::nanos);
+    // A launcher reports its headers only after compilation. Comparing their
+    // timestamps with the source alone reruns every compile with a newer header.
+    // Bound the cutoff by the start so edits made during the command stay dirty.
+    let started = std::time::SystemTime::now();
+    let input_time = if edge.depfile.is_empty() {
+        freshness::newest_input(shared.manifest, shared.producers, dir, edge, None)
+            .map(freshness::nanos)
+    } else {
+        Some(freshness::nanos(started))
+    };
     let (ok, log) = run(shared, edge);
     if !ok {
         return done(Outcome::Failed, None, log);
     }
-    let discovered = read_depfile(dir, edge).unwrap_or_default();
+    let discovered = match read_depfile(dir, edge) {
+        Ok(paths) => paths,
+        Err(message) => return done(Outcome::Ran, None, format!("{log}{message}\n")),
+    };
     // Outputs a command did not write (restat-style generators) keep no stamp.
     let outputs = edge
         .outputs
@@ -192,6 +206,7 @@ fn plain_edge(shared: &Shared<'_>, edge: &Edge, previous: Option<&EdgeRecord>) -
         .filter_map(|o| super::hasher::Stamp::of(&dir.join(o)).map(|s| (o.clone(), s)))
         .collect();
     let record = EdgeRecord {
+        compile_us: None,
         command,
         key: None,
         discovered: discovered.into_iter().map(|p| (p, String::new())).collect(),

@@ -168,6 +168,49 @@ fn switching_to_mitts_link_relinks_only_the_requested_targets() {
 }
 
 #[test]
+fn newer_discovered_headers_do_not_force_unrelated_compiles() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, SystemTime};
+    if !have("cmake") || !have("c++") {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let launcher = dir.join("ccache");
+    fs::write(&launcher, "#!/bin/sh\necho x >> launched\nexec \"$@\"\n").unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        dir.join("CMakeLists.txt"),
+        "cmake_minimum_required(VERSION 3.16)\nproject(test CXX)\nadd_executable(app app.cpp)\n",
+    )
+    .unwrap();
+    let source = dir.join("app.cpp");
+    fs::write(
+        &source,
+        "#include \"config.h\"\n#include <cstdio>\nint main() { puts(VALUE); }\n",
+    )
+    .unwrap();
+    fs::File::open(source)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
+    let header = dir.join("config.h");
+    fs::write(&header, "#define VALUE \"one\"\n").unwrap();
+    let flag = format!("-DCMAKE_CXX_COMPILER_LAUNCHER={}", launcher.display());
+    let cache = dir.join("cache");
+    let binary = dir.join("build/app");
+    let calls = || fs::read_to_string(dir.join("build/launched")).unwrap();
+    build(dir, &cache, &["--", &flag]);
+    assert_eq!(run(&binary), "one");
+    build(dir, &cache, &[]);
+    assert_eq!(calls(), "x\n");
+    fs::write(header, "#define VALUE \"two\"\n").unwrap();
+    build(dir, &cache, &[]);
+    assert_eq!(run(&binary), "two");
+    assert_eq!(calls(), "x\nx\n");
+}
+
+#[test]
 fn cmake_project_builds_and_reuses_the_cache() {
     if !have("cmake") || !have("c++") || !have("cc") {
         eprintln!("skipped: cmake or a C/C++ compiler is not installed");

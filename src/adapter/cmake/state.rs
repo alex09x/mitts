@@ -22,6 +22,9 @@ const SCHEMA: u32 = 1;
 /// The last successful run of one edge, keyed by its first output.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EdgeRecord {
+    /// Elapsed time on the last real compile. Never used for cache validity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compile_us: Option<u64>,
     /// Digest of the command (and response file content).
     pub command: String,
     /// The cache key of a cached edge's result.
