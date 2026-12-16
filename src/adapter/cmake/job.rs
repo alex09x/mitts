@@ -169,12 +169,13 @@ fn cached_edge(
             return done(Outcome::Direct, Some(record), log);
         }
     }
+    let matching = previous.filter(|r| r.command == command);
     let probe = if plan.kind == Kind::Compile && shared.store.is_some() {
-        super::preprocess::probe(edge, dir, shared.roots.as_ref())
+        super::preprocess::probe(edge, shared, matching)
     } else {
         None
     };
-    if let (Some(probe), Some(record)) = (&probe, previous.filter(|r| r.command == command)) {
+    if let (Some(probe), Some(record)) = (&probe, matching) {
         if let Some(updated) = probe.reuse(record, edge, base, dir, shared.hasher) {
             // Remember the new header content for a future clean build. The
             // previous depfile is valid because the input paths are identical.

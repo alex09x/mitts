@@ -68,8 +68,8 @@ and the cached object passes verification. The log calls this a
 `direct portable` hit. A new header earlier in the include path triggers
 a fresh check.
 
-The raw trace lives in a temporary private directory during the probe. The
-local cache retains search paths and tool metadata. Set
+Mitts reads the trace through a pipe. The local cache retains search paths
+and tool metadata. Set
 `MITTS_CMAKE_TRACE=off` to disable recording and direct lookup. Missing,
 blocked or unsupported tracing falls back to preprocessing. Mitts can replay
 plain GCC warnings that name the source file, rebasing the location to the
@@ -77,6 +77,13 @@ receiving checkout. If the diagnostic format is unfamiliar, the compiler
 runs locally so the user still sees the warning.
 
 ## Editing shared headers
+
+If you rebuild after each edit, try `MITTS_CMAKE_TRACE=adaptive` with
+`--portable`. When a previously tracked input changes and the command stays
+the same, Mitts can skip tracing and ask GCC to preprocess the source again.
+It still checks which headers GCC selected. The first repeat without edits
+may take longer because Mitts records the search then. By default Mitts
+records it during the edit build, so the next checkout can reuse it right away.
 
 For a direct system GCC or G++ object build on Linux, Mitts can keep the local
 object when an edited header leaves the preprocessed source unchanged. The first

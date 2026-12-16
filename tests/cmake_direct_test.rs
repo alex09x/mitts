@@ -39,7 +39,16 @@ int main() { return VALUE + EXTRA; }
 }
 
 fn build(root: &Path, result: i32) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
+    build_with_mode(root, result, None)
+}
+
+fn build_with_mode(root: &Path, result: i32, mode: Option<&str>) -> String {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mitts"));
+    cmd.env_remove("MITTS_CMAKE_TRACE");
+    if let Some(mode) = mode {
+        cmd.env("MITTS_CMAKE_TRACE", mode);
+    }
+    let output = cmd
         .args(["cmake", "build", "--portable", "-v"])
         .current_dir(root)
         .env_remove("LD_LIBRARY_PATH")
@@ -82,6 +91,58 @@ fn strict_mode_reuses_only_matching_compile_options() {
         let log = build(&root, 5);
         assert_eq!(log.contains("direct portable"), hit, "{log}");
     }
+}
+
+#[test]
+fn edited_header_uses_preprocessing_until_a_verified_search_is_available() {
+    let build = |root: &Path, value| build_with_mode(root, value, Some("adaptive"));
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    let b = tmp.path().join("b");
+    let c = tmp.path().join("c");
+    for root in [&a, &b, &c] {
+        project(root);
+    }
+    build(&a, 5);
+    for root in [&a, &b, &c] {
+        fs::write(root.join("fallback/value.h"), "#define VALUE 6\n").unwrap();
+    }
+    build(&a, 6);
+    let first = build(&b, 6);
+    assert!(first.contains("(portable)"), "{first}");
+    let second = build(&c, 6);
+    assert!(second.contains("(direct portable)"), "{second}");
+    fs::write(a.join("fallback/value.h"), "#define VALUE 7\n").unwrap();
+    build(&a, 7);
+    fs::write(a.join("first/value.h"), "#define VALUE 9\n").unwrap();
+    build(&a, 9);
+    fs::remove_file(a.join("first/value.h")).unwrap();
+    build(&a, 7);
+    build(&a, 7);
+    fs::write(a.join("first/optional.h"), "#define EXTRA 1\n").unwrap();
+    build(&a, 8);
+}
+
+#[test]
+fn default_records_the_edited_search_immediately() {
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    let b = tmp.path().join("b");
+    project(&a);
+    project(&b);
+    build(&a, 5);
+    for root in [&a, &b] {
+        fs::write(root.join("fallback/value.h"), "#define VALUE 6\n").unwrap();
+    }
+    build(&a, 6);
+    let log = build(&b, 6);
+    assert!(log.contains("(direct portable)"), "{log}");
 }
 
 #[test]

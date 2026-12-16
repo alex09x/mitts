@@ -132,10 +132,16 @@ fn warning_flag(arg: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-'))
 }
 
-pub fn probe(edge: &Edge, dir: &Path, roots: Option<&super::portable::Roots>) -> Option<Probe> {
+pub(super) fn probe(
+    edge: &Edge,
+    shared: &super::job::Shared<'_>,
+    previous: Option<&EdgeRecord>,
+) -> Option<Probe> {
     if !cfg!(target_os = "linux") {
         return None;
     }
+    let roots = shared.roots.as_ref();
+    let dir = shared.build_dir;
     let mut args = if let Some(roots) = roots {
         roots.arguments(edge)?
     } else {
@@ -173,7 +179,19 @@ pub fn probe(edge: &Edge, dir: &Path, roots: Option<&super::portable::Roots>) ->
         ])
         .current_dir(dir)
         .stdin(Stdio::null());
-    let (output, observations) = match roots.and_then(|_| super::trace::run(&cmd)) {
+    // In adaptive mode let GCC resolve the full current search without tracing
+    // every syscall. This is only a scheduling hint, never evidence for a hit.
+    // On a cold build or a repeat with stable inputs, collect the search proof
+    // so subsequent checkouts can bypass preprocessing entirely.
+    let defer = roots.is_some()
+        && std::env::var_os("MITTS_CMAKE_TRACE").is_some_and(|v| v == "adaptive")
+        && previous.is_some_and(|old| {
+            old.preprocessed.is_some() && !cache::still_matches(&old.discovered, dir, shared.hasher)
+        });
+    let traced = roots
+        .filter(|_| !defer)
+        .and_then(|_| super::trace::run(&cmd));
+    let (output, observations) = match traced {
         Some(pair) => pair,
         None => (cmd.output().ok()?, None),
     };
