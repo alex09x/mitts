@@ -1,0 +1,204 @@
+// Mitts Build — share compiler probes across CMake workers.
+// Copyright (c) 2026 Alexander Panasenko
+// Contact: alex@prod.codes
+// Author: https://prod.codes/about/
+// Project: https://github.com/alex09x/mitts
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use super::hasher::Hasher;
+use super::toolchain::output_of;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+type Answer = Arc<OnceLock<Option<String>>>;
+
+#[derive(Debug, Default)]
+pub struct Probes {
+    // A new set for each invocation, never shared across builds in the same process.
+    answers: Mutex<HashMap<String, Answer>>,
+    saved: Mutex<HashMap<PathBuf, Search>>,
+    changed: AtomicBool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Search {
+    identity: String,
+    dirs: Vec<PathBuf>,
+    files: HashMap<String, String>,
+}
+
+impl Probes {
+    pub fn changed(&self) -> bool {
+        self.changed.load(Ordering::Relaxed)
+    }
+
+    pub fn load(saved: HashMap<PathBuf, Search>) -> Self {
+        Self {
+            saved: Mutex::new(saved),
+            ..Self::default()
+        }
+    }
+
+    pub fn finish(self) -> HashMap<PathBuf, Search> {
+        self.saved.into_inner().unwrap_or_default()
+    }
+
+    pub fn once(&self, key: String, compute: impl FnOnce() -> Option<String>) -> Option<String> {
+        let slot = self.answers.lock().ok()?.entry(key).or_default().clone();
+        slot.get_or_init(compute).clone()
+    }
+
+    // Only native system GCC on Linux has this known search layout. Query
+    // the driver again for wrappers, other compilers and custom search roots.
+    fn discover(&self, driver: &Path, hasher: &Hasher) -> Option<String> {
+        let binary = driver.canonicalize().ok()?;
+        let (name, version) = binary.file_name()?.to_str()?.rsplit_once('-')?;
+        if !cfg!(target_os = "linux")
+            || binary.parent()? != Path::new("/usr/bin")
+            || version.parse::<u32>().is_err()
+            || !matches!(name.rsplit('-').next(), Some("gcc" | "g++"))
+            || ["GCC_EXEC_PREFIX", "COMPILER_PATH", "LIBRARY_PATH"]
+                .iter()
+                .any(|k| std::env::var_os(k).is_some())
+        {
+            return None;
+        }
+        let identity = hasher.hash(&binary)?;
+        let text = output_of(driver, &["-print-search-dirs"])?;
+        let list = text.lines().find_map(|l| l.strip_prefix("libraries: ="))?;
+        let dirs: Vec<_> = std::env::split_paths(list).collect();
+        if dirs.is_empty() || dirs.iter().any(|d| !d.is_absolute()) {
+            return None;
+        }
+        let mut saved = self.saved.lock().ok()?;
+        let search = saved.entry(driver.to_owned()).or_default();
+        if search.identity != identity || search.dirs != dirs {
+            self.changed.store(true, Ordering::Relaxed);
+            *search = Search {
+                identity,
+                dirs,
+                files: HashMap::new(),
+            };
+        }
+        Some(String::new())
+    }
+
+    pub fn library(&self, driver: &Path, name: &str, hasher: &Hasher) -> Option<String> {
+        let probe = || output_of(driver, &[&format!("-print-file-name={name}")]);
+        let Some(driver_name) = driver.to_str() else {
+            return probe();
+        };
+        if name.contains('/')
+            || self
+                .once(format!("search:{driver_name}"), || {
+                    self.discover(driver, hasher)
+                })
+                .is_none()
+        {
+            return probe();
+        }
+        let mut db = self.saved.lock().ok()?;
+        let search = db.get_mut(driver)?;
+        if let Some(found) = search.checked(name) {
+            return Some(found);
+        }
+        drop(db);
+        let found = probe()?;
+        let mut db = self.saved.lock().ok()?;
+        let files = &mut db.get_mut(driver)?.files;
+        if files.get(name) != Some(&found) {
+            files.insert(name.into(), found.clone());
+            self.changed.store(true, Ordering::Relaxed);
+        }
+        Some(found)
+    }
+}
+
+impl Search {
+    /// Recheck every higher-priority location, including old misses. This
+    /// remembers only the spelling of a path. Callers still hash the file.
+    fn checked(&self, name: &str) -> Option<String> {
+        let previous = self.files.get(name)?;
+        for dir in &self.dirs {
+            let candidate = dir.join(name);
+            match candidate.metadata() {
+                Ok(meta) if meta.is_file() && candidate == Path::new(previous) => {
+                    return Some(previous.clone());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                _ => return None,
+            }
+        }
+        (previous == name).then(|| previous.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_query_per_key_per_build_even_with_concurrent_workers() {
+        let probes = Probes::default();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let answer = probes.once("cc".into(), || {
+                        calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Some("value".into())
+                    });
+                    assert_eq!(answer.as_deref(), Some("value"));
+                });
+            }
+        });
+        assert_eq!(calls.into_inner(), 1);
+        let next = Probes::load(probes.finish());
+        assert_eq!(next.once("cc".into(), || None), None);
+    }
+
+    #[test]
+    fn same_path_replacement_changes_the_tool_identity_across_builds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("ar");
+        std::fs::write(&file, b"version 1").unwrap();
+        let hasher = Hasher::default();
+        let first = super::super::toolchain::tool_identity(&file, &hasher).unwrap();
+        let replacement = tmp.path().join("new");
+        std::fs::write(&replacement, b"version 2").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::rename(replacement, &file).unwrap();
+        let next = Hasher::with_memo(hasher.into_memo());
+        let second = super::super::toolchain::tool_identity(&file, &next).unwrap();
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn a_new_library_or_a_deleted_file_forces_a_fresh_lookup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("first");
+        let second = tmp.path().join("second");
+        let name = "libexample.so";
+        let mut search = Search {
+            dirs: vec![first.clone(), second.clone()],
+            ..Default::default()
+        };
+        search.files.insert(name.into(), name.into());
+        assert_eq!(search.checked(name).as_deref(), Some(name));
+        std::fs::create_dir(&second).unwrap();
+        std::fs::write(second.join(name), b"second").unwrap();
+        assert!(search.checked(name).is_none());
+        let path = second.join(name).to_str().unwrap().to_owned();
+        search.files.insert(name.into(), path.clone());
+        assert_eq!(search.checked(name), Some(path));
+        std::fs::create_dir(&first).unwrap();
+        std::fs::write(first.join(name), b"first").unwrap();
+        assert!(search.checked(name).is_none());
+        std::fs::remove_file(first.join(name)).unwrap();
+        std::fs::remove_file(second.join(name)).unwrap();
+        assert!(search.checked(name).is_none());
+    }
+}

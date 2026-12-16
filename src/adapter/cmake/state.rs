@@ -43,6 +43,8 @@ pub struct State {
     pub schema: u32,
     pub edges: HashMap<String, EdgeRecord>,
     pub memo: HashMap<PathBuf, Memo>,
+    #[serde(default)]
+    pub(super) searches: HashMap<PathBuf, super::probes::Search>,
 }
 
 pub fn path(build_dir: &Path) -> PathBuf {

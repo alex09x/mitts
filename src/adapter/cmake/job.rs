@@ -108,15 +108,13 @@ fn cached_edge(
     if let Some(record) = previous.filter(|r| r.command == command) {
         let key_now = if plan.kind == Kind::Compile {
             cache::still_matches(&record.discovered, dir, shared.hasher)
-                .then(|| cache::result_key(base, &paths(&record.discovered), dir, shared.hasher))
-                .flatten()
-                .map(|(k, _)| k)
+                .then(|| cache::key_from(base, &record.discovered))
         } else {
             Some(base.to_string())
         };
         let outputs_intact = outputs_intact(dir, &record.outputs, &edge.outputs);
         if key_now.is_some() && key_now == record.key && outputs_intact {
-            return done(Outcome::UpToDate, Some(record.clone()), String::new());
+            return done(Outcome::UpToDate, None, String::new());
         }
     }
     if let Some(store) = shared.store {
@@ -177,7 +175,7 @@ fn plain_edge(shared: &Shared<'_>, edge: &Edge, previous: Option<&EdgeRecord>) -
         previous,
         &command,
     ) {
-        return done(Outcome::UpToDate, previous.cloned(), String::new());
+        return done(Outcome::UpToDate, None, String::new());
     }
     // Taken before the command runs: an input changed while it ran reruns it next time.
     let input_time = freshness::newest_input(shared.manifest, shared.producers, dir, edge, None)
@@ -210,10 +208,6 @@ fn done(outcome: Outcome, record: Option<EdgeRecord>, log: String) -> Done {
         log,
         uncached: None,
     }
-}
-
-fn paths(hashed: &[(String, String)]) -> Vec<String> {
-    hashed.iter().map(|(p, _)| p.clone()).collect()
 }
 
 fn read_depfile(dir: &Path, edge: &Edge) -> Result<Vec<String>, String> {

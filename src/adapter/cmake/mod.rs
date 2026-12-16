@@ -24,6 +24,7 @@ pub mod job;
 mod linker;
 pub mod ninja;
 pub mod ninja_mode;
+mod probes;
 pub mod state;
 pub mod toolchain;
 
@@ -84,7 +85,8 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         })
     };
     let mut state = state::State::load(&build);
-    let hasher = hasher::Hasher::with_memo(std::mem::take(&mut state.memo));
+    let mut hasher = hasher::Hasher::with_memo(std::mem::take(&mut state.memo));
+    hasher.probes = probes::Probes::load(std::mem::take(&mut state.searches));
     let jobs = crate::core::jobs::limit()?;
 
     let mut manifest = ninja::load(&build, "build.ninja")?;
@@ -131,7 +133,9 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     )?;
     state.edges.extend(report.records);
     add(&mut counts, report.counts);
-    finish(&mut state, hasher, &build)?;
+    if counts.ran > 0 || counts.restored > 0 || counts.failed > 0 || hasher.changed() {
+        finish(&mut state, hasher, &build)?;
+    }
     let status = if counts.failed > 0 {
         "Failed"
     } else {
@@ -186,7 +190,12 @@ fn add(total: &mut exec::Counts, more: exec::Counts) {
     total.failed += more.failed;
 }
 
-fn finish(state: &mut state::State, hasher: hasher::Hasher, build: &std::path::Path) -> Result<()> {
+fn finish(
+    state: &mut state::State,
+    mut hasher: hasher::Hasher,
+    build: &std::path::Path,
+) -> Result<()> {
+    state.searches = std::mem::take(&mut hasher.probes).finish();
     state.memo = hasher.into_memo();
     state.save(build)
 }

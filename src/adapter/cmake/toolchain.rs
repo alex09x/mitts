@@ -10,14 +10,12 @@
 
 //! Identity of the tools an action runs and of the files a C/C++ link takes from the
 //! toolchain without naming them: the C runtime objects, libc, libstdc++, libgcc. Each is
-//! computed once per process.
+//! computed once per build, including when multiple workers need it at once.
 
 use super::hasher::Hasher;
 use crate::core::hash::Sha256;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
 
 /// Environment variables that change what a GCC- or Clang-compatible driver does.
 pub const ENV_INPUTS: &[&str] = &[
@@ -63,22 +61,6 @@ const RUNTIME_FILES: &[&str] = &[
     "ld-linux-aarch64.so.1",
 ];
 
-fn memo() -> &'static Mutex<HashMap<String, Option<String>>> {
-    static MEMO: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
-    MEMO.get_or_init(Mutex::default)
-}
-
-fn memoized(key: String, compute: impl FnOnce() -> Option<String>) -> Option<String> {
-    if let Some(found) = memo().lock().ok().and_then(|m| m.get(&key).cloned()) {
-        return found;
-    }
-    let value = compute();
-    if let Ok(mut m) = memo().lock() {
-        m.insert(key, value.clone());
-    }
-    value
-}
-
 /// Does the program look like a C or C++ compiler driver?
 pub fn is_compiler_driver(program: &Path) -> bool {
     let name = program
@@ -94,7 +76,7 @@ pub fn is_compiler_driver(program: &Path) -> bool {
         })
 }
 
-fn output_of(program: &Path, args: &[&str]) -> Option<String> {
+pub(super) fn output_of(program: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new(program).args(args).output().ok()?;
     if !out.status.success() {
         return None;
@@ -106,7 +88,7 @@ fn output_of(program: &Path, args: &[&str]) -> Option<String> {
 /// its `--version` and the compiler proper it starts.
 pub fn tool_identity(program: &Path, hasher: &Hasher) -> Option<String> {
     let key = format!("tool:{}", program.display());
-    memoized(key, || {
+    hasher.probes.once(key, || {
         let resolved = std::fs::canonicalize(program).ok()?;
         let mut payload = format!("content {}\n", hasher.hash(&resolved)?);
         if is_compiler_driver(program) {
@@ -133,7 +115,7 @@ pub fn tool_identity(program: &Path, hasher: &Hasher) -> Option<String> {
 /// The runtime files a link with `driver` takes implicitly, by content.
 pub fn runtime_identity(driver: &Path, hasher: &Hasher) -> Option<String> {
     let key = format!("runtime:{}", driver.display());
-    memoized(key, || {
+    hasher.probes.once(key, || {
         let mut payload = String::new();
         // The linker the driver runs when the command does not choose one.
         for program in ["ld", "collect2"] {
@@ -151,8 +133,7 @@ pub fn runtime_identity(driver: &Path, hasher: &Hasher) -> Option<String> {
             }
         }
         for name in RUNTIME_FILES {
-            let arg = format!("-print-file-name={name}");
-            let Some(found) = output_of(driver, &[&arg]) else {
+            let Some(found) = hasher.probes.library(driver, name, hasher) else {
                 continue;
             };
             let path = PathBuf::from(&found);
@@ -168,7 +149,12 @@ pub fn runtime_identity(driver: &Path, hasher: &Hasher) -> Option<String> {
 
 /// Where `-l<name>` resolves for `driver`: the `-L` directories first, then the driver's own
 /// search path; the shared library before the static one, as the linker does by default.
-pub fn resolve_library(driver: &Path, name: &str, search_dirs: &[PathBuf]) -> Option<PathBuf> {
+pub fn resolve_library(
+    driver: &Path,
+    name: &str,
+    search_dirs: &[PathBuf],
+    hasher: &Hasher,
+) -> Option<PathBuf> {
     let candidates = [format!("lib{name}.so"), format!("lib{name}.a")];
     for dir in search_dirs {
         for file in &candidates {
@@ -179,17 +165,18 @@ pub fn resolve_library(driver: &Path, name: &str, search_dirs: &[PathBuf]) -> Op
         }
     }
     let key = format!("lib:{}:{name}", driver.display());
-    memoized(key, || {
-        for file in &candidates {
-            let arg = format!("-print-file-name={file}");
-            let found = PathBuf::from(output_of(driver, &[&arg])?);
-            if found.is_absolute() && found.is_file() {
-                return Some(found.to_string_lossy().to_string());
+    hasher
+        .probes
+        .once(key, || {
+            for file in &candidates {
+                let found = PathBuf::from(hasher.probes.library(driver, file, hasher)?);
+                if found.is_absolute() && found.is_file() {
+                    return Some(found.to_string_lossy().to_string());
+                }
             }
-        }
-        None
-    })
-    .map(PathBuf::from)
+            None
+        })
+        .map(PathBuf::from)
 }
 
 /// A program name looked up in `PATH`.

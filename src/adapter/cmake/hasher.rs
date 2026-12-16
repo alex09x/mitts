@@ -73,12 +73,15 @@ pub struct Memo {
 #[derive(Debug, Default)]
 pub struct Hasher {
     memo: Mutex<HashMap<PathBuf, Memo>>,
+    pub(super) probes: super::probes::Probes,
+    changed: std::sync::atomic::AtomicBool,
 }
 
 impl Hasher {
     pub fn with_memo(memo: HashMap<PathBuf, Memo>) -> Self {
         Hasher {
             memo: Mutex::new(memo),
+            ..Self::default()
         }
     }
 
@@ -93,6 +96,8 @@ impl Hasher {
         let hash = Sha256::digest_file(path).ok()?;
         // Re-stat after reading: a file rewritten while hashed is not memoized.
         if Stamp::of(path) == Some(stamp) && !recent(stamp) {
+            self.changed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             self.memo.lock().ok()?.insert(
                 path.to_path_buf(),
                 Memo {
@@ -109,6 +114,10 @@ impl Hasher {
         if let Ok(mut memo) = self.memo.lock() {
             memo.remove(path);
         }
+    }
+
+    pub(super) fn changed(&self) -> bool {
+        self.changed.load(std::sync::atomic::Ordering::Relaxed) || self.probes.changed()
     }
 
     pub fn into_memo(self) -> HashMap<PathBuf, Memo> {

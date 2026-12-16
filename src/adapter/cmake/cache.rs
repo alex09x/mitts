@@ -61,7 +61,7 @@ pub fn base_key(
             toolchain::runtime_identity(driver, hasher)?
         ));
         for name in &plan.libraries {
-            let file = toolchain::resolve_library(driver, name, &plan.search_dirs)?;
+            let file = toolchain::resolve_library(driver, name, &plan.search_dirs, hasher)?;
             payload.push_str(&format!(
                 "-l{name} {} {}\n",
                 file.display(),
@@ -111,7 +111,7 @@ pub fn result_key(
     Some((key_from(base, &hashed), hashed))
 }
 
-fn key_from(base: &str, hashed: &[(String, String)]) -> String {
+pub(super) fn key_from(base: &str, hashed: &[(String, String)]) -> String {
     let mut payload = format!("{SCHEMA}\nbase {base}\n");
     for (path, hash) in hashed {
         payload.push_str(&format!("dep {path} {hash}\n"));
