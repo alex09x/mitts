@@ -1,6 +1,6 @@
-# Testing the S3 cache
+# Share Rust dependencies through S3
 
-The experimental client in [#309](https://github.com/alex09x/mitts/pull/309) talks directly to one bucket. It is off by default. Use a private test bucket with trusted writers. A checksum detects damaged bytes, but a writer can supply both a file and its checksum.
+Mitts talks directly to one private bucket. Remote access is off by default. Only trusted builds should write to the bucket. A writer can supply both a file and its checksum. See [what can move between machines](s3-portability.md) before enabling the cache on a shared runner.
 
 ## Try a build
 
@@ -10,10 +10,21 @@ Without an explicit Mitts profile, environment credentials take precedence over 
 
 ```sh
 export MITTS_S3_BUCKET=example-build-cache
-export MITTS_S3_REGION=us-east-1
+export MITTS_S3_REGION=us-west-1
 export MITTS_S3_PREFIX=pilot/team
+export MITTS_S3_PROFILE=build-reader
+export MITTS_S3_MODE=read-only
+unset MITTS_S3_ENDPOINT
+mitts build --locked
+```
+
+For Amazon S3, choose the region that holds your bucket. For SeaweedFS or another compatible endpoint, set its region and service URL. This example assumes a trusted CI job and a separate writer profile.
+
+```sh
 export MITTS_S3_ENDPOINT=https://objects.example.com
-export MITTS_S3_MODE=read-write
+export MITTS_S3_REGION=us-east-1
+export MITTS_S3_PROFILE=build-writer
+export MITTS_S3_MODE=write-only
 mitts build --locked
 ```
 
@@ -94,6 +105,19 @@ The reader imports itoa, runs hello-rust and builds offline. It removes the impo
 
 In a remote-enabled build, Mitts remaps eligible dependency source directories to `/mitts/registry/<name>-<version>`. This affects debug paths and `file!()`. The remap is part of the action key. Keep the same mode and use `--offline` to reuse these entries without network access. Switching to `off` restores normal compiler paths and can cause a rebuild. A warm local hit makes no remote request, so enabling writes does not backfill a previously read-only cache.
 
-Concurrent creators use `If-None-Match: *`. A 412 response means another writer already created the key. Mitts retries HTTP 409, 429 and 503 on PUT twice. The owner must remove an existing corrupt object before a writer can replace it.
+Concurrent creators use `If-None-Match: *`. A 412 response means another writer already created the key. Mitts retries HTTP 409, 429 and 503 on GET and PUT twice. The owner must remove an existing corrupt object before a writer can replace it.
 
 For a single-host test with two distinct identities set `MITTS_TEST_WRITER_PROFILE` and `MITTS_TEST_READER_PROFILE`. For an independent permissions check, run `python3 scripts/s3_contract.py --help` with boto3 installed. This probe uses its own `pilot/` prefix and named profiles.
+
+## Troubleshooting
+
+- **Nothing uploads.** Check for a warm local hit, configured Rust flags (including user-wide linker paths), compiler wrappers or a dependency with a build script. Set `MITTS_LOG_KEYS=1` on a trusted test build to check imports. Treat verbose logs as private.
+- **HTTP 403.** Check the selected profile, its session token, bucket region and allowed prefix. A reader without listing rights can also receive 403 for a missing key. On SeaweedFS 4.57, a legacy Write grant allowed deletion in our test. Explicitly deny DeleteObject and DeleteObjectVersion and test the policy.
+- **Slow or unavailable bucket.** Use `mitts build --locked --offline` with prefetched sources. To disable S3 persistently, set `MITTS_S3_MODE=off`. Keep the local store. If the bucket is lost, configure a new private bucket or prefix and populate it with a trusted build using an empty local store.
+- **Disk growth.** Set `MITTS_CACHE_MAX_BYTES` for [local eviction](cache-limits.md). On the server, use quotas where available. Check expiration on a disposable prefix before relying on it. Verify delete markers and noncurrent versions separately. Mitts does not perform multipart uploads or remote garbage collection.
+
+## When to use it
+
+In [the measurements for #308](https://github.com/alex09x/mitts/issues/308), a warm local ripgrep build took 0.007 s. A fresh reader took 3.646 s against a nearby endpoint. Each remote hit needs an action lookup and one or more object downloads. On a high-latency connection, compiling a small dependency locally can finish sooner. Compare with S3 off on your runners before enabling it by default.
+
+Independent units can transfer concurrently within the build's job limit. The client fetches only missing objects and caps each file at 64 MiB. It sends raw bytes and does not prefetch. The large synthetic transfer test used repetitive tables, so its compression ratio would give a misleading estimate for ordinary builds. Keep a persistent local store on long-lived runners.

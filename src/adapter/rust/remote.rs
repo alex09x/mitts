@@ -9,7 +9,7 @@ use super::{dag_cache::ExecutionContext, types::PlannedCompilationUnit};
 use crate::core::{
     action_cache::{ActionCacheEntry, CachedOutput},
     hash::Sha256,
-    s3::Store,
+    s3::{Failure, Store},
 };
 use anyhow::{ensure, Result};
 
@@ -37,6 +37,23 @@ pub(super) fn portable_root(unit: &PlannedCompilationUnit) -> Option<String> {
         "/mitts/registry/{}-{}",
         unit.package_name, unit.version
     ))
+}
+
+fn unit_target<'a>(
+    unit: &PlannedCompilationUnit,
+    host: &'a str,
+    explicit: Option<&'a str>,
+) -> &'a str {
+    if unit.for_host
+        || matches!(
+            unit.kind.as_str(),
+            "proc-macro" | "custom-build" | "build-script"
+        )
+    {
+        host
+    } else {
+        explicit.unwrap_or(host)
+    }
 }
 
 fn store(
@@ -67,12 +84,8 @@ fn store(
     let Some(host) = ctx.toolchain.target_triple.as_deref() else {
         return Ok(None);
     };
-    let target = if unit.for_host {
-        None
-    } else {
-        super::key_flags::resolve_explicit_target(ctx.opt)
-    };
-    let triple = target.as_deref().unwrap_or(host);
+    let target = super::key_flags::resolve_explicit_target(ctx.opt);
+    let triple = unit_target(unit, host, target.as_deref());
     let project = ctx
         .opt
         .manifest_path
@@ -93,6 +106,7 @@ fn store(
     }
     let compiler = Sha256::digest(ctx.toolchain.version.as_bytes());
     Store::configured(triple, &compiler, write)
+        .map_err(|_| Failure::Invalid("check S3 settings and credentials").into())
 }
 
 fn valid(outputs: &[CachedOutput]) -> bool {
@@ -161,18 +175,25 @@ fn restore(
     let Some(record) = remote.get("actions", &id, 16384)? else {
         return Ok(None);
     };
-    let (stored, outputs): (String, Vec<CachedOutput>) = serde_json::from_slice(&record)?;
-    ensure!(stored == id && valid(&outputs));
+    let (stored, outputs): (String, Vec<CachedOutput>) =
+        serde_json::from_slice(&record).map_err(|_| Failure::Invalid("invalid action record"))?;
+    ensure!(
+        stored == id && valid(&outputs),
+        Failure::Invalid("invalid action outputs")
+    );
     for o in &outputs {
         if ctx.cas.object_path(&o.cas_hash).is_file()
             && Sha256::digest_file(&ctx.cas.object_path(&o.cas_hash))? == o.cas_hash
         {
             continue;
         }
-        let Some(data) = remote.get("cas", &o.cas_hash, o.file_size)? else {
-            return Ok(None);
-        };
-        ensure!(data.len() as u64 == o.file_size && Sha256::digest(&data) == o.cas_hash);
+        let data = remote
+            .get("cas", &o.cas_hash, o.file_size)?
+            .ok_or(Failure::Invalid("missing blob"))?;
+        ensure!(
+            data.len() as u64 == o.file_size && Sha256::digest(&data) == o.cas_hash,
+            Failure::Invalid("blob length or SHA-256 mismatch")
+        );
         ctx.cas.store_bytes(&data)?;
         ensure!(Sha256::digest_file(&ctx.cas.object_path(&o.cas_hash))? == o.cas_hash);
     }
@@ -195,15 +216,43 @@ fn restore(
     Ok(Some(entry))
 }
 
+fn reason(error: &anyhow::Error) -> &Failure {
+    error
+        .downcast_ref()
+        .unwrap_or(&Failure::Invalid("artifact validation or local I/O"))
+}
+
+#[test]
+fn s3_cross_build_namespaces_follow_the_compiler_target() {
+    let host = "x86_64-unknown-linux-gnu";
+    let target = "riscv64gc-unknown-linux-gnu";
+    for (kind, for_host, expected) in [
+        ("lib", true, host),
+        ("proc-macro", false, host),
+        ("custom-build", false, host),
+        ("lib", false, target),
+        ("bin", false, target),
+    ] {
+        let unit = PlannedCompilationUnit {
+            kind: kind.into(),
+            for_host,
+            ..Default::default()
+        };
+        assert_eq!(unit_target(&unit, host, Some(target)), expected);
+        assert_eq!(unit_target(&unit, host, None), host);
+    }
+}
+
 pub(super) fn upload(
     ctx: &ExecutionContext<'_>,
     unit: &PlannedCompilationUnit,
     e: &ActionCacheEntry,
 ) {
-    if publish(ctx, unit, e).is_err() {
+    if let Err(error) = publish(ctx, unit, e) {
         eprintln!(
-            "mitts: S3 publication failed for {}, retaining local result",
-            unit.package_name
+            "mitts: S3 publication failed for {}, retaining local result ({})",
+            unit.package_name,
+            reason(&error)
         )
     }
 }
@@ -214,10 +263,11 @@ pub(super) fn lookup(
 ) -> Option<ActionCacheEntry> {
     match restore(ctx, unit, key) {
         Ok(entry) => entry,
-        Err(_) => {
+        Err(error) => {
             eprintln!(
-                "mitts: S3 restore failed for {}, compiling locally",
-                unit.package_name
+                "mitts: S3 restore failed for {}, compiling locally ({})",
+                unit.package_name,
+                reason(&error)
             );
             None
         }

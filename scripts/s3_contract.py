@@ -71,6 +71,11 @@ def check(bucket, writer, second, reader):
         if code != 403:
             raise RuntimeError(f"Expected 403 for {label}, got {code}")
         print(label, code)
+    # Use a fresh key, so a misconfigured writer cannot delete the winning fixture.
+    code = status(writer.delete_object, Bucket=bucket, Key=key + "-delete-denied")
+    if code != 403:
+        raise RuntimeError(f"Expected 403 for writer DELETE, got {code}")
+    print("writer DELETE", code)
 
 
 def main():

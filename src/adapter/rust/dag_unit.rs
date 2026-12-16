@@ -8,11 +8,11 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+mod admission;
 pub mod context;
 pub(crate) mod lock;
 
 use super::compiler::RustcInvocation;
-use super::dag_cache::try_restore_from_cache_with_directives_and_purity;
 use super::dag_scheduler::{LockMode, UnitExecutionStatus};
 use super::types::{BuildProgressEvent, PlannedCompilationUnit};
 use crate::core::action::{Action, ActionKind};
@@ -38,101 +38,18 @@ pub(crate) fn execute_unit(
             ctx.opt.mode,
             crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
         ));
-
-    let has_build_script = super::unit_env::unit_has_build_script(unit);
-    let t_bs = std::time::Instant::now();
-    // `_holder_release` owns the build script's staging lock (it may be this unit's stable
-    // directory) and releases it on every return, including a cache hit.
-    let (current_directives, staging_dir_holder, mut retained_job, _holder_release) =
-        super::dag_unit_build_script::run_build_script_if_needed(unit, &clean_crate, ctx)?;
-    if retained_job.is_none() {
-        crate::core::cache_phase::resume();
-    }
-    if has_build_script {
-        crate::core::metrics::record_build_script_duration(t_bs.elapsed());
-    }
-
-    let t_key = std::time::Instant::now();
-    let pre_key_info = super::dag_unit_build_script::prepare_unit_build_script_keys(
+    let admission = admission::prepare(
         unit,
         action_key,
         ctx,
-        current_directives.as_ref(),
-        staging_dir_holder.as_ref(),
-    );
-    crate::core::metrics::record_unit_key_duration(t_key.elapsed());
-    let effective_action_key = pre_key_info.effective_action_key.clone();
-
-    let try_restore = |ctx: &ExecutionContext| -> Result<bool> {
-        let t0 = std::time::Instant::now();
-        let restored = try_restore_from_cache_with_directives_and_purity(
-            unit,
-            &effective_action_key,
-            ctx,
-            is_executable,
-            current_directives.as_ref(),
-            pre_key_info.build_purity_opt.as_ref(),
-        )? || match pre_key_info.ws_fallback_key.as_deref() {
-            Some(fb_key) => try_restore_from_cache_with_directives_and_purity(
-                unit,
-                fb_key,
-                ctx,
-                is_executable,
-                current_directives.as_ref(),
-                pre_key_info.build_purity_opt.as_ref(),
-            )?,
-            None => false,
-        };
-        if restored {
-            crate::core::metrics::record_restore_duration(t0.elapsed());
-            if let Some(ref p) = staging_dir_holder {
-                let _ = fs::remove_dir_all(p);
-            }
-            return Ok(true);
-        }
-        crate::core::metrics::record_restore_miss_duration(t0.elapsed());
-        Ok(false)
-    };
-
-    // 1. Check Action Cache (read phase)
-    let restored = try_restore(ctx)?;
-    if std::env::var_os("MITTS_LOG_KEYS").is_some() {
-        // With the base key's inputs (`key::log_unit_key`): a unit that misses with an
-        // unchanged base key differs here, or was refused at restore.
-        eprintln!(
-            "[mitts::unit_lookup] {} effective={} fallback={} restored={restored}",
-            unit.unit_id(),
-            effective_action_key,
-            pre_key_info.ws_fallback_key.as_deref().unwrap_or("-"),
-        );
-    }
-    if restored {
-        return Ok(UnitExecutionStatus::Success);
-    }
-
-    // 2. Single-flight lock, double-checked restore, then CPU reservation on genuine miss
-    let lock_action_key = if super::unit_inputs::is_mutable_unit(unit) {
-        super::dag_unit_publish::single_flight_action_key(
-            ctx.ac.root(),
-            &effective_action_key,
-            &super::compiler::find_workspace_root(&unit.manifest_path),
-        )
-    } else {
-        effective_action_key.clone()
-    };
-    let lock_path = ctx.ac.lock_path(&super::single_flight::single_flight_key(
-        unit,
-        &lock_action_key,
-    ));
-    let eager_reservation = ctx.jobserver.is_some_and(|js| js.has_implicit_token());
-    let (_lock, (_implicit_job_guard, _job_token)) = match lock::admit_unit_compilation(
-        &lock_path,
         lock_mode,
-        eager_reservation,
-        retained_job.take(),
-        || try_restore(ctx),
-        || acquire_unit_job_token(ctx),
-    )? {
+        &clean_crate,
+        is_executable,
+    )?;
+    let (current_directives, staging_dir_holder, _, _holder_release) = admission.script;
+    let pre_key_info = admission.keys;
+    let effective_action_key = pre_key_info.effective_action_key.clone();
+    let (_lock, (_implicit_job_guard, _job_token)) = match admission.state {
         lock::UnitMissAdmission::Restored => return Ok(UnitExecutionStatus::Success),
         lock::UnitMissAdmission::Contested => return Ok(UnitExecutionStatus::Contested),
         lock::UnitMissAdmission::Compile { lock, reservation } => (lock, reservation),

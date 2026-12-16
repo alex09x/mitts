@@ -11,6 +11,52 @@ use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use std::{env, io::Read, time::Duration};
 use url::Url;
 
+// HTTP errors may contain a presigned URL. Only expose codes and fixed messages.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    Http(u16),
+    Transport,
+    Invalid(&'static str),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Http(code) => write!(f, "HTTP {code}"),
+            Self::Transport => f.write_str("connection interrupted or timed out"),
+            Self::Invalid(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for Failure {}
+
+fn request(
+    http: &ureq::Agent,
+    signed: &Url,
+    body: Option<&[u8]>,
+) -> Result<ureq::Response, Failure> {
+    for attempt in 0..3 {
+        let result = match body {
+            None => http.get(signed.as_str()).call(),
+            Some(bytes) => http
+                .put(signed.as_str())
+                .set("If-None-Match", "*")
+                .send_bytes(bytes),
+        };
+        match result {
+            Ok(response) if response.status() == 200 => return Ok(response),
+            Ok(response) => return Err(Failure::Http(response.status())),
+            Err(ureq::Error::Status(409 | 429 | 503, _)) if attempt < 2 => {
+                std::thread::sleep(Duration::from_millis(50 << attempt));
+            }
+            Err(ureq::Error::Status(code, _)) => return Err(Failure::Http(code)),
+            Err(_) => return Err(Failure::Transport),
+        }
+    }
+    Err(Failure::Transport)
+}
+
 pub(crate) struct Store {
     bucket: Bucket,
     credentials: Credentials,
@@ -86,18 +132,20 @@ impl Store {
             .bucket
             .get_object(Some(&self.credentials), &path)
             .sign(Duration::from_secs(60));
-        let response = match self.http.get(signed.as_str()).call() {
-            Err(ureq::Error::Status(404, _)) => return Ok(None),
-            Err(_) => return Err(anyhow!("S3 GET failed")),
-            Ok(r) => r,
+        let response = match request(&self.http, &signed, None) {
+            Err(Failure::Http(404)) => return Ok(None),
+            result => result?,
         };
-        ensure!(response.status() == 200, "unexpected S3 response");
         let mut data = Vec::new();
         response
             .into_reader()
             .take(limit + 1)
-            .read_to_end(&mut data)?;
-        ensure!(data.len() as u64 <= limit, "oversize S3 object");
+            .read_to_end(&mut data)
+            .map_err(|_| Failure::Transport)?;
+        ensure!(
+            data.len() as u64 <= limit,
+            Failure::Invalid("oversize object")
+        );
         Ok(Some(data))
     }
 
@@ -107,22 +155,10 @@ impl Store {
             .bucket
             .put_object(Some(&self.credentials), &path)
             .sign(Duration::from_secs(60));
-        for attempt in 0..3 {
-            match self
-                .http
-                .put(signed.as_str())
-                .set("If-None-Match", "*")
-                .send_bytes(bytes)
-            {
-                Ok(r) if r.status() == 200 => return Ok(()),
-                Err(ureq::Error::Status(412, _)) => return Ok(()),
-                Err(ureq::Error::Status(409 | 429 | 503, _)) if attempt < 2 => {
-                    std::thread::sleep(Duration::from_millis(50 << attempt));
-                }
-                _ => return Err(anyhow!("S3 PUT failed")),
-            }
+        match request(&self.http, &signed, Some(bytes)) {
+            Ok(_) | Err(Failure::Http(412)) => Ok(()),
+            Err(e) => Err(e.into()),
         }
-        Err(anyhow!("S3 PUT retry budget exhausted"))
     }
 }
 
@@ -168,6 +204,28 @@ mod tests {
         }
         assert!(object_key("cas", "0012").is_err());
         assert!(object_key("actions", &"é".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn stalled_request_does_not_disclose_the_signed_url() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let store = Store {
+            bucket: Bucket::new(
+                Url::parse(&endpoint).unwrap(),
+                UrlStyle::Path,
+                "cache",
+                "us-east-1",
+            )
+            .unwrap(),
+            credentials: Credentials::new_with_token("fixture", "fixture", "temporary"),
+            http: ureq::AgentBuilder::new()
+                .timeout(Duration::from_millis(100))
+                .build(),
+            prefix: "test".into(),
+        };
+        let error = store.get("actions", &"0".repeat(64), 100).unwrap_err();
+        assert_eq!(error.to_string(), "connection interrupted or timed out");
     }
 
     #[test]
