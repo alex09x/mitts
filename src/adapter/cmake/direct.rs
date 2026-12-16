@@ -74,15 +74,29 @@ fn checksum(index: &str, object: &str, text: &str) -> String {
     Sha256::digest(format!("{index}\n{object}\n{text}").as_bytes())
 }
 
+// GCC often tries hundreds of bits/*.h names in a nonexistent include
+// subdirectory. Only group literal siblings, and never cache absence across
+// validations. A newly created directory forces individual checks again.
+fn check_missing(paths: &[String], mut absent: impl FnMut(&str) -> bool) -> bool {
+    fn parent(path: &str) -> Option<&str> {
+        path.rsplit_once('/').map(|(dir, _)| dir)
+    }
+    paths.chunk_by(|a, b| parent(a) == parent(b)).all(|group| {
+        (group.len() > 1 && parent(&group[0]).is_some_and(&mut absent))
+            || group.iter().all(|path| absent(path))
+    })
+}
+
 impl Search {
     fn valid(&self, roots: &Roots) -> Option<()> {
-        for path in &self.missing {
-            let real = expand(roots, path)?;
-            if !matches!(std::fs::metadata(real), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-            {
-                return None;
-            }
-        }
+        check_missing(&self.missing, |path| {
+            expand(roots, path).is_some_and(|real| {
+                !real.is_empty()
+                    && std::fs::metadata(real)
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            })
+        })
+        .then_some(())?;
         for path in &self.dirs {
             if !Path::new(&expand(roots, path)?).is_dir() {
                 return None;
@@ -239,4 +253,25 @@ pub(super) fn lookup(shared: &Shared<'_>, edge: &Edge) -> Option<Verified> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_missing;
+
+    #[test]
+    fn absent_parent_is_checked_once_and_never_hides_a_new_header() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = ["bits/a", "bits/b", "bits-extra/c"].map(String::from);
+        let mut seen = Vec::new();
+        assert!(check_missing(&paths, |name| {
+            seen.push(name.to_owned());
+            !root.path().join(name).exists()
+        }));
+        assert_eq!(seen, ["bits", "bits-extra/c"]);
+        std::fs::create_dir(root.path().join("bits")).unwrap();
+        assert!(check_missing(&paths, |p| !root.path().join(p).exists()));
+        std::fs::write(root.path().join("bits/b"), b"new").unwrap();
+        assert!(!check_missing(&paths, |p| !root.path().join(p).exists()));
+    }
 }
