@@ -61,13 +61,13 @@ impl Scratch {
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
         let dir = std::env::temp_dir().canonicalize().ok()?.join(name);
-        let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+            std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
         }
-        builder.create(&dir).ok()?;
+        #[cfg(not(unix))]
+        std::fs::create_dir(&dir).ok()?;
         Some(Self(dir))
     }
 }

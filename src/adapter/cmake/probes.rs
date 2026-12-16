@@ -23,7 +23,7 @@ pub struct Probes {
     changed: AtomicBool,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Search {
     identity: String,
     dirs: Vec<PathBuf>,
@@ -118,6 +118,19 @@ impl Probes {
 }
 
 impl Search {
+    pub(super) fn system_only(&self) -> bool {
+        let system = |p: &Path| {
+            p.starts_with("/usr/lib")
+                || p.starts_with("/lib")
+                || p.starts_with("/lib64")
+                || p.starts_with("/usr/lib64")
+        };
+        self.dirs.iter().all(|d| system(d))
+            && self.files.iter().all(|(name, path)| {
+                !name.contains('/') && (name == path || system(Path::new(path)))
+            })
+    }
+
     /// Recheck every higher-priority location, including old misses. This
     /// remembers only the spelling of a path. Callers still hash the file.
     fn checked(&self, name: &str) -> Option<String> {

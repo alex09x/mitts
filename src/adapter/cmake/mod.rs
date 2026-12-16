@@ -30,6 +30,7 @@ mod portable;
 mod preprocess;
 mod probes;
 pub mod state;
+mod system_memo;
 pub mod toolchain;
 mod trace;
 
@@ -91,6 +92,18 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         })
     };
     let mut state = state::State::load(&build);
+    let seed = store
+        .as_ref()
+        .filter(|_| {
+            options.portable
+                && state.edges.is_empty()
+                && state.memo.is_empty()
+                && state.searches.is_empty()
+        })
+        .and_then(|s| system_memo::location(s.cas.root()));
+    if let Some(file) = &seed {
+        system_memo::seed(file, &mut state);
+    }
     let mut hasher = hasher::Hasher::with_memo(std::mem::take(&mut state.memo));
     hasher.probes = probes::Probes::load(std::mem::take(&mut state.searches));
     let jobs = crate::core::jobs::limit()?;
@@ -143,6 +156,9 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     add(&mut counts, report.counts);
     if counts.ran > 0 || counts.restored > 0 || counts.failed > 0 || hasher.changed() {
         finish(&mut state, hasher, &build)?;
+        if let Some(file) = seed.filter(|_| counts.failed == 0) {
+            system_memo::save(&file, &state);
+        }
     }
     let status = if counts.failed > 0 {
         "Failed"

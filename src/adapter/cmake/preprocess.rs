@@ -72,6 +72,7 @@ pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
             | "-pthread"
             | "-fvisibility-inlines-hidden"
             | "-fno-exceptions"
+            | "-fexceptions"
             | "-fno-rtti"
             | "-O"
             | "-O0"
@@ -85,6 +86,7 @@ pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
             | "-Wall"
             | "-Wextra"
             | "-Werror" => result.push(arg),
+            _ if warning_flag(&arg) || arg.starts_with("-ffile-prefix-map=") => result.push(arg),
             _ if &arg == source && !input => {
                 input = true;
                 result.push(arg);
@@ -107,6 +109,22 @@ pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
         }
     }
     (compile && input && out && dep).then_some(result)
+}
+
+// Keep warnings in both invocations and in the ordered key. Never pass
+// driver forwarding options (-Wp,..., -Wa,... or -Wl,...) through this rule.
+fn warning_flag(arg: &str) -> bool {
+    let Some(name) = arg.strip_prefix("-W") else {
+        return false;
+    };
+    let value = name
+        .strip_prefix("error=")
+        .or_else(|| name.strip_prefix("no-error="))
+        .unwrap_or(name);
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-'))
 }
 
 pub fn probe(edge: &Edge, dir: &Path, roots: Option<&super::portable::Roots>) -> Option<Probe> {
@@ -241,6 +259,28 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warning_and_path_mapping_flags_remain_ordered() {
+        let mut edge = Edge {
+            command: "/usr/bin/g++ -Wshadow -Wno-shadow -Werror=strict-aliasing -ffile-prefix-map=/third/= -MD -MT a.o -MF a.d -o a.o -c a.cpp".into(),
+            inputs: vec!["a.cpp".into()],
+            outputs: vec!["a.o".into()],
+            depfile: "a.d".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            arguments(&edge).unwrap()[1..5],
+            [
+                "-Wshadow",
+                "-Wno-shadow",
+                "-Werror=strict-aliasing",
+                "-ffile-prefix-map=/third/="
+            ]
+        );
+        edge.command.push_str(" -Wp,-MF,b.d");
+        assert!(arguments(&edge).is_none());
+    }
 
     #[test]
     fn probes_never_write_the_real_object_or_depfile() {
