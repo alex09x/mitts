@@ -49,13 +49,17 @@ impl CachePhaseBudget {
             })
         }))
     }
-    /// Platform default (one cache reader at a time on macOS, unbounded elsewhere),
-    /// overridable with `MITTS_CACHE_IO_BUDGET=<n>` (`0` = unbounded).
-    pub(crate) fn for_platform() -> Self {
+    /// Keep cold worktrees from competing for metadata on macOS. A prior
+    /// dev build allows a small number of concurrent readers on edits.
+    pub(crate) fn for_platform(rebuilding: bool) -> Self {
         let from_env = std::env::var("MITTS_CACHE_IO_BUDGET")
             .ok()
             .and_then(|v| v.trim().parse::<usize>().ok());
-        Self::new(from_env.unwrap_or(if cfg!(target_os = "macos") { 1 } else { 0 }))
+        Self::new(reader_limit(
+            cfg!(target_os = "macos"),
+            rebuilding,
+            from_env,
+        ))
     }
     pub(crate) fn activate(&self) -> BudgetScope {
         let previous = STATE.with(|s| {
@@ -130,6 +134,14 @@ pub(crate) fn resume() {
         STATE.with(|s| s.borrow_mut().held = true);
     }
 }
+fn reader_limit(mac: bool, rebuilding: bool, configured: Option<usize>) -> usize {
+    configured.unwrap_or(match (mac, rebuilding) {
+        (false, _) => 0,
+        (true, false) => 1,
+        (true, true) => 4,
+    })
+}
+
 #[cfg(test)]
 #[path = "cache_phase_tests.rs"]
 mod tests;
