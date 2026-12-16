@@ -144,28 +144,40 @@ impl Roots {
         // here; never scrub strings in the program text.
         let mut digest = Sha256::new();
         digest.update(&self.command_key(edge)?);
-        for line in text.split_inclusive(|&b| b == b'\n') {
-            if line.starts_with(b"# ") {
-                if let Some(pos) = memchr::memchr(b'"', line) {
-                    let (start, tail) = line.split_at(pos + 1);
-                    if let Some((prefix, label)) = self
-                        .roots
-                        .iter()
-                        .find(|(p, _)| tail.starts_with(p.as_bytes()))
-                    {
-                        digest.update(start);
-                        digest.update(label.as_bytes());
-                        digest.update(&tail[prefix.len()..]);
-                        continue;
-                    }
-                }
-            }
-            digest.update(line);
-        }
+        self.hash_markers(text, &mut digest);
         Some(Candidate {
             digest: Sha256::digest(&digest.finalize()),
             depfile: format!("{output}:{}", deps.strip_prefix("mitts_probe:")?),
         })
+    }
+
+    // Hash whole runs of ordinary C++ text rather than issuing an update
+    // for every preprocessed line. Only the first quote on a marker counts.
+    fn hash_markers(&self, text: &[u8], digest: &mut Sha256) {
+        let mut cursor = 0;
+        for start in memchr::memchr_iter(b'#', text) {
+            if (start != 0 && text[start - 1] != b'\n') || text.get(start + 1) != Some(&b' ') {
+                continue;
+            }
+            let line = &text[start..];
+            let Some(pos) = memchr::memchr2(b'"', b'\n', line) else {
+                break;
+            };
+            if line[pos] != b'"' {
+                continue;
+            }
+            let offset = start + pos + 1;
+            if let Some((prefix, label)) = self
+                .roots
+                .iter()
+                .find(|(p, _)| text[offset..].starts_with(p.as_bytes()))
+            {
+                digest.update(&text[cursor..offset]);
+                digest.update(label.as_bytes());
+                cursor = offset + prefix.len();
+            }
+        }
+        digest.update(&text[cursor..]);
     }
 
     pub(super) fn key(
@@ -295,6 +307,24 @@ pub fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marker_batching_preserves_literals_and_non_marker_lines() {
+        let roots = Roots {
+            roots: [("/ws/b/".into(), "build/"), ("/ws/".into(), "src/")],
+            suffix: String::new(),
+        };
+        let mut hash = Sha256::new();
+        roots.hash_markers(
+            b"# 1 \"/ws/a\"\n# other\n\"/ws/literal\"\nx# 2 \"/ws/b/x\"\n# 3 \"/ws/b/x\"",
+            &mut hash,
+        );
+        let expected =
+            b"# 1 \"src/a\"\n# other\n\"/ws/literal\"\nx# 2 \"/ws/b/x\"\n# 3 \"build/x\"";
+        let mut reference = Sha256::new();
+        reference.update(expected);
+        assert_eq!(hash.finalize(), reference.finalize());
+    }
 
     #[test]
     fn only_exact_roots_and_children_are_portable() {

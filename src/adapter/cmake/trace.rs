@@ -6,9 +6,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", test))]
+use std::io::{BufRead, Read};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -23,13 +23,21 @@ pub(super) type Observations = BTreeMap<String, Access>;
 
 // Only trace the preprocessor we start. A missing or blocked strace must
 // not be required to compile or to use the normal portable cache.
+#[cfg(target_os = "linux")]
 pub(super) fn run(cmd: &Command) -> Option<(Output, Option<Observations>)> {
-    let tracer = Path::new("/usr/bin/strace");
-    if !enabled() || !cfg!(target_os = "linux") || !tracer.is_file() {
+    use std::os::fd::AsRawFd;
+    let tracer = std::path::Path::new("/usr/bin/strace");
+    if !enabled() || !tracer.is_file() {
         return None;
     }
-    let scratch = Scratch::create()?;
-    let path = scratch.0.join("lookups");
+    let dir = cmd.get_current_dir()?;
+    let (reader, writer) = std::io::pipe().ok()?;
+    let path = format!("/proc/{}/fd/{}", std::process::id(), writer.as_raw_fd());
+    // Drain all three streams independently. Keep the write end alive until
+    // strace has finished opening it, including when spawning fails.
+    let task = std::thread::Builder::new()
+        .spawn(move || drain(reader))
+        .ok()?;
     let output = Command::new(tracer)
         .args(["-f", "-q", "--seccomp-bpf", "-s", "8192", "-e", "signal=none",
                "-e", "trace=open,openat,openat2,access,faccessat,faccessat2,newfstatat,stat,statx,chdir,fchdir",
@@ -37,55 +45,49 @@ pub(super) fn run(cmd: &Command) -> Option<(Output, Option<Observations>)> {
         .arg(&path)
         .arg(cmd.get_program())
         .args(cmd.get_args())
-        .current_dir(cmd.get_current_dir()?)
-        .output().ok()?;
+        .current_dir(dir)
+        .output();
+    drop(writer);
+    let observed = task.join().ok().flatten();
+    let output = output.ok()?;
     if !output.status.success() || !output.stderr.starts_with(b"mitts_probe:") {
         return None;
     }
-    let observed = std::fs::read_to_string(path).ok().and_then(|s| parse(&s));
     Some((output, observed))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn run(_: &Command) -> Option<(Output, Option<Observations>)> {
+    None
 }
 
 pub(super) fn enabled() -> bool {
     std::env::var_os("MITTS_CMAKE_TRACE").is_none_or(|s| s != "off")
 }
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn create() -> Option<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let name = format!(
-            "mitts-pp-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        let dir = std::env::temp_dir().canonicalize().ok()?.join(name);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
-        }
-        #[cfg(not(unix))]
-        std::fs::create_dir(&dir).ok()?;
-        Some(Self(dir))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(self.0.join("lookups"));
-        let _ = std::fs::remove_dir(&self.0);
-    }
+#[cfg(any(target_os = "linux", test))]
+fn drain(stream: impl Read) -> Option<Observations> {
+    let mut reader = std::io::BufReader::new(stream);
+    let result = parse(&mut reader);
+    // A rejected trace must not cause SIGPIPE or a blocked child.
+    std::io::copy(&mut reader, &mut std::io::sink()).ok()?;
+    result
 }
 
 // Reject unknown syscall shapes, relative paths, truncation, escaping,
 // interrupted traces and incomplete child processes instead of guessing.
-fn parse(text: &str) -> Option<Observations> {
+#[cfg(any(target_os = "linux", test))]
+fn parse(mut reader: impl BufRead) -> Option<Observations> {
     let mut files = Observations::new();
     let mut completed = 0;
     let mut depfile = false;
-    for line in text.lines() {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.by_ref().take(32768).read_line(&mut line).ok()? == 0 {
+            break;
+        }
+        let line = line.strip_suffix('\n')?;
         let (pid, rest) = line.split_once(' ')?;
         pid.parse::<u32>().ok()?;
         let call = rest.trim_start();
@@ -151,6 +153,18 @@ fn parse(text: &str) -> Option<Observations> {
 mod tests {
     use super::*;
 
+    fn parse(log: &str) -> Option<Observations> {
+        drain(log.as_bytes())
+    }
+
+    #[test]
+    fn invalid_trace_is_drained_even_after_early_rejection() {
+        let log = format!("invalid\n{}", "a".repeat(200_000));
+        let mut input = log.as_bytes();
+        assert!(drain(&mut input).is_none());
+        assert!(input.is_empty());
+    }
+
     #[test]
     fn incomplete_or_unmodeled_access_cannot_create_a_proof() {
         let log =
@@ -159,6 +173,8 @@ mod tests {
                    5 +++ exited with 0 +++\n4 +++ exited with 0 +++\n";
         assert_eq!(parse(log).unwrap()["/test.h"], Access::Missing);
         for bad in [
+            log.trim_end().to_owned(),
+            log.replace("/test.h", &format!("/{}", "a".repeat(40000))),
             log.replace("ENOENT", "EACCES"),
             log.replace("/test.h", "../a"),
             log.replace("AT_FDCWD", "3"),
