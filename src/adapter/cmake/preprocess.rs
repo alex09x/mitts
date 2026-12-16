@@ -19,19 +19,20 @@ use std::time::SystemTime;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Proof {
     text: String,
-    object: String,
+    pub(super) object: String,
 }
 
 pub struct Probe {
+    pub(super) portable: Option<super::portable::Candidate>,
     text: String,
-    paths: Vec<String>,
+    pub(super) paths: Vec<String>,
     started: i128,
 }
 
 // Accept only ordinary object builds. In particular, debug information,
 // plugins, PCH, assembler inputs and extra outputs can depend on more than
 // the preprocessed stream. Never run a reconstructed shell command.
-fn arguments(edge: &Edge) -> Option<Vec<String>> {
+pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
     let [output] = edge.outputs.as_slice() else {
         return None;
     };
@@ -105,11 +106,15 @@ fn arguments(edge: &Edge) -> Option<Vec<String>> {
     (compile && input && out && dep).then_some(result)
 }
 
-pub fn probe(edge: &Edge, dir: &Path) -> Option<Probe> {
+pub fn probe(edge: &Edge, dir: &Path, roots: Option<&super::portable::Roots>) -> Option<Probe> {
     if !cfg!(target_os = "linux") {
         return None;
     }
-    let args = arguments(edge)?;
+    let mut args = if let Some(roots) = roots {
+        roots.arguments(edge)?
+    } else {
+        arguments(edge)?
+    };
     let program = Path::new(&args[0]).canonicalize().ok()?;
     let name = program.file_name()?.to_str()?;
     let name = name
@@ -122,6 +127,8 @@ pub fn probe(edge: &Edge, dir: &Path) -> Option<Probe> {
         return None;
     }
     let started = freshness::nanos(SystemTime::now());
+    let flags = roots.map(|roots| roots.flags()).unwrap_or_default();
+    args.extend(flags);
     // Keep line markers, including their filenames. Put dependencies in a
     // separate pipe so a failed check never touches the actual .o or .d.
     let output = Command::new(&args[0])
@@ -164,6 +171,7 @@ pub fn probe(edge: &Edge, dir: &Path) -> Option<Probe> {
         return None;
     }
     Some(Probe {
+        portable: roots.and_then(|r| r.candidate(edge, &output.stdout, deps)),
         text: Sha256::digest(&output.stdout),
         paths,
         started,
@@ -171,7 +179,7 @@ pub fn probe(edge: &Edge, dir: &Path) -> Option<Probe> {
 }
 
 impl Probe {
-    fn stable(&self, dir: &Path, inputs: &[(String, String)]) -> bool {
+    pub(super) fn stable(&self, dir: &Path, inputs: &[(String, String)]) -> bool {
         self.paths.len() == inputs.len()
             && self.paths.iter().zip(inputs).all(|(path, (name, _))| {
                 path == name
@@ -180,12 +188,12 @@ impl Probe {
             })
     }
 
-    pub fn remember(self, dir: &Path, edge: &Edge, inputs: &[(String, String)]) -> Option<Proof> {
+    pub fn remember(&self, dir: &Path, edge: &Edge, inputs: &[(String, String)]) -> Option<Proof> {
         if !self.stable(dir, inputs) {
             return None;
         }
         Some(Proof {
-            text: self.text,
+            text: self.text.clone(),
             object: Sha256::digest_file(&dir.join(&edge.outputs[0])).ok()?,
         })
     }

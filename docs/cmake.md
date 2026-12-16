@@ -36,9 +36,29 @@ See [Comparing CMake and Wefti](cmake-diff.md) for the offline test procedure.
 | Static library | command, every object, the archiver |
 | Link | command, every object and library on the line (`-l` resolved as the linker would), the C runtime files and the linker |
 
-The key also contains the build directory, so for now a hit needs the same build directory
-path (another clone or directory builds again). Removing and recreating the build directory,
-switching branches back and forth, or reverting a change all restore from the cache.
+By default keys include the build directory. Removing and recreating that directory
+at the same path, switching branches or reverting a change can reuse the cache.
+
+## Reuse objects in another checkout
+
+Enable `--portable` in both checkouts and use the same local cache directory.
+This changes the paths visible through `__FILE__` for eligible compiles.
+
+```sh
+mitts cmake build -S first -B first/build --portable --linker=mitts -- -DCMAKE_BUILD_TYPE=Release
+mitts cmake build -S second -B second/build --portable --linker=mitts -- -DCMAKE_BUILD_TYPE=Release
+```
+
+Mitts uses GCC's `-ffile-prefix-map` to map source and build paths to
+`/mitts/src/` and `/mitts/build/`. It checks the compiler, flags, preprocessed
+text and dependency contents in the receiving checkout, verifies the object
+digest and writes a local depfile. The log labels these hits `portable`.
+Archives and links keep their directory-specific keys.
+
+Start with native system GCC or G++ on Linux and an out-of-source build.
+The restrictions below for preprocessing also apply here. Diagnostics,
+unsupported commands and objects containing checkout paths can prevent reuse.
+This mode does not upload project objects to S3.
 
 ## Editing shared headers
 
@@ -92,7 +112,7 @@ under the name `ld.bfd` in the directory passed via `-B`.
 
 ## Not yet
 
-Windows and macOS, keys independent of the build directory, cross-compilation,
+Windows and macOS, portable archive and link keys, cross-compilation,
 `cmake --install`, and CTest integration.
 
 ## Measure an edit cycle

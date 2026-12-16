@@ -148,6 +148,10 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
                     report.counts.restored += 1;
                     Some("preprocessed")
                 }
+                Outcome::Portable => {
+                    report.counts.restored += 1;
+                    Some("portable")
+                }
                 Outcome::Restored => {
                     report.counts.restored += 1;
                     Some("cached")
@@ -175,7 +179,12 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
                 };
                 println!("[{finished}/{total}] {label}{suffix}");
                 if verbose > 0 && done.outcome == Outcome::Ran {
-                    println!("      {}", shared.effective_edge(edge_index).command);
+                    let effective = shared.effective_edge(edge_index);
+                    let mapped = shared
+                        .roots
+                        .as_ref()
+                        .and_then(|roots| roots.apply(effective));
+                    println!("      {}", mapped.as_ref().unwrap_or(effective).command);
                 }
                 if verbose > 0 {
                     if let Some(why) = &done.uncached {

@@ -282,6 +282,59 @@ fn preprocessing_reuses_only_objects_unaffected_by_the_header_edit() {
 }
 
 #[test]
+fn portable_checkouts_reuse_objects_and_keep_local_dependencies() {
+    if !have("cmake") || !have("g++") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cache");
+    let first = tmp.path().join("first tree");
+    let next = tmp.path().join("second tree");
+    for dir in [&first, &next] {
+        fs::create_dir(dir).unwrap();
+        fs::write(
+            dir.join("CMakeLists.txt"),
+            "cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nadd_executable(app main.cpp lib.cpp)\n\
+             target_include_directories(app PRIVATE \"${CMAKE_CURRENT_SOURCE_DIR}\")\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("main.cpp"),
+            "#include <cstdio>\nint f();\nint main(){printf(\"%s:%d\\n\",__FILE__,f());}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("lib.cpp"),
+            "#include \"value.h\"\nint f(){return VALUE;}\n",
+        )
+        .unwrap();
+        fs::write(dir.join("value.h"), "#define VALUE 7\n").unwrap();
+    }
+    let args = [
+        "--portable",
+        "--",
+        "-DCMAKE_CXX_COMPILER=g++",
+        "-DCMAKE_BUILD_TYPE=Release",
+    ];
+    build(&first, &cache, &args);
+    let a = first.join("build/app");
+    let b = next.join("build/app");
+    assert_eq!(run(&a), "/mitts/src/main.cpp:7");
+    let log = build(&next, &cache, &args);
+    assert_eq!(log.matches("(portable)").count(), 2, "{log}");
+    assert_eq!(run(&b), run(&a));
+    let deps = fs::read_to_string(next.join("build/CMakeFiles/app.dir/lib.cpp.o.d")).unwrap();
+    assert!(!deps.contains("first"));
+    assert!(deps.contains("second\\ tree/value.h"), "{deps}");
+    fs::write(next.join("value.h"), "#define VALUE 42\n").unwrap();
+    build(&next, &cache, &["--portable"]);
+    assert_eq!(run(&b), "/mitts/src/main.cpp:42");
+    assert_eq!(run(&a), "/mitts/src/main.cpp:7");
+    build(&next, &cache, &[]);
+    assert_eq!(run(&b), format!("{}/main.cpp:42", next.display()));
+}
+
+#[test]
 fn cmake_project_builds_and_reuses_the_cache() {
     if !have("cmake") || !have("c++") || !have("cc") {
         eprintln!("skipped: cmake or a C/C++ compiler is not installed");

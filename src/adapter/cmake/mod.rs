@@ -24,6 +24,7 @@ pub mod job;
 mod linker;
 pub mod ninja;
 pub mod ninja_mode;
+mod portable;
 mod preprocess;
 mod probes;
 pub mod state;
@@ -44,6 +45,7 @@ pub struct CmakeBuildOptions {
     pub targets: Vec<String>,
     pub cache_dir: Option<PathBuf>,
     pub no_cache: bool,
+    pub portable: bool,
     pub mitts_link: bool,
     pub verbose: u8,
     /// Arguments for the first configure (`-DCMAKE_BUILD_TYPE=Release`, ...).
@@ -106,6 +108,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
             &hasher,
             &state,
             false,
+            false,
             jobs,
             options.verbose,
         )?;
@@ -128,6 +131,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         &store,
         &hasher,
         &state,
+        options.portable,
         options.mitts_link,
         jobs,
         options.verbose,
@@ -160,6 +164,7 @@ fn run_targets(
     store: &Option<cache::Store>,
     hasher: &hasher::Hasher,
     state: &state::State,
+    portable: bool,
     mitts_link: bool,
     jobs: usize,
     verbose: u8,
@@ -172,6 +177,7 @@ fn run_targets(
         None
     };
     let shared = job::Shared {
+        roots: portable.then(|| portable::Roots::load(build)).transpose()?,
         linker: linker.as_ref(),
         manifest,
         producers: &producers,

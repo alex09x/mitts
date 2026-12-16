@@ -27,6 +27,7 @@ use std::process::{Command, Stdio};
 pub enum Outcome {
     UpToDate,
     Preprocessed,
+    Portable,
     Restored,
     Ran,
     Failed,
@@ -42,6 +43,7 @@ pub struct Done {
 }
 
 pub struct Shared<'a> {
+    pub roots: Option<super::portable::Roots>,
     pub linker: Option<&'a super::linker::Selection>,
     pub manifest: &'a Manifest,
     pub producers: &'a HashMap<String, usize>,
@@ -69,6 +71,8 @@ pub fn process(shared: &Shared<'_>, index: usize) -> Done {
     let previous = shared.previous.get(&edge.outputs[0]);
     let mut plan = classify::classify(edge, shared.build_dir);
     let edge = shared.effective_edge(index);
+    let mapped = shared.roots.as_ref().and_then(|roots| roots.apply(edge));
+    let edge = mapped.as_ref().unwrap_or(edge);
     if let Ok(plan) = plan.as_mut() {
         // A file another edge of this build writes is no input of this one unless declared:
         // `-Wl,-soname,libfoo.so.1` names the symlink the next edge creates, which exists on
@@ -137,7 +141,7 @@ fn cached_edge(
         }
     }
     let probe = if plan.kind == Kind::Compile && shared.store.is_some() {
-        super::preprocess::probe(edge, dir)
+        super::preprocess::probe(edge, dir, shared.roots.as_ref())
     } else {
         None
     };
@@ -153,6 +157,11 @@ fn cached_edge(
                 }
             }
             return done(Outcome::Preprocessed, Some(updated), String::new());
+        }
+    }
+    if let Some(probe) = &probe {
+        if let Some(record) = super::portable::restore(shared, edge, probe, base) {
+            return done(Outcome::Portable, Some(record), String::new());
         }
     }
     let started = std::time::Instant::now();
@@ -179,8 +188,12 @@ fn cached_edge(
         }
     }
     let preprocessed = probe
+        .as_ref()
         .filter(|_| log.is_empty())
         .and_then(|p| p.remember(dir, edge, &hashed));
+    if let (Some(probe), Some(proof)) = (&probe, &preprocessed) {
+        super::portable::publish(shared, edge, probe, proof, &key, &hashed);
+    }
     let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
         preprocessed,
         compile_us,

@@ -1,0 +1,294 @@
+// Mitts Build — opt-in cross-checkout reuse of CMake object files.
+// Copyright (c) 2026 Alexander Panasenko
+// Contact: alex@prod.codes
+// Author: https://prod.codes/about/
+// Project: https://github.com/alex09x/mitts
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use super::job::{command_digest, Shared};
+use super::ninja::{shell_escape, Edge};
+use super::preprocess::{arguments, Probe, Proof};
+use super::state::{output_stamps, EdgeRecord};
+use super::{cache, classify, toolchain};
+use crate::core::hash::Sha256;
+use anyhow::{ensure, Context, Result};
+use std::path::{Component, Path};
+
+pub struct Roots {
+    // Longest first for matching. GCC applies the last prefix map first.
+    roots: [(String, &'static str); 2],
+    suffix: String,
+}
+
+pub struct Candidate {
+    digest: String,
+    depfile: String,
+}
+
+impl Roots {
+    pub fn load(build: &Path) -> Result<Self> {
+        let cache = std::fs::read_to_string(build.join("CMakeCache.txt"))?;
+        let source = cache
+            .lines()
+            .find_map(|line| line.strip_prefix("CMAKE_HOME_DIRECTORY:INTERNAL="))
+            .context("--portable needs CMAKE_HOME_DIRECTORY in CMakeCache.txt")?;
+        let build = build.to_str().context("--portable needs UTF-8 paths")?;
+        ensure!(
+            source != build,
+            "--portable requires an out-of-source build"
+        );
+        let mut roots = [
+            (format!("{source}/"), "/mitts/src/"),
+            (format!("{build}/"), "/mitts/build/"),
+        ];
+        for (prefix, _) in &roots {
+            ensure!(
+                Path::new(prefix).is_absolute()
+                    && prefix.len() > 2
+                    && !prefix.contains(['=', '"', '\\', '\n', '\r']),
+                "unsupported --portable root"
+            );
+        }
+        roots.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
+        let mut result = Self {
+            roots,
+            suffix: String::new(),
+        };
+        for flag in result.flags() {
+            result.suffix.push(' ');
+            result.suffix.push_str(&shell_escape(&flag));
+        }
+        Ok(result)
+    }
+
+    pub fn flags(&self) -> Vec<String> {
+        self.roots
+            .iter()
+            .rev()
+            .map(|(p, label)| format!("-ffile-prefix-map={p}={label}"))
+            .collect()
+    }
+
+    pub fn apply(&self, edge: &Edge) -> Option<Edge> {
+        if classify::edge_kind(edge) != classify::Kind::Compile {
+            return None;
+        }
+        let args = arguments(edge)?;
+        let driver = Path::new(&args[0]).canonicalize().ok()?;
+        let name = driver
+            .file_name()?
+            .to_str()?
+            .trim_end_matches(|c: char| c.is_ascii_digit() || c == '-');
+        if driver.parent()? != Path::new("/usr/bin")
+            || !matches!(name.rsplit('-').next(), Some("gcc" | "g++"))
+        {
+            return None;
+        }
+        let mut mapped = edge.clone();
+        mapped.command.push_str(&self.suffix);
+        Some(mapped)
+    }
+
+    pub fn arguments(&self, edge: &Edge) -> Option<Vec<String>> {
+        let mut bare = edge.clone();
+        bare.command = edge.command.strip_suffix(&self.suffix)?.to_owned();
+        arguments(&bare)
+    }
+
+    // Tag local and external names separately. Do not rewrite macros or
+    // arbitrary substrings that happen to contain a checkout's path.
+    fn name(&self, path: &str) -> String {
+        for (root, label) in &self.roots {
+            if path == root.trim_end_matches('/') {
+                return label.trim_end_matches('/').into();
+            }
+            if let Some(rest) = path.strip_prefix(root) {
+                return format!("{label}{rest}");
+            }
+        }
+        format!("external:{path}")
+    }
+
+    pub fn candidate(&self, edge: &Edge, text: &[u8], deps: &str) -> Option<Candidate> {
+        let output = edge.outputs.first()?;
+        if !relative(output) || !relative(&edge.depfile) || edge.data_inputs().len() != 1 {
+            return None;
+        }
+        let raw = classify::split(&edge.command)?;
+        let mut targets = raw
+            .windows(2)
+            .filter(|pair| pair[0] == "-MT" || pair[0] == "-MQ");
+        if targets.next()?[1] != *output || targets.next().is_some() {
+            return None;
+        }
+        let mut args = self.arguments(edge)?;
+        let src = edge.inputs.first()?;
+        let mut include = false;
+        for arg in args.iter_mut().skip(1) {
+            if include || arg == src {
+                *arg = self.name(arg);
+                include = false;
+            } else if matches!(arg.as_str(), "-I" | "-iquote" | "-isystem") {
+                include = true;
+            } else if let Some(dir) = arg.strip_prefix("-I") {
+                *arg = format!("-I{}", self.name(dir));
+            }
+        }
+        // The compiler maps file macros. Only canonicalize line marker paths
+        // here; never scrub strings in the program text.
+        let mut digest = Sha256::new();
+        digest.update(&serde_json::to_vec(&(args, output, toolchain::environment())).ok()?);
+        for line in text.split_inclusive(|&b| b == b'\n') {
+            if line.starts_with(b"# ") {
+                if let Some(pos) = memchr::memchr(b'"', line) {
+                    let (start, tail) = line.split_at(pos + 1);
+                    if let Some((prefix, label)) = self
+                        .roots
+                        .iter()
+                        .find(|(p, _)| tail.starts_with(p.as_bytes()))
+                    {
+                        digest.update(start);
+                        digest.update(label.as_bytes());
+                        digest.update(&tail[prefix.len()..]);
+                        continue;
+                    }
+                }
+            }
+            digest.update(line);
+        }
+        Some(Candidate {
+            digest: Sha256::digest(&digest.finalize()),
+            depfile: format!("{output}:{}", deps.strip_prefix("mitts_probe:")?),
+        })
+    }
+
+    fn key(
+        &self,
+        shared: &Shared<'_>,
+        probe: &Probe,
+        inputs: &[(String, String)],
+        edge: &Edge,
+    ) -> Option<String> {
+        let args = self.arguments(edge)?;
+        let driver = toolchain::tool_identity(Path::new(&args[0]), shared.hasher)?;
+        let mut headers: Vec<_> = inputs.iter().map(|(p, h)| (self.name(p), h)).collect();
+        headers.sort();
+        let data = (
+            "cmake-portable-v1",
+            driver,
+            &probe.portable.as_ref()?.digest,
+            headers,
+        );
+        Some(Sha256::digest(&serde_json::to_vec(&data).ok()?))
+    }
+}
+
+fn relative(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"/._+-".contains(&c))
+        && Path::new(s)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+}
+
+pub fn publish(
+    shared: &Shared<'_>,
+    edge: &Edge,
+    probe: &Probe,
+    proof: &Proof,
+    local: &str,
+    inputs: &[(String, String)],
+) -> Option<()> {
+    let roots = shared.roots.as_ref()?;
+    let store = shared.store?;
+    let key = roots.key(shared, probe, inputs, edge)?;
+    let mut entry = store.ac.get(local).ok()??;
+    entry
+        .outputs
+        .retain(|o| o.relative_path == Path::new(&edge.outputs[0]));
+    let [obj] = entry.outputs.as_slice() else {
+        return None;
+    };
+    if obj.cas_hash != proof.object || !entry.stdout.is_empty() {
+        return None;
+    }
+    let bytes = std::fs::read(store.cas.object_path(&proof.object)).ok()?;
+    if roots
+        .roots
+        .iter()
+        .any(|(p, _)| memchr::memmem::find(&bytes, p.as_bytes()).is_some())
+    {
+        return None;
+    }
+    entry.action_key = key;
+    store.ac.put(&entry).ok()
+}
+
+pub fn restore(shared: &Shared<'_>, edge: &Edge, probe: &Probe, base: &str) -> Option<EdgeRecord> {
+    let candidate = probe.portable.as_ref()?;
+    let roots = shared.roots.as_ref()?;
+    let store = shared.store?;
+    let dir = shared.build_dir;
+    let (key, discovered) = cache::result_key(base, &probe.paths, dir, shared.hasher)?;
+    if !probe.stable(dir, &discovered) {
+        return None;
+    }
+    let portable = roots.key(shared, probe, &discovered, edge)?;
+    let entry = store.ac.get(&portable).ok()??;
+    let [obj] = entry.outputs.as_slice() else {
+        return None;
+    };
+    if entry.action_key != portable
+        || obj.relative_path != Path::new(&edge.outputs[0])
+        || obj.cas_hash.len() != 64
+        || !obj.cas_hash.bytes().all(|c| c.is_ascii_hexdigit())
+        || !store.cas.verify_object(&obj.cas_hash).ok()?
+    {
+        return None;
+    }
+    cache::restore(store, &entry, dir, shared.hasher).ok()?;
+    // Use only this checkout's depfile, never write through a restored link.
+    let file = dir.join(&edge.depfile);
+    std::fs::create_dir_all(file.parent()?).ok()?;
+    match std::fs::remove_file(&file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return None,
+        _ => {}
+    }
+    std::fs::write(file, &candidate.depfile).ok()?;
+    let proof = probe.remember(dir, edge, &discovered)?;
+    if proof.object != obj.cas_hash {
+        return None;
+    }
+    Some(EdgeRecord {
+        command: command_digest(edge),
+        key: Some(key),
+        outputs: output_stamps(dir, &edge.outputs)?,
+        preprocessed: Some(proof),
+        discovered,
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_exact_roots_and_children_are_portable() {
+        let roots = Roots {
+            roots: [
+                ("/checkout/build/".into(), "/mitts/build/"),
+                ("/checkout/".into(), "/mitts/src/"),
+            ],
+            suffix: String::new(),
+        };
+        assert_eq!(roots.name("/checkout"), "/mitts/src");
+        assert_eq!(roots.name("/checkout/build"), "/mitts/build");
+        assert_eq!(roots.name("/checkout/build/a.h"), "/mitts/build/a.h");
+        assert_eq!(roots.name("/checkout2/a.h"), "external:/checkout2/a.h");
+        assert!(!relative("../other.o"));
+        assert!(!relative("/absolute.o"));
+        assert!(!relative("name:more"));
+    }
+}

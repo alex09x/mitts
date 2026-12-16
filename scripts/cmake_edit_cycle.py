@@ -15,7 +15,7 @@ import shutil
 import subprocess as sp
 import time
 
-ARMS = ["ninja", "ccache", "mitts", "link", "make", "link-ccache"]
+ARMS = ["ninja", "ccache", "mitts", "link", "make", "link-ccache", "portable"]
 PROJECTS = {
     "tinyxml2": ("10.0.0", "tinyxml2.cpp", "tinyxml2.h",
                  "TIXML2_PATCH_VERSION = 0", "TIXML2_PATCH_VERSION = 1",
@@ -81,10 +81,12 @@ def study(args, arm, trial):
               "jobs": args.jobs, "seconds": {}, "output": {}}
 
     def measure(stage, code, ver):
-        if arm in ("mitts", "link", "link-ccache"):
+        if arm in ("mitts", "link", "link-ccache", "portable"):
             cmd = [args.mitts, "cmake", "build", "-S", src, "-B", build, jobs]
-            if arm in ("link", "link-ccache"):
+            if arm in ("link", "link-ccache", "portable"):
                 cmd.append("--linker=mitts")
+            if arm == "portable":
+                cmd.append("--portable")
         else:
             cmd = ["make" if arm == "make" else "ninja", "-C", build, jobs]
         record["seconds"][stage] = timed(stage, cmd)
