@@ -11,11 +11,33 @@ import sys
 import tempfile
 import unittest
 
+from cmake_extents import allocation, overlap
 from cmake_resources import footprint, measure
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux /proc and wait4")
 class Resources(unittest.TestCase):
+    def test_nested_partial_and_cross_device_extents(self):
+        ranges = [(1, 15, 25), (1, 10, 20), (1, 12, 16), (2, 10, 20)]
+        self.assertEqual(overlap(ranges), 9)
+
+    @unittest.skipUnless(sys.platform == "linux" and os.uname().machine == "x86_64", "x86-64 FIEMAP")
+    def test_real_reflink_is_counted_once(self):
+        import errno
+        import fcntl
+        with tempfile.TemporaryDirectory(dir=".") as root:
+            source, dest = Path(root) / "a", Path(root) / "b"
+            source.write_bytes(b"x" * 65536)
+            with source.open("rb") as src, dest.open("wb") as dst:
+                try:
+                    fcntl.ioctl(dst, 0x40049409, src.fileno())
+                except OSError as error:
+                    if error.errno in (errno.ENOTTY, errno.EOPNOTSUPP):
+                        self.skipTest("requires reflink support")
+                    raise
+            os.link(source, Path(root) / "alias")
+            self.assertEqual(allocation([root])["repeated_bytes"], 65536)
+
     def test_hard_links_and_external_symlinks(self):
         with tempfile.TemporaryDirectory() as root:
             build, cache = Path(root) / "build", Path(root) / "cache"
