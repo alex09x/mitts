@@ -141,6 +141,17 @@ fn switching_to_mitts_link_relinks_only_the_requested_targets() {
     assert_eq!(run(&app), "115");
     let warm = build(&args);
     assert!(warm.contains("(0 ran,"), "{warm}");
+    // A no-op must not need a temporary linker directory.
+    let noop = Command::new(&exe)
+        .current_dir(&project)
+        .env("MITTS_CACHE_DIR", &cache)
+        .env("TMPDIR", tmp.path().join("missing"))
+        .args(["cmake", "build"])
+        .args(args)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&noop.stderr);
+    assert!(noop.status.success() && log.contains("(0 ran,"), "{log}");
     fs::remove_file(&app).unwrap();
     let restored = build(&args);
     assert!(restored.contains("1 from cache"), "{restored}");

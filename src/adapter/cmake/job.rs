@@ -332,9 +332,17 @@ fn read_depfile(dir: &Path, edge: &Edge) -> Result<Vec<String>, String> {
 /// Runs the command in the build directory with stderr merged into stdout, as Ninja does.
 fn run(shared: &Shared<'_>, edge: &Edge) -> (bool, String) {
     let dir = shared.build_dir;
+    let mut command = Command::new("/bin/sh");
+    command.current_dir(dir).stdin(Stdio::null());
+    let kind = classify::edge_kind(edge);
+    if let Some(linker) = shared.linker.filter(|_| kind == Kind::Link) {
+        if let Err(error) = linker.configure(&mut command) {
+            return (false, format!("{error}\n"));
+        }
+    }
     // A compile, archive or link output may be a link to a read-only store object after a
     // restore: the tool must write a new file, never into the store.
-    let replace = classify::edge_kind(edge) != Kind::Other;
+    let replace = kind != Kind::Other;
     for output in &edge.outputs {
         let path = dir.join(output);
         if let Some(parent) = path.parent() {
@@ -354,13 +362,6 @@ fn run(shared: &Shared<'_>, edge: &Edge) -> (bool, String) {
         }
     }
     let console = edge.pool == "console";
-    let mut command = Command::new("/bin/sh");
-    command.current_dir(dir).stdin(Stdio::null());
-    if let Some(linker) = shared.linker {
-        if classify::edge_kind(edge) == Kind::Link {
-            command.env("MITTS_CMAKE_LD_DIR", linker.tool.directory());
-        }
-    }
     if console || shared.console {
         command.arg("-c").arg(&edge.command);
         let status = command.status();

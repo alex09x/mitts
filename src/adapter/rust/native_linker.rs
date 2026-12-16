@@ -123,6 +123,25 @@ impl NativeLinker {
         let backend = Backend::host()?;
         let source = find_sidecar()?;
         let directory = private_directory()?;
+        let (driver, key) = Self::identity(backend, source, Some(&directory))?;
+        Ok(Self {
+            backend,
+            driver,
+            key,
+            directory,
+        })
+    }
+
+    /// Plan without creating a snapshot. Check the snapshot key before use.
+    pub(crate) fn planned_key() -> Result<String> {
+        Self::identity(Backend::host()?, find_sidecar()?, None).map(|(_, key)| key)
+    }
+
+    fn identity(
+        backend: Backend,
+        source: PathBuf,
+        directory: Option<&LinkerFiles>,
+    ) -> Result<(String, String)> {
         let (binary, protocol) = match backend {
             Backend::MachO => ("mitts-link-bin", "macho-arm64-v1"),
             Backend::ElfX86_64 => ("ld.bfd", "elf-x86-64-v1"),
@@ -130,10 +149,14 @@ impl NativeLinker {
             Backend::ElfRiscv64 => ("ld.bfd", "elf-riscv64-v1"),
             Backend::CoffX86_64 => ("mitts-link.exe", "coff-x86-64-v1"),
         };
-        let binary = directory.0.join(binary);
-        // The file that rustc will actually run is the one hashed into the keys.
-        std::fs::copy(&source, &binary)
-            .with_context(|| format!("cannot stage Mitts Link from {}", source.display()))?;
+        let binary = if let Some(dir) = directory {
+            let dest = dir.0.join(binary);
+            std::fs::copy(&source, &dest)
+                .with_context(|| format!("cannot stage Mitts Link from {}", source.display()))?;
+            dest
+        } else {
+            source
+        };
         let driver = match backend {
             Backend::MachO => "/usr/bin/clang".to_owned(),
             Backend::ElfX86_64 | Backend::ElfAarch64 | Backend::ElfRiscv64 => find_on_path("gcc")
@@ -146,7 +169,7 @@ impl NativeLinker {
                 .context("Mitts Link's path is not valid UTF-8")?
                 .to_owned(),
         };
-        if matches!(backend, Backend::MachO) {
+        if let (Backend::MachO, Some(directory)) = (backend, directory) {
             let launcher = directory.0.join(SIDECAR);
             std::fs::write(&launcher, LAUNCHER)?;
             #[cfg(unix)]
@@ -165,12 +188,7 @@ impl NativeLinker {
                 Sha256::digest_file(Path::new(&driver))?
             ));
         }
-        Ok(Self {
-            backend,
-            driver,
-            key,
-            directory,
-        })
+        Ok((driver, key))
     }
 
     pub(crate) fn directory(&self) -> &Path {

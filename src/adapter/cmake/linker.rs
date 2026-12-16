@@ -13,9 +13,11 @@ use crate::adapter::rust::native_linker::NativeLinker;
 use crate::core::hash::Sha256;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub struct Selection {
-    pub tool: NativeLinker,
+    key: String,
+    tool: OnceLock<Result<NativeLinker, String>>,
     pub commands: HashMap<usize, Edge>,
 }
 
@@ -25,12 +27,12 @@ impl Selection {
         if !plan.edges.iter().any(|&i| kind(i) == Kind::Link) {
             return Ok(None);
         }
-        let tool = NativeLinker::prepare()?;
+        let key = NativeLinker::planned_key()?;
         let mut commands = HashMap::new();
         for &i in &plan.edges {
             let edge = &manifest.edges[i];
             let changed = match kind(i) {
-                Kind::Link => route(edge, tool.key()).map(Some),
+                Kind::Link => route(edge, &key).map(Some),
                 Kind::Compile if cfg!(target_arch = "x86_64") => position_independent(edge),
                 _ => continue,
             };
@@ -45,7 +47,24 @@ impl Selection {
         if verbose > 0 {
             eprintln!("      linker: Mitts Link");
         }
-        Ok(Some(Self { tool, commands }))
+        Ok(Some(Self {
+            key,
+            tool: OnceLock::new(),
+            commands,
+        }))
+    }
+
+    pub fn configure(&self, command: &mut std::process::Command) -> Result<(), String> {
+        let staged = self.tool.get_or_init(|| {
+            let tool = NativeLinker::prepare().map_err(|e| format!("{e:#}"))?;
+            if tool.key() != self.key {
+                return Err("Mitts Link changed since planning. Re-run the build.".into());
+            }
+            Ok(tool)
+        });
+        let tool = staged.as_ref().map_err(String::clone)?;
+        command.env("MITTS_CMAKE_LD_DIR", tool.directory());
+        Ok(())
     }
 }
 
