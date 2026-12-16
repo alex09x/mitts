@@ -1,0 +1,260 @@
+// Mitts Build — validate a completed portable CMake graph locally.
+// Copyright (c) 2026 Alexander Panasenko
+// Contact: alex@prod.codes
+// Author: https://prod.codes/about/
+// Project: https://github.com/alex09x/mitts
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use super::classify::Kind;
+use super::direct::Search;
+use super::hasher::{Hasher, Memo, Stamp};
+use super::ninja::{Edge, Manifest};
+use super::state::{EdgeRecord, State};
+use super::{cache, direct, freshness, graph, job, linker, portable, probes, state};
+use super::{trace, CmakeBuildOptions};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+mod storage;
+
+#[derive(Debug)]
+struct Observation {
+    index: String,
+    search: Search,
+    inputs: Vec<(String, String)>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Collector(Mutex<HashMap<String, Observation>>);
+
+impl Collector {
+    // Only a validated search can supply negative dependencies. In particular,
+    // a depfile or an untraced adaptive edit is insufficient.
+    pub fn note(&self, edge: &Edge, index: String, search: Search, inputs: &[(String, String)]) {
+        if let Ok(mut found) = self.0.lock() {
+            found.insert(
+                edge.outputs[0].clone(),
+                Observation {
+                    index,
+                    search,
+                    inputs: inputs.to_vec(),
+                },
+            );
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Unit {
+    key: String,
+    outputs: Vec<(String, Stamp)>,
+    compile: Option<(String, Vec<u32>)>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Snapshot {
+    units: HashMap<String, Unit>,
+    files: Vec<(String, String)>,
+    canonical: HashSet<String>,
+    search: Search,
+    generator: Option<EdgeRecord>,
+    memo: HashMap<PathBuf, Memo>,
+    searches: HashMap<PathBuf, probes::Search>,
+}
+
+impl Snapshot {
+    fn collect(state: &State, collector: Collector) -> Option<Self> {
+        let mut found = collector.0.into_inner().ok()?;
+        if found.is_empty() {
+            return None;
+        }
+        let mut ids = HashMap::new();
+        let mut out = Self {
+            generator: state.edges.get("build.ninja").cloned(),
+            ..Self::default()
+        };
+        for (name, record) in &state.edges {
+            let Some(key) = record.key.as_ref() else {
+                continue;
+            };
+            let compile = if let Some(obs) = found.remove(name) {
+                if record.preprocessed.as_ref()?.text != obs.search.digest
+                    || obs.inputs != record.discovered
+                {
+                    return None;
+                }
+                let mut refs = Vec::with_capacity(obs.inputs.len());
+                for (path, hash) in obs.inputs {
+                    let id = match ids.get(&path) {
+                        Some(&id) => id,
+                        None => {
+                            let id = u32::try_from(out.files.len()).ok()?;
+                            ids.insert(path.clone(), id);
+                            out.files.push((path, hash.clone()));
+                            id
+                        }
+                    };
+                    if out.files[id as usize].1 != hash {
+                        return None;
+                    }
+                    refs.push(id);
+                }
+                let search = obs.search;
+                for header in search.headers {
+                    if !header.starts_with("external:") {
+                        out.canonical.insert(header);
+                    }
+                }
+                out.search.missing.extend(search.missing);
+                out.search.dirs.extend(search.dirs);
+                for (tool, stamp) in search.tools {
+                    if out
+                        .search
+                        .tools
+                        .insert(tool, stamp)
+                        .is_some_and(|s| s != stamp)
+                    {
+                        return None;
+                    }
+                }
+                Some((obs.index, refs))
+            } else if record.preprocessed.is_none() && record.discovered.is_empty() {
+                None
+            } else {
+                continue;
+            };
+            out.units.insert(
+                name.clone(),
+                Unit {
+                    key: key.clone(),
+                    outputs: record.outputs.clone(),
+                    compile,
+                },
+            );
+        }
+        for list in [&mut out.search.missing, &mut out.search.dirs] {
+            list.sort_unstable();
+            list.dedup();
+        }
+        (!out.files.is_empty()).then_some(out)
+    }
+
+    fn validate(&self, shared: &job::Shared<'_>, plan: &graph::Plan) -> Option<usize> {
+        let roots = shared.roots.as_ref()?;
+        let started = freshness::nanos(std::time::SystemTime::now());
+        self.search.valid(roots)?;
+        for header in &self.canonical {
+            let path = PathBuf::from(direct::expand(roots, header)?);
+            if path.canonicalize().ok()? != path {
+                return None;
+            }
+        }
+        for (name, expected) in &self.files {
+            let path = Path::new(name);
+            if shared.hasher.hash(path)? != *expected {
+                return None;
+            }
+            let stamp = Stamp::of(path)?;
+            if stamp.mtime_ns >= started || stamp.ctime_ns >= started {
+                return None;
+            }
+        }
+        let mut count = 0;
+        for &i in &plan.edges {
+            let edge = shared.effective_edge(i);
+            if edge.is_phony() {
+                continue;
+            }
+            let unit = self.units.get(edge.outputs.first()?)?;
+            if !state::outputs_intact(shared.build_dir, &unit.outputs, &edge.outputs) {
+                return None;
+            }
+            let spec = job::classify_plan(shared, i).ok()?;
+            let mapped = roots.apply(edge);
+            let edge = mapped.as_ref().unwrap_or(edge);
+            let base = cache::base_key(edge, &spec, shared.build_dir, shared.hasher)?;
+            let key = match (&unit.compile, spec.kind) {
+                (Some((index, refs)), Kind::Compile) => {
+                    if direct::index(shared, edge)? != *index {
+                        return None;
+                    }
+                    let inputs = refs.iter().map(|&id| self.files.get(id as usize));
+                    cache::key_from_refs(&base, inputs.collect::<Option<Vec<_>>>()?)
+                }
+                (None, Kind::Archive | Kind::Link) => base,
+                _ => return None,
+            };
+            if key != unit.key {
+                return None;
+            }
+            count += 1;
+        }
+        Some(count)
+    }
+}
+
+pub(super) fn check(build: &Path, opts: &CmakeBuildOptions, manifest: &Manifest) -> Option<usize> {
+    if opts.no_cache || !opts.portable || !trace::enabled() {
+        return None;
+    }
+    let mut local = storage::load(build)?;
+    let producers = graph::producers(manifest).ok()?;
+    let mut count = 0;
+    if manifest
+        .edges
+        .iter()
+        .any(|e| e.generator && e.outputs.iter().any(|o| o == "build.ninja"))
+    {
+        let regen = graph::plan(manifest, &producers, &["build.ninja".into()], build).ok()?;
+        for i in regen.edges {
+            let edge = &manifest.edges[i];
+            if edge.is_phony() {
+                continue;
+            }
+            if !edge.generator
+                || edge.outputs.first()?.as_str() != "build.ninja"
+                || freshness::dirty(
+                    manifest,
+                    &producers,
+                    build,
+                    edge,
+                    local.generator.as_ref(),
+                    "",
+                )
+            {
+                return None;
+            }
+            count += 1;
+        }
+    }
+    let targets = graph::targets(manifest, &opts.targets);
+    let plan = graph::plan(manifest, &producers, &targets, build).ok()?;
+    let mut hasher = Hasher::with_memo(std::mem::take(&mut local.memo));
+    hasher.probes = probes::Probes::load(std::mem::take(&mut local.searches));
+    let linker = if opts.mitts_link {
+        linker::Selection::prepare(manifest, &plan, 0, &hasher).ok()?
+    } else {
+        None
+    };
+    let shared = job::Shared {
+        roots: Some(portable::Roots::load(build).ok()?),
+        linker: linker.as_ref(),
+        manifest,
+        producers: &producers,
+        build_dir: build,
+        store: None,
+        hasher: &hasher,
+        previous: &HashMap::new(),
+        console: false,
+    };
+    Some(count + local.validate(&shared, &plan)?)
+}
+
+pub(super) fn save(build: &Path, state: &mut State, collector: Collector) -> Option<()> {
+    let mut snapshot = Snapshot::collect(state, collector)?;
+    snapshot.memo = std::mem::take(&mut state.memo);
+    snapshot.searches = std::mem::take(&mut state.searches);
+    storage::write(build, &snapshot)
+}

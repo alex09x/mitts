@@ -72,6 +72,7 @@ pub struct Memo {
 /// Thread-safe file hasher keyed by absolute path.
 #[derive(Debug, Default)]
 pub struct Hasher {
+    pub(super) local: super::local::Collector,
     memo: Mutex<HashMap<PathBuf, Memo>>,
     pub(super) probes: super::probes::Probes,
     changed: std::sync::atomic::AtomicBool,

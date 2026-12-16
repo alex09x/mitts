@@ -24,6 +24,7 @@ pub mod graph;
 pub mod hasher;
 pub mod job;
 mod linker;
+mod local;
 pub mod ninja;
 pub mod ninja_mode;
 mod packed;
@@ -83,6 +84,18 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     let _lock = FileLock::acquire_exclusive(&build.join(".mitts").join("build.lock"))
         .context("failed to lock the build directory")?;
 
+    let jobs = crate::core::jobs::limit()?;
+    let mut manifest = ninja::load(&build, "build.ninja")?;
+    if let Some(count) = local::check(&build, options, &manifest) {
+        if options.verbose > 0 {
+            eprintln!("      local plan verified");
+        }
+        eprintln!(
+            "    Finished cmake build in {:.2}s (0 ran, 0 from cache, {count} up to date)",
+            started.elapsed().as_secs_f64()
+        );
+        return Ok(0);
+    }
     let store = if options.no_cache {
         None
     } else {
@@ -107,9 +120,6 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     }
     let mut hasher = hasher::Hasher::with_memo(std::mem::take(&mut state.memo));
     hasher.probes = probes::Probes::load(std::mem::take(&mut state.searches));
-    let jobs = crate::core::jobs::limit()?;
-
-    let mut manifest = ninja::load(&build, "build.ninja")?;
     let mut counts = exec::Counts::default();
     // CMake's own rule re-runs configure when a CMakeLists.txt changed; then read again.
     if manifest
@@ -155,11 +165,18 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     )?;
     state.edges.extend(report.records);
     add(&mut counts, report.counts);
+    let collector = std::mem::take(&mut hasher.local);
     if counts.ran > 0 || counts.restored > 0 || counts.failed > 0 || hasher.changed() {
         finish(&mut state, hasher, &build)?;
         if let Some(file) = seed.filter(|_| counts.failed == 0) {
             system_memo::save(&file, &state);
         }
+    } else {
+        state.searches = std::mem::take(&mut hasher.probes).finish();
+        state.memo = hasher.into_memo();
+    }
+    if counts.failed == 0 && options.portable {
+        local::save(&build, &mut state, collector);
     }
     let status = if counts.failed > 0 {
         "Failed"

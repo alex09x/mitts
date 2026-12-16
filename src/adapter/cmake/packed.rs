@@ -65,13 +65,13 @@ impl PathScan {
     }
 }
 
-fn compress(data: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn compress(data: &[u8]) -> Option<Vec<u8>> {
     let mut writer = ZlibEncoder::new(Vec::new(), Compression::fast());
     writer.write_all(data).ok()?;
     writer.finish().ok()
 }
 
-fn expand(data: &[u8], limit: u64) -> Option<Vec<u8>> {
+pub(super) fn expand(data: &[u8], limit: u64) -> Option<Vec<u8>> {
     let mut result = Vec::new();
     ZlibDecoder::new(data)
         .take(limit + 1)

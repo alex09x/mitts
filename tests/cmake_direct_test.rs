@@ -70,6 +70,38 @@ fn build_with_mode(root: &Path, result: i32, mode: Option<&str>) -> String {
 }
 
 #[test]
+fn local_plan_needs_no_shared_history_and_revalidates_missing_inputs() {
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("local");
+    project(&root);
+    build(&root, 5);
+    fs::remove_dir_all(tmp.path().join("cache")).unwrap();
+    let warm = build(&root, 5);
+    assert!(warm.contains("local plan verified"), "{warm}");
+    assert!(!tmp.path().join("cache").exists());
+    fs::write(root.join("first/value.h"), "#define VALUE 10\n").unwrap();
+    build(&root, 10);
+    fs::write(root.join("first/optional.h"), "#define EXTRA 2\n").unwrap();
+    build(&root, 12);
+    fs::remove_file(root.join("first/value.h")).unwrap();
+    build(&root, 7);
+    fs::write(root.join("fallback/value.h"), "#define VALUE 8\n").unwrap();
+    build(&root, 10);
+    let snapshot = root.join("build/.mitts/cmake-plan.bin");
+    assert!(snapshot.is_file());
+    fs::write(snapshot, b"damaged").unwrap();
+    assert!(!build(&root, 10).contains("local plan verified"));
+    let lists = root.join("CMakeLists.txt");
+    let mut text = fs::read_to_string(&lists).unwrap();
+    text.push_str("\ntarget_compile_definitions(app PRIVATE NEW_OPTION=1)\n");
+    fs::write(lists, text).unwrap();
+    assert!(!build(&root, 10).contains("local plan verified"));
+}
+
+#[test]
 fn strict_mode_reuses_only_matching_compile_options() {
     if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
         return;

@@ -112,6 +112,13 @@ pub fn result_key(
 }
 
 pub(super) fn key_from(base: &str, hashed: &[(String, String)]) -> String {
+    key_from_refs(base, hashed)
+}
+
+pub(super) fn key_from_refs<'a>(
+    base: &str,
+    hashed: impl IntoIterator<Item = &'a (String, String)>,
+) -> String {
     let mut payload = format!("{SCHEMA}\nbase {base}\n");
     for (path, hash) in hashed {
         payload.push_str(&format!("dep {path} {hash}\n"));

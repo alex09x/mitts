@@ -18,16 +18,16 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;
 
-#[derive(Serialize, Deserialize)]
-struct Search {
-    digest: String,
-    headers: Vec<String>,
-    missing: Vec<String>,
-    dirs: Vec<String>,
-    tools: BTreeMap<String, Stamp>,
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(super) struct Search {
+    pub digest: String,
+    pub headers: Vec<String>,
+    pub missing: Vec<String>,
+    pub dirs: Vec<String>,
+    pub tools: BTreeMap<String, Stamp>,
 }
 
-fn expand(roots: &Roots, name: &str) -> Option<String> {
+pub(super) fn expand(roots: &Roots, name: &str) -> Option<String> {
     for (root, tag) in &roots.roots {
         if let Some(rest) = name.strip_prefix(tag) {
             return Some(format!("{root}{rest}"));
@@ -39,7 +39,7 @@ fn expand(roots: &Roots, name: &str) -> Option<String> {
     Some(name.strip_prefix("external:")?.to_owned())
 }
 
-fn index(shared: &Shared<'_>, edge: &Edge) -> Option<String> {
+pub(super) fn index(shared: &Shared<'_>, edge: &Edge) -> Option<String> {
     let roots = shared.roots.as_ref()?;
     let args = roots.arguments(edge)?;
     let driver = toolchain::tool_identity(Path::new(&args[0]), shared.hasher)?;
@@ -88,7 +88,7 @@ fn check_missing(paths: &[String], mut absent: impl FnMut(&str) -> bool) -> bool
 }
 
 impl Search {
-    fn valid(&self, roots: &Roots) -> Option<()> {
+    pub(super) fn valid(&self, roots: &Roots) -> Option<()> {
         check_missing(&self.missing, |path| {
             expand(roots, path).is_some_and(|real| {
                 !real.is_empty()
@@ -202,6 +202,10 @@ pub(super) fn record(
     search.valid(roots)?;
     let text = super::packed::encode(&serde_json::to_string(&search).ok()?)?;
     let hash = checksum(&index, key, &text);
+    shared
+        .hasher
+        .local
+        .note(edge, index.clone(), search, inputs);
     store
         .ac
         .record_manifest_entry(&index, vec![(hash, text)], key)
@@ -245,6 +249,7 @@ pub(super) fn lookup(shared: &Shared<'_>, edge: &Edge) -> Option<Verified> {
         if probe.stable(shared.build_dir, &inputs)
             && roots.key(shared, &probe, &inputs, edge)? == record.result_key
         {
+            shared.hasher.local.note(edge, index, search, &inputs);
             return Some(Verified {
                 probe,
                 inputs,

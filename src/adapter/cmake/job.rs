@@ -67,23 +67,24 @@ pub fn command_digest(edge: &Edge) -> String {
     Sha256::digest(format!("{}\n{}", edge.command, edge.rspfile_content).as_bytes())
 }
 
+pub(super) fn classify_plan(shared: &Shared<'_>, index: usize) -> Result<Cacheable, String> {
+    let mut plan = classify::classify(&shared.manifest.edges[index], shared.build_dir)?;
+    // Exclude undeclared outputs of other edges, such as a soname symlink
+    // created after the first link.
+    plan.named_files.retain(|f| {
+        !shared
+            .producers
+            .contains_key(&super::ninja::canonicalize(f))
+    });
+    Ok(plan)
+}
+
 pub fn process(shared: &Shared<'_>, index: usize) -> Done {
-    let edge = &shared.manifest.edges[index];
-    let previous = shared.previous.get(&edge.outputs[0]);
-    let mut plan = classify::classify(edge, shared.build_dir);
+    let plan = classify_plan(shared, index);
     let edge = shared.effective_edge(index);
+    let previous = shared.previous.get(&edge.outputs[0]);
     let mapped = shared.roots.as_ref().and_then(|roots| roots.apply(edge));
     let edge = mapped.as_ref().unwrap_or(edge);
-    if let Ok(plan) = plan.as_mut() {
-        // A file another edge of this build writes is no input of this one unless declared:
-        // `-Wl,-soname,libfoo.so.1` names the symlink the next edge creates, which exists on
-        // the second build only.
-        plan.named_files.retain(|f| {
-            !shared
-                .producers
-                .contains_key(&super::ninja::canonicalize(f))
-        });
-    }
     let base = plan
         .as_ref()
         .ok()
