@@ -128,6 +128,90 @@ fn crate_lines<'a>(log: &'a str, name: &str) -> Vec<&'a str> {
 }
 
 #[test]
+fn wasm_cdylib_is_required_on_compile_and_restore() {
+    if !target_installed() {
+        assert!(std::env::var_os("CI").is_none(), "CI must install {TARGET}");
+        return;
+    }
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    write(
+        root.join("Cargo.toml"),
+        "[package]\nname='wasm-probe'\nversion='0.1.0'\nedition='2021'\n\
+         [lib]\ncrate-type=['cdylib']\n",
+    );
+    let source = root.join("src/lib.rs");
+    write(
+        &source,
+        "#[no_mangle] pub extern \"C\" fn value() -> i32 { 42 }",
+    );
+    let build = |dir: &str| {
+        mitts(
+            root,
+            &[
+                "build",
+                "--release",
+                "--target",
+                TARGET,
+                "--target-dir",
+                dir,
+                "-v",
+            ],
+        )
+    };
+    let module = |dir: &str| root.join(dir).join(TARGET).join("release/wasm_probe.wasm");
+    let check = |dir: &str| {
+        let output = build(dir);
+        let log = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{log}");
+        let bytes = fs::read(module(dir))
+            .unwrap_or_else(|e| panic!("{}: {e}\n{log}", module(dir).display()));
+        assert!(bytes.starts_with(b"\0asm\x01\0\0\0"));
+        (bytes, log)
+    };
+    let (initial, _) = check("cold");
+    assert_eq!(check("fresh").0, initial);
+    fs::remove_file(module("cold")).unwrap();
+    let (restored, log) = check("cold");
+    assert_eq!(restored, initial);
+    assert!(crate_lines(&log, "wasm_probe").is_empty(), "{log}");
+    write(
+        &source,
+        "#[no_mangle] pub extern \"C\" fn value() -> i32 { 43 }",
+    );
+    assert_ne!(check("cold").0, initial);
+    fs::create_dir_all(module("blocked")).unwrap();
+    let failed = build("blocked");
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("wasm_probe.wasm"));
+
+    // A mixed target needs both files. Metadata-only checks do not link a module.
+    write(
+        root.join("Cargo.toml"),
+        "[package]\nname='wasm-probe'\nversion='0.1.0'\nedition='2021'\n\
+         [lib]\ncrate-type=['rlib','cdylib']\n",
+    );
+    let metadata = mitts(
+        root,
+        &["check", "--target", TARGET, "--target-dir", "mixed"],
+    );
+    assert!(metadata.status.success(), "{metadata:?}");
+    assert!(!root
+        .join("mixed")
+        .join(TARGET)
+        .join("debug/wasm_probe.wasm")
+        .exists());
+    let (mixed, _) = check("mixed");
+    let rlib = module("mixed").with_file_name("libwasm_probe.rlib");
+    assert!(rlib.is_file());
+    fs::remove_file(module("mixed")).unwrap();
+    let (again, log) = check("mixed");
+    assert_eq!(again, mixed);
+    assert!(crate_lines(&log, "wasm_probe").is_empty(), "{log}");
+    assert!(rlib.is_file());
+}
+
+#[test]
 fn a_foreign_target_builds_with_host_tools_and_target_dependencies() {
     if !target_installed() {
         assert!(

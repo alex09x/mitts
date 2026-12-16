@@ -75,6 +75,14 @@ pub fn compute_options_hash(
     if super::super::rust_version::is_ignored() {
         payload.push_str("|ignore_rust_version");
     }
+    // Earlier fast locks could report success without recording a wasm cdylib.
+    if target_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("wasm32-") || name.starts_with("wasm64-"))
+    {
+        payload.push_str("|wasm-cdylib-v1");
+    }
     if opt.test_all_examples {
         payload.push_str("|test_all_examples");
     }
