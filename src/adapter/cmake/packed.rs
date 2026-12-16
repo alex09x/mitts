@@ -1,29 +1,37 @@
-// Mitts Build — compact portable CMake objects and header searches.
+// Mitts Build — portable object inspection and compact header searches.
 // Copyright (c) 2026 Alexander Panasenko
 // Contact: alex@prod.codes
 // Author: https://prod.codes/about/
 // Project: https://github.com/alex09x/mitts
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use crate::core::hash::Sha256;
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use std::io::{Read, Write};
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-// Bound both the stored and expanded size per worker. Oversized objects
-// still compile normally, but don't enter this in-memory portable path.
-const LIMIT: u64 = 32 << 20;
+// Inspect the same chunks as the CAS hash, keeping just enough overlap
+// to catch paths split across reads, including reads shorter than a path.
+#[derive(Default)]
+pub(super) struct PathScan {
+    window: Vec<u8>,
+    pub(super) found: bool,
+}
 
-pub(super) fn read(path: &Path) -> Option<Vec<u8>> {
-    let file = std::fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    if len > LIMIT {
-        return None;
+impl PathScan {
+    pub(super) fn push(&mut self, chunk: &[u8], roots: &[(String, &str)]) {
+        if self.found {
+            return;
+        }
+        self.window.extend_from_slice(chunk);
+        let mut keep = 0;
+        for (root, _) in roots {
+            if memchr::memmem::find(&self.window, root.as_bytes()).is_some() {
+                self.found = true;
+                return;
+            }
+            keep = keep.max(root.len().saturating_sub(1));
+        }
+        self.window.drain(..self.window.len().saturating_sub(keep));
     }
-    let mut bytes = Vec::with_capacity(len as usize);
-    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 == len).then_some(bytes)
 }
 
 fn compress(data: &[u8]) -> Option<Vec<u8>> {
@@ -39,42 +47,6 @@ fn expand(data: &[u8], limit: u64) -> Option<Vec<u8>> {
         .read_to_end(&mut result)
         .ok()?;
     (result.len() as u64 <= limit).then_some(result)
-}
-
-// The CAS authenticates the entire envelope, including the digest of the
-// original object. Verify that digest again after decompression.
-pub(super) fn pack(bytes: &[u8], expected: &str) -> Option<Vec<u8>> {
-    if Sha256::digest(bytes) != expected {
-        return None;
-    }
-    let mut blob = expected.as_bytes().to_vec();
-    blob.extend(compress(bytes)?);
-    (blob.len() as u64 <= LIMIT).then_some(blob)
-}
-
-pub(super) fn restore(path: &Path, hash: &str, dest: &Path) -> Option<String> {
-    let blob = read(path)?;
-    if Sha256::digest(&blob) != hash {
-        return None;
-    }
-    let expected = std::str::from_utf8(blob.get(..64)?).ok()?;
-    let bytes = expand(&blob[64..], LIMIT)?;
-    if Sha256::digest(&bytes) != expected {
-        return None;
-    }
-    let parent = dest.parent()?;
-    std::fs::create_dir_all(parent).ok()?;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".mitts-object-{}-{id}", std::process::id()));
-    let mut file = std::fs::File::create_new(&tmp).ok()?;
-    let result = file.write_all(&bytes);
-    drop(file);
-    if result.and_then(|_| std::fs::rename(&tmp, dest)).is_err() {
-        let _ = std::fs::remove_file(tmp);
-        return None;
-    }
-    Some(expected.to_owned())
 }
 
 // Manifest values are strings. Hex keeps the binary payload JSON-safe.
@@ -108,23 +80,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn damaged_objects_never_replace_a_working_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("cas");
-        let dest = dir.path().join("result");
-        let raw = b"verified object";
-        let hash = Sha256::digest(raw);
-        assert!(pack(raw, "wrong").is_none());
-        let mut blob = pack(raw, &hash).unwrap();
-        let key = Sha256::digest(&blob);
-        std::fs::write(&path, &blob).unwrap();
-        assert_eq!(restore(&path, &key, &dest), Some(hash));
-        blob[0] ^= 1;
-        std::fs::write(&path, &blob).unwrap();
-        std::fs::write(&dest, b"keep").unwrap();
-        assert!(restore(&path, &key, &dest).is_none());
-        assert!(restore(&path, &Sha256::digest(&blob), &dest).is_none());
-        assert_eq!(std::fs::read(dest).unwrap(), b"keep");
+    fn checkout_paths_can_cross_hash_chunks() {
+        let roots = [
+            ("/project/".to_owned(), "src"),
+            ("/out/".to_owned(), "build"),
+        ];
+        let mut scan = PathScan::default();
+        for chunk in [b"prefix/pr".as_slice(), b"o", b"jec", b"t"] {
+            scan.push(chunk, &roots);
+            assert!(!scan.found);
+        }
+        scan.push(b"/file", &roots);
+        assert!(scan.found);
     }
 
     #[test]
