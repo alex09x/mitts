@@ -124,7 +124,7 @@ impl ContentAddressedStore {
 
     /// Returns the absolute path where an object with the given SHA-256 hash would reside.
     pub fn object_path(&self, hash: &str) -> PathBuf {
-        self.objects_dir.join(hash)
+        super::cache_layout::path(&self.objects_dir, hash, "")
     }
 
     /// Checks if an object exists in the store.
@@ -179,7 +179,7 @@ impl ContentAddressedStore {
             .join(format!("{}.{}.{}.tmp", hash, pid, counter));
 
         let _ = fs::create_dir_all(&self.tmp_dir);
-        let _ = fs::create_dir_all(&self.objects_dir);
+        super::cache_layout::prepare(&dest_path)?;
 
         reflink_or_copy(source_path, &tmp_file_path, false)
             .with_context(|| format!("Failed to stage file to {:?}", tmp_file_path))?;
@@ -194,7 +194,7 @@ impl ContentAddressedStore {
         // Atomically rename to permanent content-addressed location
         if let Err(rename_err) = fs::rename(&tmp_file_path, &dest_path) {
             // If rename failed because destination already exists (from a concurrent worker), clean up tmp
-            if dest_path.is_file() {
+            if self.verify_object(&hash).unwrap_or(false) {
                 let _ = fs::remove_file(&tmp_file_path);
             } else {
                 let _ = fs::remove_file(&tmp_file_path);
@@ -217,7 +217,7 @@ impl ContentAddressedStore {
         let dest_path = self.object_path(&hash);
         if dest_path.is_file() {
             if let Ok(dest_meta) = fs::metadata(&dest_path) {
-                if dest_meta.len() == file_size {
+                if dest_meta.len() == file_size && self.verify_object(&hash).unwrap_or(false) {
                     return Ok((hash, file_size));
                 }
             }
@@ -229,6 +229,7 @@ impl ContentAddressedStore {
             .tmp_dir
             .join(format!("{}.{}.{}.tmp", hash, pid, counter));
 
+        super::cache_layout::prepare(&dest_path)?;
         fs::write(&tmp_file_path, bytes)
             .with_context(|| format!("Failed to write bytes to {:?}", tmp_file_path))?;
 
@@ -239,7 +240,7 @@ impl ContentAddressedStore {
         }
 
         if let Err(rename_err) = fs::rename(&tmp_file_path, &dest_path) {
-            if dest_path.is_file() {
+            if self.verify_object(&hash).unwrap_or(false) {
                 let _ = fs::remove_file(&tmp_file_path);
             } else {
                 let _ = fs::remove_file(&tmp_file_path);

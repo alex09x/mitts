@@ -68,7 +68,7 @@ impl Project {
     }
 
     fn shared_objects(&self) -> usize {
-        fs::read_dir(self.cache().join("cas/objects"))
+        mitts::core::cache_layout::entries(self.cache().join("cas/objects"))
             .map(|entries| entries.flatten().count())
             .unwrap_or(0)
     }

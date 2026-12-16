@@ -14,7 +14,7 @@ use super::types::{BuildProgressEvent, PlannedCompilationUnit};
 use crate::core::action::{Action, ActionKind};
 use anyhow::Result;
 use std::fs;
-use std::path::Path;
+mod candidates;
 
 pub use super::dag_unit::context::*;
 
@@ -56,79 +56,38 @@ pub fn try_restore_from_cache_with_directives_and_purity(
     current_directives: Option<&BuildScriptDirectives>,
     purity: Option<&super::build_script_purity::BuildScriptPurity>,
 ) -> Result<bool> {
+    restore(
+        unit,
+        action_key,
+        ctx,
+        is_bin,
+        current_directives,
+        purity,
+        false,
+    )
+}
+
+pub(super) fn restore(
+    unit: &PlannedCompilationUnit,
+    action_key: &str,
+    ctx: &ExecutionContext,
+    is_bin: bool,
+    current_directives: Option<&BuildScriptDirectives>,
+    purity: Option<&super::build_script_purity::BuildScriptPurity>,
+    allow_remote: bool,
+) -> Result<bool> {
     if !ctx.is_cache_enabled || action_key.contains(":unhashable:") {
         return Ok(false);
     }
     let is_mutable = super::unit_inputs::is_mutable_unit(unit);
-    let ws_root = if is_mutable {
-        Some(super::compiler::find_workspace_root(&unit.manifest_path))
-    } else {
-        None
-    };
-    let current_ws_hash = ws_root
-        .as_ref()
-        .map(|r| crate::core::hash::Sha256::digest(r.to_string_lossy().as_bytes()));
-
-    let mut candidate_keys = Vec::new();
-    if is_mutable {
-        if let Ok(Some(manifest)) = ctx.ac.get_manifest(action_key) {
-            let has_build = super::unit_env::unit_has_build_script(unit);
-            if has_build && current_directives.is_none() {
-                return Ok(false);
-            }
-            let mut unit_env = super::unit_env::compute_unit_rustc_env_with_target(
-                unit,
-                current_directives,
-                None,
-                Some(ctx.target_dir),
-                ctx.opt.release,
-            );
-            let out_dir = current_directives.and_then(|d| d.out_dir.as_deref());
-            if has_build {
-                let purity_hash = purity.map(|p| p.out_dir_hash.as_str());
-                if let Some(h) = purity_hash {
-                    unit_env.insert("OUT_DIR".to_string(), h.to_string());
-                } else if let (Some(d), Some(out)) = (current_directives, out_dir) {
-                    let pkg_dir = unit.manifest_path.parent().unwrap_or(Path::new("."));
-                    let empty_refs = std::collections::HashSet::new();
-                    if let Ok(p) =
-                        super::build_script_purity::assess_build_script_purity_with_dep_info(
-                            pkg_dir,
-                            ws_root.as_deref(),
-                            out,
-                            Some(ctx.target_dir),
-                            Some(ctx.cas.root()),
-                            d,
-                            Some(&empty_refs),
-                        )
-                    {
-                        unit_env.insert("OUT_DIR".to_string(), p.out_dir_hash);
-                    }
-                }
-            }
-            if let Some(matched_res_key) =
-                manifest.find_matching_entry(ws_root.as_deref(), Some(&unit_env), out_dir)
-            {
-                if let Some(matched_entry) = manifest
-                    .entries
-                    .iter()
-                    .find(|e| e.result_key == matched_res_key)
-                {
-                    super::dag_unit_publish::record_extra_inputs_in_ctx(
-                        ctx,
-                        ws_root.as_deref(),
-                        &matched_entry.extra_inputs,
-                    );
-                }
-                candidate_keys.push(matched_res_key.clone());
-                if let Some(ref h) = current_ws_hash {
-                    candidate_keys.push(format!("{}:ws_leak:{}", matched_res_key, h));
-                }
-            }
-        }
-    } else {
-        candidate_keys.push(action_key.to_string());
-    }
+    let candidate_keys = candidates::keys(
+        unit,
+        action_key,
+        ctx,
+        current_directives,
+        purity,
+        is_mutable,
+    );
 
     if candidate_keys.is_empty() {
         if std::env::var_os("MITTS_LOG_KEYS").is_some() {
@@ -157,8 +116,24 @@ pub fn try_restore_from_cache_with_directives_and_purity(
         }
         Ok(false)
     };
+    if super::remote::portable_root(unit).is_some()
+        && !is_mutable
+        && matched_entry.as_ref().is_some_and(|entry| {
+            entry.outputs.iter().any(|o| {
+                !fs::metadata(ctx.cas.object_path(&o.cas_hash))
+                    .is_ok_and(|m| m.len() == o.file_size)
+                    || !ctx.cas.verify_object(&o.cas_hash).unwrap_or(false)
+            })
+        })
+    {
+        matched_entry = None;
+    }
     let mut entry = match matched_entry {
         Some(e) => e,
+        None if allow_remote => match super::remote::lookup(ctx, unit, action_key) {
+            Some(entry) => entry,
+            None => return refuse("no entry under the candidate keys"),
+        },
         None => return refuse("no entry under the candidate keys"),
     };
     // This project uses the entry too: GC must not see it as only another project's.
@@ -216,12 +191,12 @@ pub fn try_restore_from_cache_with_directives_and_purity(
 
     let safe_eff = crate::core::action_cache::safe_key_file_name(&effective_key);
     let meta_dir = ctx.cas.root().join("metadata");
-    let eff_meta = meta_dir.join(format!("{safe_eff}.toml"));
+    let eff_meta = crate::core::cache_layout::path(&meta_dir, &safe_eff, ".toml");
     let meta_path = if eff_meta.is_file() {
         eff_meta
     } else {
         let safe_act = crate::core::action_cache::safe_key_file_name(action_key);
-        meta_dir.join(format!("{safe_act}.toml"))
+        crate::core::cache_layout::path(&meta_dir, &safe_act, ".toml")
     };
     let pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
     let has_links = pkg_toml.package.as_ref().is_some_and(|p| p.links.is_some());

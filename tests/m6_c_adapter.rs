@@ -201,7 +201,7 @@ fn test_m6_multi_language_shared_cas_and_action_cache() {
 
     let cas_objects = || -> Vec<String> {
         let mut objs = Vec::new();
-        if let Ok(entries) = fs::read_dir(cas.root().join("objects")) {
+        if let Ok(entries) = mitts::core::cache_layout::entries(cas.root().join("objects")) {
             for entry in entries.flatten() {
                 if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
                     objs.push(entry.file_name().to_string_lossy().to_string());

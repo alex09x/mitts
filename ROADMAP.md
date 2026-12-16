@@ -130,8 +130,8 @@ Open:
 
 ### M9 — Remote and team cache 📋
 
-- [ ] Second store tier over S3-compatible storage or HTTP.
-- [ ] Writes only from trusted CI; developers read.
+- [x] Optional [S3-compatible second store](docs/s3-cache.md) for immutable Rust leaf libraries.
+- [x] Separate write and read modes for trusted CI and developers, enforced by bucket policy.
 - [ ] Immutable objects may sit behind a CDN; the action cache stays authoritative.
 - [ ] Requires path-independent keys from M7 first.
 

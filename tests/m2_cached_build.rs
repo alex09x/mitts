@@ -244,13 +244,15 @@ fn test_cold_and_warm_build_with_cas_and_action_cache() {
     // Verify CAS objects were written
     let cas_dir = temp_cache.path().join("cas").join("objects");
     assert!(cas_dir.is_dir(), "CAS objects dir must exist");
-    let cas_count = fs::read_dir(&cas_dir).expect("read cas").count();
+    let cas_count = mitts::core::cache_layout::entries(&cas_dir)
+        .expect("read cas")
+        .count();
     assert!(cas_count > 0, "CAS must contain published objects");
 
     // Verify AC entry was written
     let ac_dir = temp_cache.path().join("ac");
     assert!(ac_dir.is_dir(), "AC dir must exist");
-    let ac_count = fs::read_dir(&ac_dir)
+    let ac_count = mitts::core::cache_layout::entries(&ac_dir)
         .expect("read ac")
         .filter_map(|e| e.ok())
         .filter(|e| {
@@ -383,7 +385,10 @@ fn test_corrupted_cas_triggers_recompilation() {
 
     // Corrupt all CAS objects
     let cas_dir = temp_cache.path().join("cas").join("objects");
-    for entry in fs::read_dir(&cas_dir).expect("read cas").flatten() {
+    for entry in mitts::core::cache_layout::entries(&cas_dir)
+        .expect("read cas")
+        .flatten()
+    {
         let p = entry.path();
         if p.is_file() {
             #[cfg(unix)]
@@ -463,7 +468,7 @@ fn test_per_unit_action_caching_and_dependency_isolation() {
     // 1. Initial build: populates AC entries for both itoa (dependency) and hello-rust (root)
     let (_, res1) = RustAdapter::build(&opt).expect("initial build");
     assert!(!res1.cached);
-    let ac_count = fs::read_dir(temp_cache.path().join("ac"))
+    let ac_count = mitts::core::cache_layout::entries(temp_cache.path().join("ac"))
         .expect("read ac")
         .filter_map(|e| e.ok())
         .filter(|e| {

@@ -158,6 +158,7 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         let digest = Sha256::digest(&bytes);
         let obj = cas.object_path(&digest);
+        crate::core::cache_layout::prepare(&obj).unwrap();
         std::fs::write(&obj, vec![1; bytes.len()]).unwrap();
         let mut scan = Scan::new(root);
         let mut seen = 0;
