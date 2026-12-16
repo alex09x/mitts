@@ -36,6 +36,8 @@ Use `read-only` on a consumer and `write-only` on a producer, or `read-write` fo
 
 The first implementation shares small leaf Rust libraries with immutable sources. It skips workspace packages, build scripts, extra Rust flags and outputs outside its supported rlib and metadata set. Each file is limited to 64 MiB. For a cache miss, the client looks up an action under the configured prefix (default `mitts`).
 
+The default macOS dev profile can produce separate debug objects. Those builds stay local. For a portable test, set `CARGO_PROFILE_DEV_DEBUG=0` on both machines, as the exchange tests do. Leave debug information enabled when you need it.
+
 ```text
 <prefix>/v2/<target>/<compiler-version-hash>/actions/aa/bb/cc/<action-key-hash>
 <prefix>/v2/<target>/<compiler-version-hash>/cas/aa/bb/cc/<sha256>

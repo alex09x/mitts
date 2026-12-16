@@ -36,6 +36,7 @@ fn restores_registry_library_into_empty_store() {
             .arg("-v")
             .args(extra)
             .env("MITTS_S3_MODE", mode)
+            .env("CARGO_PROFILE_DEV_DEBUG", "0")
             .env("MITTS_LOG_KEYS", "1")
             .env("MITTS_CACHE_DIR", dir.join(cache))
             .output()

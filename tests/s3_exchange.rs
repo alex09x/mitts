@@ -114,6 +114,8 @@ impl Server {
             .arg("--target-dir")
             .arg(dir.join("target"))
             .env("CARGO_HOME", dir.join("home"))
+            // The exchange only accepts rlib and rmeta, not Apple's split debug objects.
+            .env("CARGO_PROFILE_DEV_DEBUG", "0")
             .env("MITTS_CACHE_DIR", dir.join("cache"))
             .env("MITTS_LOG_KEYS", "1")
             .env("MITTS_S3_REGION", "us-west-1")
