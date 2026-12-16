@@ -7,6 +7,37 @@
 
 use super::ninja::Edge;
 use super::portable::Roots;
+use super::{job::Shared, preprocess::Probe, state::EdgeRecord};
+
+// Only replay a warning we could rebase for this exact source and object.
+// The caller still checks the local object's bytes and current GCC output.
+pub(super) fn replay(
+    shared: &Shared<'_>,
+    edge: &Edge,
+    probe: &Probe,
+    previous: &EdgeRecord,
+) -> Option<String> {
+    let proof = previous.preprocessed.as_ref()?;
+    if !proof.diagnostics {
+        return Some(String::new());
+    }
+    let roots = shared.roots.as_ref()?;
+    let key = roots.key(shared, probe, &previous.discovered, edge)?;
+    let entry = shared.store?.ac.get(&key).ok()??;
+    let [obj] = entry.outputs.as_slice() else {
+        return None;
+    };
+    if entry.action_key != key
+        || entry.exit_code != 0
+        || !entry.stderr.is_empty()
+        || entry.stdout.is_empty()
+        || obj.relative_path != std::path::Path::new(edge.outputs.first()?)
+        || obj.cas_hash != proof.object
+    {
+        return None;
+    }
+    roots.decode_diagnostics(edge, &entry.stdout)
+}
 
 // Only transform the filename at the beginning of a diagnostic. Preserve the
 // compiler's source excerpt, caret alignment and message verbatim. Reject

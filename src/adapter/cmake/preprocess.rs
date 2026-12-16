@@ -6,7 +6,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use super::classify;
-use super::hasher::{Hasher, Stamp};
+use super::hasher::Stamp;
 use super::ninja::Edge;
 use super::state::{outputs_intact, EdgeRecord};
 use super::{cache, depfile, freshness, ninja};
@@ -255,27 +255,28 @@ impl Probe {
         previous: &EdgeRecord,
         edge: &Edge,
         base: &str,
-        dir: &Path,
-        hasher: &Hasher,
-    ) -> Option<EdgeRecord> {
+        shared: &super::job::Shared<'_>,
+    ) -> Option<(EdgeRecord, String)> {
+        let dir = shared.build_dir;
         let proof = previous.preprocessed.as_ref()?;
-        if proof.diagnostics
-            || self.text != proof.text
+        if self.text != proof.text
             || !outputs_intact(dir, &previous.outputs, &edge.outputs)
             || previous.key.as_deref()? != cache::key_from(base, &previous.discovered)
             || Sha256::digest_file(&dir.join(&edge.outputs[0])).ok()? != proof.object
         {
             return None;
         }
-        let (key, discovered) = cache::result_key(base, &self.paths, dir, hasher)?;
+        let log = super::diagnostics::replay(shared, edge, self, previous)?;
+        let (key, discovered) = cache::result_key(base, &self.paths, dir, shared.hasher)?;
         if !self.stable(dir, &previous.discovered) {
             return None;
         }
-        Some(EdgeRecord {
+        let record = EdgeRecord {
             key: Some(key),
             discovered,
             ..previous.clone()
-        })
+        };
+        Some((record, log))
     }
 }
 

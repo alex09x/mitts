@@ -176,7 +176,7 @@ fn cached_edge(
         None
     };
     if let (Some(probe), Some(record)) = (&probe, matching) {
-        if let Some(updated) = probe.reuse(record, edge, base, dir, shared.hasher) {
+        if let Some((updated, log)) = probe.reuse(record, edge, base, shared) {
             // Remember the new header content for a future clean build. The
             // previous depfile is valid because the input paths are identical.
             if portable.is_some() {
@@ -186,7 +186,7 @@ fn cached_edge(
                         edge,
                         probe,
                         Some(proof),
-                        "",
+                        &log,
                         &updated.discovered,
                     );
                 }
@@ -197,7 +197,7 @@ fn cached_edge(
                     eprintln!("warning: not cached: {error:#}");
                 }
             }
-            return done(Outcome::Preprocessed, Some(updated), String::new());
+            return done(Outcome::Preprocessed, Some(updated), log);
         }
     }
     if let Some(probe) = &probe {

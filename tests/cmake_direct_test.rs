@@ -172,6 +172,44 @@ fn shadowed_and_optional_headers_invalidate_direct_hits() {
 }
 
 #[test]
+fn header_edit_replays_source_warnings_only_for_the_same_preprocessed_code() {
+    if ["cmake", "g++"]
+        .iter()
+        .any(|t| Command::new(t).arg("--version").output().is_err())
+    {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("producer");
+    project(&root);
+    let header = root.join("fallback/value.h");
+    fs::write(
+        root.join("main.cpp"),
+        "#include <value.h>\n[[deprecated]] int old_api(){return VALUE;}\nint main(){return old_api();}\n",
+    )
+    .unwrap();
+    let first = build(&root, 5);
+    assert!(first.contains("warning:"), "{first}");
+    fs::write(&header, "#define VALUE 5\n#define UNRELATED 1\n").unwrap();
+    let repeated = build(&root, 5);
+    assert!(repeated.contains("(preprocessed)"), "{repeated}");
+    assert_eq!(
+        first.matches("warning:").count(),
+        repeated.matches("warning:").count()
+    );
+    assert!(repeated.contains("producer/main.cpp:3:"));
+    fs::remove_dir_all(tmp.path().join("cache/ac")).unwrap();
+    fs::write(&header, "#define VALUE 5\n#define UNRELATED 2\n").unwrap();
+    let missing = build(&root, 5);
+    assert!(!missing.contains("(preprocessed)"));
+    assert!(missing.contains("warning:"));
+    fs::write(&header, "#define VALUE 9\n").unwrap();
+    let changed = build(&root, 9);
+    assert!(!changed.contains("(preprocessed)"));
+    assert!(changed.contains("warning:"));
+}
+
+#[test]
 fn portable_warnings_name_the_receiving_checkout() {
     if ["cmake", "g++"]
         .iter()
