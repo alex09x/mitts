@@ -248,6 +248,9 @@ pub fn derive_unit_action_key_context(
         // Canonical path remapping changes generated artifacts, including host
         // macros. Keep its protocol in every unit key so old outputs miss once.
         u_flags.push(super::compiler_remap::KEY_FLAG.to_string());
+        if let Some(root) = super::remote::portable_root(unit) {
+            u_flags.push(format!("S3_SOURCE_REMAP_V2={root}"));
+        }
 
         // The `-C split-debuginfo` the unit gets, and with it the debug-info files its
         // entry carries (Apple's default included: such entries hold the object files).

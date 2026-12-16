@@ -112,7 +112,7 @@ impl Project {
 }
 
 fn files(dir: &Path) -> Vec<PathBuf> {
-    fs::read_dir(dir)
+    mitts::core::cache_layout::entries(dir)
         .into_iter()
         .flatten()
         .flatten()

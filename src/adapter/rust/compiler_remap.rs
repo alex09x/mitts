@@ -164,7 +164,11 @@ pub(crate) fn append_path_remaps(
     cmd: &mut Command,
     pkg_dir: &Path,
 ) {
-    if !super::inputs::is_immutable_package_dir(pkg_dir, inv.unit.is_workspace) {
+    if let Some(root) = super::remote::portable_root(inv.unit)
+        .filter(|_| inv.unit.for_host || !is_coverage_build(inv.extra_compiler_args))
+    {
+        append_aliases(cmd, pkg_dir, &root);
+    } else if !super::inputs::is_immutable_package_dir(pkg_dir, inv.unit.is_workspace) {
         if is_coverage_build(inv.extra_compiler_args) {
             append_coverage_source_remap(inv, cmd, pkg_dir);
         } else {

@@ -338,8 +338,8 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
                 .ok()
                 .flatten()
                 .is_some_and(|existing| has_linkable(&existing.outputs));
-        if should_put {
-            let _ = ctx.ac.put(&entry);
+        if should_put && ctx.ac.put(&entry).is_ok() {
+            super::remote::upload(ctx, unit, &entry);
         }
 
         // 8. Record in ActionManifest for mutable units
@@ -371,9 +371,8 @@ pub(crate) fn workspace_hash(ws_root: &Path) -> String {
 }
 
 fn ws_leak_marker(ac_root: &Path, result_key: &str) -> PathBuf {
-    ac_root
-        .join("ws_leak")
-        .join(Sha256::digest(result_key.as_bytes()))
+    let digest = Sha256::digest(result_key.as_bytes());
+    crate::core::cache_layout::path(&ac_root.join("ws_leak"), &digest, "")
 }
 
 /// Records that some checkout produced a path-embedding artifact for the coarse `action_key`.

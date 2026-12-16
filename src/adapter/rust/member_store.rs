@@ -192,7 +192,7 @@ fn shape(entry: &ActionCacheEntry) -> BTreeSet<String> {
 }
 
 fn read_entries(ac: &ActionCache) -> Vec<(PathBuf, ActionCacheEntry)> {
-    fs::read_dir(ac.root())
+    crate::core::cache_layout::entries(ac.root())
         .into_iter()
         .flatten()
         .flatten()
@@ -251,6 +251,9 @@ pub fn prune(
             for &i in members {
                 if !keep.contains(&entries[i].1.action_key) {
                     removed[i] = fs::remove_file(&entries[i].0).is_ok();
+                    if removed[i] {
+                        crate::core::cache_layout::trim(ac.root(), &entries[i].0);
+                    }
                 }
             }
         }
@@ -269,7 +272,8 @@ pub fn prune(
         .collect();
 
     let mut freed = 0;
-    for path in fs::read_dir(cas.root().join("objects"))
+    let objects = cas.root().join("objects");
+    for path in crate::core::cache_layout::entries(&objects)
         .into_iter()
         .flatten()
         .flatten()
@@ -281,6 +285,7 @@ pub fn prune(
         }
         let size = fs::metadata(&path).map_or(0, |m| m.len());
         if remove_file(&path) {
+            crate::core::cache_layout::trim(&objects, &path);
             freed += size;
         }
     }
@@ -309,14 +314,14 @@ pub fn prune(
 
     // Manifests and build-script results are small; those unused for a week go.
     let now = SystemTime::now();
-    for path in fs::read_dir(ac.manifest_dir())
+    for path in crate::core::cache_layout::entries(ac.manifest_dir())
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
     {
-        if unused_for(&path, now) {
-            let _ = fs::remove_file(&path);
+        if unused_for(&path, now) && fs::remove_file(&path).is_ok() {
+            crate::core::cache_layout::trim(&ac.manifest_dir(), &path);
         }
     }
     for base in fs::read_dir(cas.root().join("build_scripts"))

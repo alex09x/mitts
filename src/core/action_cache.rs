@@ -138,13 +138,13 @@ impl ActionCache {
     /// Returns the path to the lock file for a specific action key.
     pub fn lock_path(&self, action_key: &str) -> PathBuf {
         let name = safe_key_file_name(action_key);
-        self.locks_dir.join(format!("{}.lock", name))
+        super::cache_layout::path(&self.locks_dir, &name, ".lock")
     }
 
     /// Returns the entry file path for a given action key.
     pub fn entry_path(&self, action_key: &str) -> PathBuf {
         let name = safe_key_file_name(action_key);
-        self.root.join(format!("{}.json", name))
+        super::cache_layout::path(&self.root, &name, ".json")
     }
 
     /// Retrieves an entry from the Action Cache if present.
@@ -170,13 +170,13 @@ impl ActionCache {
     /// Returns the path to the manifest file for a given base action key.
     pub fn manifest_path(&self, base_key: &str) -> PathBuf {
         let name = safe_key_file_name(base_key);
-        self.manifest_dir().join(format!("{}.json", name))
+        super::cache_layout::path(&self.manifest_dir(), &name, ".json")
     }
 
     /// Returns the path to the lock file for updating an action manifest.
     pub fn manifest_lock_path(&self, base_key: &str) -> PathBuf {
         let name = safe_key_file_name(base_key);
-        self.locks_dir.join(format!("{}.manifest.lock", name))
+        super::cache_layout::path(&self.locks_dir, &name, ".manifest.lock")
     }
 
     /// Retrieves an ActionManifest for a given base key if present.
@@ -205,7 +205,9 @@ impl ActionCache {
         });
 
         manifest.record_entry(extra_inputs, result_key.to_string());
-        manifest.save_atomic(&self.manifest_path(base_key), &self.tmp_dir)
+        let path = self.manifest_path(base_key);
+        super::cache_layout::prepare(&path)?;
+        manifest.save_atomic(&path, &self.tmp_dir)
     }
 
     /// Adds `scope` to the projects of a hit entry, once per project: the entry file is
@@ -233,10 +235,11 @@ impl ActionCache {
             .tmp_dir
             .join(format!("{}.{}.{}.tmp", safe_key, pid, counter));
 
+        let dest_path = self.entry_path(&entry.action_key);
+        super::cache_layout::prepare(&dest_path)?;
         fs::write(&tmp_path, json_bytes)
             .with_context(|| format!("Failed to write AC tmp entry to {:?}", tmp_path))?;
 
-        let dest_path = self.entry_path(&entry.action_key);
         if let Err(err) = fs::rename(&tmp_path, &dest_path) {
             let _ = fs::remove_file(&tmp_path);
             bail!(

@@ -178,7 +178,10 @@ pub(crate) fn finalize_post_rustc_purity(
                     if let Ok(toml_str) = toml::to_string(d) {
                         let meta_dir = ctx.cas.root().join("metadata");
                         let safe_meta_key = crate::core::action_cache::safe_key_file_name(&fb_key);
-                        let _ = fs::write(meta_dir.join(format!("{safe_meta_key}.toml")), toml_str);
+                        let path =
+                            crate::core::cache_layout::path(&meta_dir, &safe_meta_key, ".toml");
+                        let _ = crate::core::cache_layout::prepare(&path)
+                            .and_then(|_| fs::write(path, toml_str));
                     }
                     return (fb_key, Some(post_purity));
                 }

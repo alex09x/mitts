@@ -77,12 +77,14 @@ fn a_path_embedding_artifact_leaves_a_leak_marker_and_per_checkout_locks() {
     mitts_build(first.path(), cache.path());
 
     let markers = cache.path().join("ac").join("ws_leak");
-    let count = fs::read_dir(&markers).map(|d| d.count()).unwrap_or(0);
+    let count = mitts::core::cache_layout::entries(&markers)
+        .map(|d| d.count())
+        .unwrap_or(0);
     assert!(
         count >= 1,
         "the binary embeds its checkout path, so a leak marker must be recorded ({markers:?})"
     );
-    let marker = fs::read_dir(&markers)
+    let marker = mitts::core::cache_layout::entries(&markers)
         .unwrap()
         .flatten()
         .next()
@@ -99,7 +101,7 @@ fn a_path_embedding_artifact_leaves_a_leak_marker_and_per_checkout_locks() {
     let second = TempDir::new().unwrap();
     write_workspace(second.path());
     mitts_build(second.path(), cache.path());
-    let entries: Vec<String> = fs::read_dir(cache.path().join("ac"))
+    let entries: Vec<String> = mitts::core::cache_layout::entries(cache.path().join("ac"))
         .unwrap()
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))

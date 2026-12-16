@@ -107,6 +107,33 @@ fn limit(bytes: u64) -> GcOptions {
 }
 
 #[test]
+fn idle_gc_reclaims_empty_shards_left_under_a_lease() {
+    let s = store();
+    let old = object(&s, b"expired", 5 * HOUR);
+    let key = "a1".repeat(32);
+    entry(&s, &key, "old", &old, true, 5 * HOUR);
+    let action = s.ac.entry_path(&key);
+    let blob = s.cas.object_path(&old);
+    let neighbor = s.ac.root().join("bb/cc/dd/keep");
+    fs::create_dir_all(neighbor.parent().unwrap()).unwrap();
+    fs::write(&neighbor, b"keep").unwrap();
+    let gc = CacheGc::new(&s.cas, &s.ac);
+    let lease = CacheLease::acquire(Some(&s.root));
+    assert_eq!(gc.prune(&limit(0)).unwrap().objects_pruned, 1);
+    for path in [&action, &blob] {
+        assert!(!path.exists());
+        assert!(path.parent().unwrap().is_dir());
+    }
+    drop(lease);
+    assert_eq!(gc.prune(&limit(0)).unwrap().objects_pruned, 0);
+    for path in [&action, &blob] {
+        assert!(!path.ancestors().nth(3).unwrap().exists());
+        assert!(path.ancestors().nth(4).unwrap().is_dir());
+    }
+    assert_eq!(fs::read(neighbor).unwrap(), b"keep");
+}
+
+#[test]
 fn a_held_cache_still_prunes_what_no_build_used_recently() {
     let s = store();
     let old = object(&s, &[1u8; 1000], 5 * HOUR);
@@ -261,7 +288,7 @@ fn a_build_that_hits_the_cache_marks_its_objects_used() {
         );
     };
     build("t1");
-    let objects: Vec<_> = fs::read_dir(cache.join("cas/objects"))
+    let objects: Vec<_> = mitts::core::cache_layout::entries(cache.join("cas/objects"))
         .unwrap()
         .flatten()
         .map(|e| e.path())
@@ -457,7 +484,7 @@ fn a_hit_from_a_second_checkout_records_its_project() {
     build("one");
     build("two");
     let ac = ActionCache::new(cache.join("ac")).unwrap();
-    let bin = fs::read_dir(ac.root())
+    let bin = mitts::core::cache_layout::entries(ac.root())
         .unwrap()
         .flatten()
         .filter_map(|e| {
