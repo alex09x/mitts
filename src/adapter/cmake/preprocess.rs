@@ -92,6 +92,7 @@ pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
             | "-Ofast"
             | "-Og"
             | "-g0"
+            | "-w"
             | "-Wall"
             | "-Wextra"
             | "-Weffc++"
@@ -174,7 +175,9 @@ pub(super) fn probe(
     // Keep line markers, including their filenames. Put dependencies in a
     // separate pipe so a failed check never touches the actual .o or .d.
     let mut cmd = Command::new(&args[0]);
-    cmd.args(&args[1..])
+    // The actual compile and the action key keep -w. Only the probe needs
+    // warnings enabled to detect __TIME__ and reject nonrepeatable inputs.
+    cmd.args(options::probe_args(&args[1..]))
         .args([
             "-E",
             "-fpch-preprocess",

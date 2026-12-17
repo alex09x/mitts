@@ -58,10 +58,19 @@ fn normalized(roots: &Roots, text: &str, inputs: &[(String, String)]) -> Option<
         let (body, _) = line.split_at(line.trim_end_matches(['\r', '\n']).len());
         let prefix = start;
         start += line.len();
-        let Some((head, rest)) = body.split_once('"') else {
+        let (head, file) = if let Some(rest) = body.strip_prefix("#include <") {
+            // Unity builds can use absolute angle includes. Do not treat
+            // arbitrary comparisons or macro values as include directives.
+            let file = rest.strip_suffix('>')?;
+            if file.contains('>') {
+                return None;
+            }
+            ("#include ", file)
+        } else if let Some((head, rest)) = body.split_once('"') {
+            (head, rest.strip_suffix('"')?)
+        } else {
             continue;
         };
-        let file = rest.strip_suffix('"')?;
         if !file.starts_with('/') {
             continue;
         }

@@ -69,35 +69,37 @@ fn build_with_mode(root: &Path, result: i32, mode: Option<&str>) -> String {
     log
 }
 
+#[path = "cmake_direct/options.rs"]
+mod options;
+
 #[test]
-#[cfg(target_arch = "x86_64")]
-fn opencv_options_reuse_only_the_same_instruction_set() {
+fn generated_includes_require_fresh_preprocessing_and_identical_code() {
+    check_generated("\"@CMAKE_CURRENT_SOURCE_DIR@/fallback/value.h\"");
+}
+
+#[test]
+fn unity_angle_includes_reuse_only_identical_code() {
+    check_generated("<@CMAKE_CURRENT_SOURCE_DIR@/fallback/value.h>");
+}
+
+#[test]
+fn suppressed_warnings_cannot_hide_clock_macros_from_the_probe() {
     if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
-    for (name, simd, hit) in [
-        ("first", "-msse3", false),
-        ("second", "-msse3", true),
-        ("third", "-mavx2", false),
-    ] {
+    for name in ["first", "second"] {
         let root = tmp.path().join(name);
         project(&root);
-        let lists = root.join("CMakeLists.txt");
-        let mut text = fs::read_to_string(&lists).unwrap();
-        text.push_str(&format!(
-            "target_compile_options(app PRIVATE -W -Wimplicit-fallthrough=3 \
-             -fdiagnostics-show-option -fomit-frame-pointer -ffunction-sections \
-             -fdata-sections -msse -msse2 {simd})\n"
-        ));
-        fs::write(lists, text).unwrap();
-        let log = build(&root, 5);
-        assert_eq!(log.contains("(direct portable)"), hit, "{log}");
+        let script = root.join("CMakeLists.txt");
+        let text = fs::read_to_string(&script).unwrap();
+        fs::write(script, text + "target_compile_options(app PRIVATE -w)\n").unwrap();
+        fs::write(root.join("main.cpp"), "int main(){return __TIME__[0]==0;}").unwrap();
+        assert!(!build(&root, 0).contains("portable)"));
     }
 }
 
-#[test]
-fn generated_includes_require_fresh_preprocessing_and_identical_code() {
+fn check_generated(include: &str) {
     if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
         return;
     }
@@ -116,7 +118,7 @@ add_executable(app unit.cpp)
         .unwrap();
         fs::write(
             root.join("unit.in"),
-            "#include \"@CMAKE_CURRENT_SOURCE_DIR@/fallback/value.h\"\nint main(){return VALUE;}\n",
+            format!("#include {include}\nint main(){{return VALUE;}}\n"),
         )
         .unwrap();
         fs::write(
