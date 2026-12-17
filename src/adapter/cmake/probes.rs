@@ -32,6 +32,10 @@ pub struct Search {
     files: HashMap<String, String>,
     #[serde(default)]
     programs: programs::Programs,
+    // Answers the driver binary alone decides, keyed by its content hash,
+    // the arguments and the locale. Saves two process starts per build.
+    #[serde(default)]
+    outputs: HashMap<String, String>,
 }
 
 impl Probes {
@@ -55,6 +59,34 @@ impl Probes {
         slot.get_or_init(compute).clone()
     }
 
+    /// `driver ARGS` for queries such as `--version` whose answer is fixed by
+    /// the driver binary (`content` is its hash) and the message locale.
+    pub fn fixed_output(&self, driver: &Path, content: &str, args: &[&str]) -> Option<String> {
+        let locale: Vec<_> = ["LANG", "LC_ALL", "LC_MESSAGES"]
+            .iter()
+            .map(|k| std::env::var(k).unwrap_or_default())
+            .collect();
+        let key = format!("{content}\0{}\0{}", args.join("\0"), locale.join("\0"));
+        if let Some(found) = self
+            .saved
+            .lock()
+            .ok()?
+            .get(driver)
+            .and_then(|s| s.outputs.get(&key))
+        {
+            return Some(found.clone());
+        }
+        let text = output_of(driver, args)?;
+        let mut saved = self.saved.lock().ok()?;
+        let outputs = &mut saved.entry(driver.to_owned()).or_default().outputs;
+        if outputs.len() >= 16 {
+            outputs.clear();
+        }
+        outputs.insert(key, text.clone());
+        self.changed.store(true, Ordering::Relaxed);
+        Some(text)
+    }
+
     // Only native system GCC on Linux has this known search layout. Query
     // the driver again for wrappers, other compilers and custom search roots.
     fn discover(&self, driver: &Path, hasher: &Hasher) -> Option<String> {
@@ -71,7 +103,7 @@ impl Probes {
             return None;
         }
         let identity = hasher.hash(&binary)?;
-        let text = output_of(driver, &["-print-search-dirs"])?;
+        let text = self.fixed_output(driver, &identity, &["-print-search-dirs"])?;
         let first = programs::first_directory(&text, name, version);
         let list = text.lines().find_map(|l| l.strip_prefix("libraries: ="))?;
         let dirs: Vec<_> = std::env::split_paths(list).collect();
@@ -87,6 +119,8 @@ impl Probes {
                 dirs,
                 files: HashMap::new(),
                 programs: programs::Programs::new(first),
+                // Keyed by content hash, so still valid after this reset.
+                outputs: std::mem::take(&mut search.outputs),
             };
         }
         Some(String::new())
@@ -177,6 +211,48 @@ mod tests {
         assert_eq!(calls.into_inner(), 1);
         let next = Probes::load(probes.finish());
         assert_eq!(next.once("cc".into(), || None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fixed_answers_run_the_driver_once_per_binary_across_builds() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let driver = tmp.path().join("g++");
+        let count = tmp.path().join("count");
+        let script = |tag: &str| {
+            let body = format!("#!/bin/sh\necho x >> '{}'\necho {tag}\n", count.display());
+            std::fs::write(&driver, body).unwrap();
+            std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let runs = || {
+            std::fs::read_to_string(&count)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        script("one");
+        let probes = Probes::default();
+        assert_eq!(
+            probes.fixed_output(&driver, "h1", &["--version"]).unwrap(),
+            "one"
+        );
+        let next = Probes::load(probes.finish());
+        assert_eq!(
+            next.fixed_output(&driver, "h1", &["--version"]).unwrap(),
+            "one"
+        );
+        assert_eq!(runs(), 1);
+        script("two");
+        assert_eq!(
+            next.fixed_output(&driver, "h2", &["--version"]).unwrap(),
+            "two"
+        );
+        assert_eq!(
+            next.fixed_output(&driver, "h2", &["-dumpversion"]).unwrap(),
+            "two"
+        );
+        assert_eq!(runs(), 3);
     }
 
     #[test]

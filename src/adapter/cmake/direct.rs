@@ -108,6 +108,12 @@ impl Search {
             })
         })
         .then_some(())?;
+        self.present(roots)
+    }
+
+    // The directories GCC opened and the helper programs it ran are still
+    // there and unchanged. Cheap: a few dozen stats per graph.
+    pub(super) fn present(&self, roots: &Roots) -> Option<()> {
         for path in &self.dirs {
             if !Path::new(&expand(roots, path)?).is_dir() {
                 return None;

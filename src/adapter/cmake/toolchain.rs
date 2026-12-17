@@ -90,12 +90,13 @@ pub fn tool_identity(program: &Path, hasher: &Hasher) -> Option<String> {
     let key = format!("tool:{}", program.display());
     hasher.probes.once(key, || {
         let resolved = std::fs::canonicalize(program).ok()?;
-        let mut payload = format!("content {}\n", hasher.hash(&resolved)?);
+        let content = hasher.hash(&resolved)?;
+        let mut payload = format!("content {content}\n");
         if is_compiler_driver(program) {
-            payload.push_str(&format!(
-                "version {}\n",
-                output_of(program, &["--version"])?
-            ));
+            let version = hasher
+                .probes
+                .fixed_output(program, &content, &["--version"])?;
+            payload.push_str(&format!("version {version}\n"));
             for proper in ["cc1", "cc1plus"] {
                 if let Some(path) = hasher.probes.program(program, proper, hasher) {
                     let path = PathBuf::from(path);

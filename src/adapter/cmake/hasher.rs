@@ -35,6 +35,16 @@ impl Stamp {
         Some(Self::from_metadata(&meta))
     }
 
+    /// A directory's own stamp, `Some(None)` when nothing exists there, and
+    /// `None` for anything else, including a symlink to a directory.
+    pub fn of_dir(path: &Path) -> Option<Option<Self>> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_dir() => Some(Some(Self::from_metadata(&meta))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
+            _ => None,
+        }
+    }
+
     #[cfg(unix)]
     fn from_metadata(meta: &std::fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;

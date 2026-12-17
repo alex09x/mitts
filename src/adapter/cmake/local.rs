@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod guard;
 mod storage;
 
 #[derive(Debug)]
@@ -68,6 +69,8 @@ struct Snapshot {
     generator: Option<EdgeRecord>,
     memo: HashMap<PathBuf, Memo>,
     searches: HashMap<PathBuf, probes::Search>,
+    #[serde(default)]
+    guard: Option<guard::Guard>,
 }
 
 impl Snapshot {
@@ -162,15 +165,14 @@ impl Snapshot {
         (!out.files.is_empty()).then_some(out)
     }
 
-    fn inputs(&self, shared: &job::Shared<'_>) -> Option<()> {
+    // Some(true): valid, but the directory guard did not hold and should be
+    // recorded again.
+    fn inputs(&self, shared: &job::Shared<'_>) -> Option<bool> {
         let roots = shared.roots.as_ref()?;
         let started = freshness::nanos(std::time::SystemTime::now());
-        self.search.valid(roots)?;
-        for header in &self.canonical {
-            let path = PathBuf::from(direct::expand(roots, header)?);
-            if path.canonicalize().ok()? != path {
-                return None;
-            }
+        let guarded = guard::holds(self, roots);
+        if !guarded {
+            guard::full_check(self, roots)?;
         }
         for (name, expected) in &self.files {
             let path = Path::new(name);
@@ -182,7 +184,7 @@ impl Snapshot {
                 return None;
             }
         }
-        Some(())
+        Some(!guarded)
     }
 
     fn actions(&self, shared: &job::Shared<'_>, plan: &graph::Plan) -> Option<usize> {
@@ -296,18 +298,32 @@ pub(super) fn check(
     };
     // Header checks and command/tool identity checks are independent.
     // Nothing can execute until both agree on the complete requested plan.
-    if jobs > 1 && local.files.len() >= 64 {
-        return std::thread::scope(|scope| {
+    let (reseal, actions) = if jobs > 1 && local.files.len() >= 64 {
+        std::thread::scope(|scope| {
             let inputs = std::thread::Builder::new()
                 .spawn_scoped(scope, || local.inputs(&shared))
                 .ok()?;
             let actions = local.actions(&shared, &plan);
-            inputs.join().ok()??;
-            Some(count + actions?)
-        });
+            Some((inputs.join().ok()??, actions?))
+        })?
+    } else {
+        (local.inputs(&shared)?, local.actions(&shared, &plan)?)
+    };
+    // The full check passed, typically on the first no-op after a build that
+    // touched these directories. Record the guard and any new tool answers.
+    let roots = shared.roots;
+    if opts.verbose > 0 && !reseal {
+        eprintln!("      directory guard held");
     }
-    local.inputs(&shared)?;
-    Some(count + local.actions(&shared, &plan)?)
+    if reseal || hasher.probes.changed() {
+        if let Some(roots) = &roots {
+            guard::seal(&mut local, roots);
+        }
+        local.searches = std::mem::take(&mut hasher.probes).finish();
+        local.memo = hasher.into_memo();
+        storage::write(build, &local);
+    }
+    Some(count + actions)
 }
 
 pub(super) fn save(
@@ -344,6 +360,7 @@ pub(super) fn save(
             return None;
         }
     }
+    guard::seal(&mut snapshot, &roots);
     snapshot.memo = std::mem::take(&mut state.memo);
     snapshot.searches = std::mem::take(&mut state.searches);
     storage::write(build, &snapshot)

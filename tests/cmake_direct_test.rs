@@ -144,6 +144,28 @@ fn unmapped_compiles_keep_the_local_plan() {
     assert!(build(&root, 7).contains("local plan verified"));
 }
 
+// The no-op check compares directory stamps instead of each path GCC
+// probed. A header created in front of the one in use must still win.
+#[test]
+fn directory_guard_still_sees_a_new_shadowing_header() {
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("guarded");
+    project(&root);
+    // Directories younger than the guard's margin are never recorded.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    build(&root, 5);
+    let held = build(&root, 5);
+    assert!(held.contains("directory guard held"), "{held}");
+    fs::write(root.join("first/value.h"), "#define VALUE 8\n").unwrap();
+    let shadowed = build(&root, 8);
+    assert!(!shadowed.contains("local plan verified"), "{shadowed}");
+    fs::write(root.join("first/optional.h"), "#define EXTRA 3\n").unwrap();
+    build(&root, 11);
+}
+
 #[test]
 fn generated_includes_require_fresh_preprocessing_and_identical_code() {
     check_generated("\"@CMAKE_CURRENT_SOURCE_DIR@/fallback/value.h\"");
