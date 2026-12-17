@@ -187,10 +187,27 @@ impl Snapshot {
         Some(!guarded)
     }
 
-    fn actions(&self, shared: &job::Shared<'_>, plan: &graph::Plan) -> Option<usize> {
+    // Every edge's key is independent of the others; spread them over the
+    // job budget. Any mismatch rejects the whole plan.
+    fn actions(&self, shared: &job::Shared<'_>, plan: &graph::Plan, jobs: usize) -> Option<usize> {
+        let chunk = plan.edges.len().div_ceil(jobs.clamp(1, 16)).max(32);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = plan
+                .edges
+                .chunks(chunk)
+                .map(|part| scope.spawn(move || self.count(shared, part)))
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| w.join().ok().flatten())
+                .sum::<Option<usize>>()
+        })
+    }
+
+    fn count(&self, shared: &job::Shared<'_>, edges: &[usize]) -> Option<usize> {
         let roots = shared.roots.as_ref()?;
         let mut count = 0;
-        for &i in &plan.edges {
+        for &i in edges {
             let edge = shared.effective_edge(i);
             if edge.is_phony() {
                 continue;
@@ -303,11 +320,11 @@ pub(super) fn check(
             let inputs = std::thread::Builder::new()
                 .spawn_scoped(scope, || local.inputs(&shared))
                 .ok()?;
-            let actions = local.actions(&shared, &plan);
+            let actions = local.actions(&shared, &plan, jobs - 1);
             Some((inputs.join().ok()??, actions?))
         })?
     } else {
-        (local.inputs(&shared)?, local.actions(&shared, &plan)?)
+        (local.inputs(&shared)?, local.actions(&shared, &plan, jobs)?)
     };
     // The full check passed, typically on the first no-op after a build that
     // touched these directories. Record the guard and any new tool answers.
