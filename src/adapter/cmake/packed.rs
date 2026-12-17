@@ -21,6 +21,7 @@ pub(super) fn restore_verified(cas: &ContentAddressedStore, hash: &str, dest: &P
     fs::create_dir_all(parent).ok()?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let stage = parent.join(format!(".mitts-{}-{id}", std::process::id()));
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
