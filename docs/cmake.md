@@ -60,6 +60,28 @@ The restrictions below for preprocessing also apply here. Unsupported
 commands and objects containing checkout paths can prevent reuse.
 This mode does not upload project objects to S3.
 
+For a repository with several CMake projects, set `MITTS_CMAKE_SOURCE_ROOT`
+to the absolute path of the checkout. For example, LLVM configures from
+`llvm/` and compiles files under its sibling `clang/`. Run this from the
+repository root after configuring the build directory.
+
+```sh
+MITTS_CMAKE_SOURCE_ROOT="$(pwd -P)" mitts cmake build --portable -S llvm -B build --target clang-format
+```
+
+With that setting, `__FILE__` can expand to `/mitts/src/clang/…` or
+`/mitts/src/llvm/…`. Without it the source map starts at the CMake project.
+The chosen directory must contain the project. The filesystem root is
+rejected. Output names still need to match across checkouts.
+
+Unity builds sometimes generate a file full of absolute `#include` paths.
+If only the checkout prefix changes, Mitts can reuse a warning-free object
+after GCC preprocesses the new file and confirms the same program and
+tracked includes. A file that uses clock macros such as `__TIME__` stays
+local in portable mode. Mitts can leave its existing object in place when
+the command, dependencies, traced search and object still match. Removing
+the object forces another compilation.
+
 On Linux, when `/usr/bin/strace` is available, Mitts can record the file lookups
 of its own GCC preprocessing pass. That includes paths where GCC found no
 header. The first build pays for tracing. A new checkout can then skip
@@ -178,3 +200,21 @@ too, so compare equally populated caches. Do not sum consecutive size
 snapshots. The numbers describe the workload, not device-level traffic or
 exclusive physical space. Background daemons outside the command tree are
 not included.
+
+## Larger build benchmarks
+
+`scripts/cmake_scale.py` builds the DuckDB 1.1.3 shell or LLVM 18.1.8's
+`clang-format` target on Linux. Supply a clone containing the pinned commit
+and a fresh output path for each run. Put GCC, CMake, Ninja and ccache on
+PATH. Use a Mitts executable built from this branch.
+
+```sh
+python3 scripts/cmake_scale.py duck --repo /path/to/duckdb --out /path/to/duck-run --mitts /path/to/mitts
+python3 scripts/cmake_scale.py llvm --repo /path/to/llvm-project --out /path/to/llvm-run --mitts /path/to/mitts
+```
+
+Each run creates detached worktrees and separate caches. It times the
+first build, a version-string edit, the revert and a second checkout.
+The script runs a SQL query or formats C++ after each build and checks
+the binary's version. Configuration and these checks run outside the timer.
+The output directory retains the worktrees, logs, counters and caches.
