@@ -15,6 +15,7 @@ use crate::core::action::{Action, ActionKind};
 use anyhow::Result;
 use std::fs;
 mod candidates;
+use super::dag_unit_publish::wasm;
 
 pub use super::dag_unit::context::*;
 
@@ -148,6 +149,20 @@ pub(super) fn restore(
     // Split debug info the same way: restored beside rustc's outputs, never bound into them.
     let (rustc_outputs, debuginfo_outputs) = super::split_debuginfo::split(&rustc_outputs);
     entry.outputs = rustc_outputs;
+    // Keep a final WebAssembly module out of Rust dependency staging. Older
+    // mixed rlib/cdylib entries may have an rlib but lack the module.
+    let module = if let Some(path) = wasm::required(unit, ctx) {
+        let Some(index) = entry.outputs.iter().position(|o| o.relative_path == path) else {
+            return refuse("missing WebAssembly cdylib");
+        };
+        let module = entry.outputs.remove(index);
+        if module.file_size < 8 || !ctx.cas.verify_object(&module.cas_hash).unwrap_or(false) {
+            return refuse("invalid WebAssembly cdylib");
+        }
+        Some(module)
+    } else {
+        None
+    };
     let in_store = |o: &crate::core::action_cache::CachedOutput| {
         fs::metadata(ctx.cas.object_path(&o.cas_hash)).is_ok_and(|m| m.len() == o.file_size)
     };
@@ -173,12 +188,14 @@ pub(super) fn restore(
                 ctx.opt.mode,
                 crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
             ));
-    let mut valid = !entry.outputs.is_empty()
-        && (!needs_linkable_lib
-            || entry
-                .outputs
-                .iter()
-                .any(|o| super::artifact_kind::is_linkable(&o.relative_path)));
+    let module_only = module.is_some() && unit.kind == "cdylib";
+    let mut valid = module_only
+        || !entry.outputs.is_empty()
+            && (!needs_linkable_lib
+                || entry
+                    .outputs
+                    .iter()
+                    .any(|o| super::artifact_kind::is_linkable(&o.relative_path)));
     for out in &entry.outputs {
         if fs::metadata(ctx.cas.object_path(&out.cas_hash))
             .map(|m| m.len() != out.file_size)
@@ -334,11 +351,14 @@ pub(super) fn restore(
             Some(ctx.target_dir),
             ctx.opt.release,
         );
-        let outputs = entry
+        let mut outputs: Vec<_> = entry
             .outputs
             .iter()
             .map(|o| ctx.target_dir.join(&o.relative_path))
             .collect();
+        if let Some(module) = module.filter(|_| unit.is_primary) {
+            outputs.push(wasm::place(ctx, &module)?);
+        }
         ctx.recorded_actions.lock().unwrap().push(Action {
             id: entry.action_id.clone(),
             kind,

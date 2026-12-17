@@ -11,6 +11,69 @@
 use std::process::Command;
 
 #[test]
+fn all_targets_runs_example_tests_once_and_propagates_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example-probe");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("examples")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='example-probe'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/lib.rs"), "#[test] fn library_test() {}").unwrap();
+    std::fs::write(
+        root.join("examples/demo.rs"),
+        r#"fn main() {}
+        #[test]
+        fn example_test() {
+            assert!(std::env::var_os("PROBE_FAIL").is_none(), "example failure");
+        }"#,
+    )
+    .unwrap();
+    let run = |args: &[&str], fail: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mitts"));
+        cmd.current_dir(&root)
+            .args(["test", "--offline", "--cache-dir"])
+            .arg(temp.path().join("cache"))
+            .args(args)
+            .env_remove("PROBE_FAIL");
+        if fail {
+            cmd.env("PROBE_FAIL", "1");
+        }
+        let output = cmd.output().unwrap();
+        let log = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.success(), !fail, "{log}");
+        log
+    };
+    let list = run(&["--all-targets", "-q", "--", "--list"], false);
+    assert_eq!(list.matches("library_test: test").count(), 1, "{list}");
+    assert_eq!(list.matches("example_test: test").count(), 1, "{list}");
+    let both = run(&["--all-targets", "--examples"], false);
+    assert_eq!(
+        both.matches("test example_test ... ok").count(),
+        1,
+        "{both}"
+    );
+    assert_eq!(
+        both.matches("test library_test ... ok").count(),
+        1,
+        "{both}"
+    );
+    let examples = run(&["--examples", "-q", "--", "--list"], false);
+    assert_eq!(examples.matches("example_test: test").count(), 1);
+    assert!(!examples.contains("library_test: test"));
+    let plain = run(&["-q", "--", "--list"], false);
+    assert!(!plain.contains("example_test: test"));
+    let failed = run(&["--all-targets", "-q"], true);
+    assert!(failed.contains("example failure"), "{failed}");
+}
+
+#[test]
 fn all_targets_checks_examples_and_benches_and_builds_benches_for_test() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("project");

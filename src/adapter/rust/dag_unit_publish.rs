@@ -13,6 +13,7 @@ mod inputs;
 mod keys;
 mod multi_crate_outputs;
 mod path_scan;
+pub(crate) mod wasm;
 
 pub(crate) use aliases::{publish_library_alias, publish_uplifted_library};
 pub use inputs::record_extra_inputs_in_ctx;
@@ -329,7 +330,7 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
         };
         let has_linkable = |outs: &[CachedOutput]| {
             outs.iter()
-                .any(|o| super::artifact_kind::is_linkable(&o.relative_path))
+                .any(|o| super::artifact_kind::is_linkable(&o.relative_path) || wasm::is_module(o))
         };
         let should_put = has_linkable(&entry.outputs)
             || !ctx

@@ -13,6 +13,15 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 #[test]
+fn reader_limit_respects_explicit_budgets_and_fresh_targets() {
+    assert_eq!(reader_limit(true, false, None), 1);
+    assert_eq!(reader_limit(true, true, None), 4);
+    assert_eq!(reader_limit(false, true, None), 0);
+    assert_eq!(reader_limit(true, true, Some(0)), 0);
+    assert_eq!(reader_limit(true, false, Some(2)), 2);
+}
+
+#[test]
 fn paused_compiler_does_not_block_cache_and_resume_waits() {
     let budget = CachePhaseBudget::new(1);
     let _scope = budget.activate();
