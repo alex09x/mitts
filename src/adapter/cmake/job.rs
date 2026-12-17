@@ -111,6 +111,9 @@ fn cached_edge(
 ) -> Done {
     let dir = shared.build_dir;
     let command = command_digest(edge);
+    if super::preprocess::clock::intact(shared, edge, previous, base, &command).is_some() {
+        return done(Outcome::UpToDate, None, String::new());
+    }
     let portable = shared
         .roots
         .as_ref()
@@ -239,10 +242,7 @@ fn cached_edge(
     let mut preprocessed = probe
         .as_ref()
         .filter(|p| log.is_empty() || p.portable.is_some())
-        .and_then(|p| {
-            super::portable::publish(shared, edge, p, None, &log, &hashed)
-                .or_else(|| p.remember(dir, edge, &hashed))
-        });
+        .and_then(|p| super::preprocess::clock::remember(shared, edge, p, &log, &hashed));
     if let Some(proof) = &mut preprocessed {
         proof.diagnostics = !log.is_empty();
     }

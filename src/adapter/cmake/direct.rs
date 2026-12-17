@@ -136,6 +136,7 @@ impl Search {
         depfile.push('\n');
         paths.sort();
         Some(Probe {
+            clock_only: false,
             text: self.digest.clone(),
             paths,
             started,

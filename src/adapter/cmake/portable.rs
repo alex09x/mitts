@@ -242,6 +242,7 @@ pub fn publish(
         return None;
     }
     let proof = Proof {
+        local_clock: None,
         text: probe.text.clone(),
         object: cas_hash.clone(),
         diagnostics: !log.is_empty(),
@@ -333,6 +334,7 @@ pub fn restore(
         return None;
     }
     let proof = Proof {
+        local_clock: None,
         text: probe.text.clone(),
         object: obj.cas_hash.clone(),
         diagnostics: !log.is_empty(),

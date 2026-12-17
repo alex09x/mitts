@@ -16,10 +16,13 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
+pub(super) mod clock;
 mod options;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Proof {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) local_clock: Option<clock::LocalClock>,
     pub(super) text: String,
     pub(super) object: String,
     #[serde(default)]
@@ -27,6 +30,7 @@ pub struct Proof {
 }
 
 pub struct Probe {
+    pub(super) clock_only: bool,
     pub(super) observations: Option<super::trace::Observations>,
     pub(super) portable: Option<super::portable::Candidate>,
     pub(super) text: String,
@@ -201,13 +205,7 @@ pub(super) fn probe(
         && previous.is_some_and(|old| {
             old.preprocessed.is_some() && !cache::still_matches(&old.discovered, dir, shared.hasher)
         });
-    let traced = roots
-        .filter(|_| !defer)
-        .and_then(|_| super::trace::run(&cmd));
-    let (output, observations) = match traced {
-        Some(pair) => pair,
-        None => (cmd.output().ok()?, None),
-    };
+    let (output, observations, clock_only) = clock::inspect(cmd, roots.is_some(), defer)?;
     if !output.status.success()
         || output.stdout.is_empty()
         || memchr::memmem::find(&output.stdout, b"pch_preprocess").is_some()
@@ -229,8 +227,11 @@ pub(super) fn probe(
     if paths.is_empty() {
         return None;
     }
-    let portable = roots.and_then(|r| r.candidate(edge, &output.stdout, deps));
+    let portable = roots
+        .filter(|_| !clock_only)
+        .and_then(|r| r.candidate(edge, &output.stdout, deps));
     Some(Probe {
+        clock_only,
         observations,
         text: portable
             .as_ref()
@@ -257,6 +258,7 @@ impl Probe {
             return None;
         }
         Some(Proof {
+            local_clock: None,
             diagnostics: false,
             text: self.text.clone(),
             object: Sha256::digest_file(&dir.join(&edge.outputs[0])).ok()?,
@@ -272,7 +274,9 @@ impl Probe {
     ) -> Option<(EdgeRecord, String)> {
         let dir = shared.build_dir;
         let proof = previous.preprocessed.as_ref()?;
-        if self.text != proof.text
+        if self.clock_only
+            || proof.local_clock.is_some()
+            || self.text != proof.text
             || !outputs_intact(dir, &previous.outputs, &edge.outputs)
             || previous.key.as_deref()? != cache::key_from(base, &previous.discovered)
             || Sha256::digest_file(&dir.join(&edge.outputs[0])).ok()? != proof.object
