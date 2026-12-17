@@ -72,6 +72,41 @@ fn build_with_mode(root: &Path, result: i32, mode: Option<&str>) -> String {
 #[path = "cmake_direct/options.rs"]
 mod options;
 
+// Debug builds pass -g. A second checkout reuses the object, and so does a
+// third whose header edit leaves the preprocessed code unchanged. A header
+// edit that changes the code still compiles and returns the new value.
+#[test]
+fn debug_objects_are_portable_and_survive_code_neutral_header_edits() {
+    if ["cmake", "g++"]
+        .iter()
+        .any(|t| Command::new(t).arg("--version").output().is_err())
+    {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let reused = |log: &str| {
+        log.contains("main.cpp.o (portable)") || log.contains("main.cpp.o (direct portable)")
+    };
+    let checkout = |name: &str, header: &str| {
+        let root = tmp.path().join(name);
+        project(&root);
+        let script = root.join("CMakeLists.txt");
+        let text = fs::read_to_string(&script).unwrap();
+        fs::write(script, text + "target_compile_options(app PRIVATE -g)\n").unwrap();
+        fs::write(root.join("fallback/value.h"), header).unwrap();
+        root
+    };
+    let first = build(&checkout("first", "#define VALUE 5\n"), 5);
+    assert!(!reused(&first), "{first}");
+    let second = build(&checkout("second", "#define VALUE 5\n"), 5);
+    assert!(reused(&second), "{second}");
+    let neutral = "#define VALUE 5\n#define UNRELATED 1\n";
+    let third = build(&checkout("third", neutral), 5);
+    assert!(reused(&third), "{third}");
+    let changed = build(&checkout("changed", "#define VALUE 9\n"), 9);
+    assert!(!reused(&changed), "{changed}");
+}
+
 #[test]
 fn generated_includes_require_fresh_preprocessing_and_identical_code() {
     check_generated("\"@CMAKE_CURRENT_SOURCE_DIR@/fallback/value.h\"");

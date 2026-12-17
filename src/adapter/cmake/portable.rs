@@ -193,10 +193,15 @@ impl Roots {
     ) -> Option<String> {
         let args = self.arguments(edge)?;
         let driver = toolchain::tool_identity(Path::new(&args[0]), shared.hasher)?;
-        let mut headers: Vec<_> = inputs.iter().map(|(p, h)| (self.name(p), h)).collect();
+        // The digest covers the command and every preprocessed byte with its
+        // line markers, which is all GCC compiles. Header contents are left
+        // out, as in ccache's preprocessor mode: a comment or an inactive
+        // #ifdef branch in a header must not force a compile. Only the set of
+        // headers stays in the key, so the stored depfile names the same files.
+        let mut headers: Vec<_> = inputs.iter().map(|(p, _)| self.name(p)).collect();
         headers.sort();
         let data = (
-            "cmake-portable-v1",
+            "cmake-portable-v2",
             driver,
             &probe.portable.as_ref()?.digest,
             headers,

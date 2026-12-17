@@ -114,8 +114,16 @@ checks the preprocessed bytes with line markers, the dependency list, the origin
 command and toolchain key, and the object digest. The build log labels this reuse
 `preprocessed` and includes it in the cache count.
 
-This check needs a previous local compile. It skips debug builds with `-g`, launchers,
-unknown flags and builds with `--no-cache`. If preprocessing fails, the compiler runs
+This check needs a previous local compile. Debug builds with `-g`, `-g1`, `-g2`,
+`-ggdb` or `-gdwarf-N` qualify; `-g3` (macro records) and `-gsplit-dwarf` do not.
+It skips launchers, unknown flags and builds with `--no-cache`.
+
+With `--portable` the shared cache key covers the command, the compiler and the
+preprocessed code with its line markers, but not the bytes of each header, as
+in ccache's preprocessor mode. A header edit that leaves the preprocessed code
+and its line numbers unchanged, such as new text inside a comment or an unused
+macro, can then restore objects stored for another commit or checkout. The direct lookup, which skips preprocessing, still
+requires every recorded header to match byte for byte. If preprocessing fails, the compiler runs
 normally so the project gets its usual diagnostic.
 
 ## What runs uncached

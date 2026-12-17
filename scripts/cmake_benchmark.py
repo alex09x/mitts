@@ -81,7 +81,7 @@ class Arm:
             "make": ["cmake", "--build", str(build), "-j", j],
             "ninja": [f"{self.a.tools}/ninja", "-C", str(build), "-j", j],
             "ccache": [f"{self.a.tools}/ninja", "-C", str(build), "-j", j],
-            "mitts": [self.a.mitts, "cmake", "build", "-B", str(build), "-j", j],
+            "mitts": [self.a.mitts, "cmake", "build", "-B", str(build), "-j", j, *self.a.mitts_args.split()],
         }[self.name]
 
     def build(self, build: Path) -> dict:
@@ -238,6 +238,8 @@ def main():
     ap.add_argument("--corpus", type=Path, default=Path(__file__).with_name("cmake_corpus.json"))
     ap.add_argument("--mitts", default="mitts")
     ap.add_argument("--tools", required=False, default="", help="directory with ninja and ccache")
+    # ccache runs with CCACHE_BASEDIR, so Mitts gets its cross-checkout mode too.
+    ap.add_argument("--mitts-args", default="--portable", help="extra `mitts cmake build` arguments")
     ap.add_argument("--jobs", type=int, default=16)
     ap.add_argument("--replay", type=int, default=10)
     ap.add_argument("--hop", type=int, default=14)
@@ -263,7 +265,7 @@ def main():
         print(f"{row['project']:<18} {row['arm']:<7} {row['scenario']:<16} "
               + " ".join(f"{k}={v}" for k, v in row.items() if k not in ("project", "arm", "scenario", "tail", "resources")), flush=True)
 
-    emit({"project": "_run", "arm": "", "scenario": "provenance", "mitts": sh([a.mitts, "--version"]).stdout.strip(),
+    emit({"project": "_run", "arm": "", "scenario": "provenance", "mitts": sh([a.mitts, "--version"]).stdout.strip(), "mitts_args": a.mitts_args,
           "jobs": a.jobs, "replay": a.replay, "hop": a.hop, "nproc": os.cpu_count(),
           "cmake": sh(["cmake", "--version"]).stdout.split("\n")[0], "cc": sh(["cc", "--version"]).stdout.split("\n")[0]})
     projects = json.loads(a.corpus.read_text())["projects"]

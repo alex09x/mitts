@@ -96,6 +96,18 @@ pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
             | "-Ofast"
             | "-Og"
             | "-g0"
+            // Line tables and DWARF come from the line markers in the text and
+            // the build directory, both of which the key covers. -g3 also
+            // records macros, which -E drops, and -gsplit-dwarf writes a .dwo.
+            | "-g"
+            | "-g1"
+            | "-g2"
+            | "-ggdb"
+            | "-ggdb1"
+            | "-ggdb2"
+            | "-gdwarf"
+            | "-gdwarf-4"
+            | "-gdwarf-5"
             | "-w"
             | "-Wall"
             | "-Wextra"
@@ -362,6 +374,28 @@ mod tests {
     }
 
     #[test]
+    fn debug_builds_are_eligible_without_macro_or_split_debug_info() {
+        let edge = Edge {
+            command: "/usr/bin/g++ -g -O0 -MD -MT a.o -MF a.d -o a.o -c a.cpp".into(),
+            inputs: vec!["a.cpp".into()],
+            outputs: vec!["a.o".into()],
+            depfile: "a.d".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            arguments(&edge).unwrap(),
+            ["/usr/bin/g++", "-g", "-O0", "a.cpp"]
+        );
+        for flag in ["-g1", "-g2", "-ggdb", "-gdwarf-4", "-gdwarf-5"] {
+            let other = Edge {
+                command: edge.command.replace(" -g ", &format!(" {flag} ")),
+                ..edge.clone()
+            };
+            assert!(arguments(&other).is_some(), "{flag}");
+        }
+    }
+
+    #[test]
     fn probes_never_write_the_real_object_or_depfile() {
         let edge = Edge {
             command: "/usr/bin/g++ -I'path with spaces' -O3 -MD -MT a.o -MF a.d -o a.o -c a.cpp"
@@ -376,8 +410,10 @@ mod tests {
             ["/usr/bin/g++", "-Ipath with spaces", "-O3", "a.cpp"]
         );
         for flag in [
-            "-g",
             "-g3",
+            "-ggdb3",
+            "-gsplit-dwarf",
+            "-gz",
             "-flto",
             "-include-pch",
             "-fplugin=x",

@@ -25,6 +25,17 @@ pub(super) struct Search {
     pub missing: Vec<String>,
     pub dirs: Vec<String>,
     pub tools: BTreeMap<String, Stamp>,
+    // The digest names preprocessed text this search never re-reads, so the
+    // contents of every header it found must still match. The cache key
+    // itself leaves them out (see Roots::key).
+    #[serde(default)]
+    pub contents: String,
+}
+
+fn contents(roots: &Roots, inputs: &[(String, String)]) -> Option<String> {
+    let mut named: Vec<_> = inputs.iter().map(|(p, h)| (roots.name(p), h)).collect();
+    named.sort();
+    Some(Sha256::digest(&serde_json::to_vec(&named).ok()?))
 }
 
 pub(super) fn expand(roots: &Roots, name: &str) -> Option<String> {
@@ -66,7 +77,7 @@ pub(super) fn index(shared: &Shared<'_>, edge: &Edge) -> Option<String> {
         return None;
     }
     bytes.extend_from_slice(driver.as_bytes());
-    bytes.extend_from_slice(b"gcc-search-v2");
+    bytes.extend_from_slice(b"gcc-search-v3");
     Some(Sha256::digest(&bytes))
 }
 
@@ -167,6 +178,7 @@ pub(super) fn record(
         dirs: Vec::new(),
         missing: Vec::new(),
         tools: BTreeMap::new(),
+        contents: contents(roots, inputs)?,
     };
     for (path, _) in inputs {
         if !path.starts_with('/') {
@@ -249,7 +261,9 @@ pub(super) fn lookup(shared: &Shared<'_>, edge: &Edge) -> Option<Verified> {
             .map(|p| Some((p.clone(), shared.hasher.hash(Path::new(p))?)))
             .collect::<Option<Vec<_>>>();
         let Some(inputs) = inputs else { continue };
-        if probe.stable(shared.build_dir, &inputs)
+        if !search.contents.is_empty()
+            && contents(roots, &inputs).as_ref() == Some(&search.contents)
+            && probe.stable(shared.build_dir, &inputs)
             && roots.key(shared, &probe, &inputs, edge)? == record.result_key
         {
             shared.hasher.local.note(edge, index, search, &inputs);
