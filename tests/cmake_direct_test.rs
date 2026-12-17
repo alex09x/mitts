@@ -144,6 +144,42 @@ fn unmapped_compiles_keep_the_local_plan() {
     assert!(build(&root, 7).contains("local plan verified"));
 }
 
+// A static library built from relative object names has the same bytes in
+// any checkout, so a second checkout restores it instead of running ar.
+#[test]
+fn static_libraries_are_restored_in_another_checkout() {
+    if ["cmake", "g++"]
+        .iter()
+        .any(|t| Command::new(t).arg("--version").output().is_err())
+    {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = |log: &str| {
+        log.lines()
+            .find(|l| l.contains("Linking CXX static library"))
+            .map(str::to_owned)
+            .unwrap_or_default()
+    };
+    let mut logs = Vec::new();
+    for name in ["one", "two"] {
+        let root = tmp.path().join(name);
+        project(&root);
+        fs::write(root.join("extra.cpp"), "int extra(){return 0;}\n").unwrap();
+        let script = root.join("CMakeLists.txt");
+        let text = fs::read_to_string(&script).unwrap();
+        fs::write(
+            script,
+            text
+                + "add_library(extra STATIC extra.cpp)\ntarget_link_libraries(app PRIVATE extra)\n",
+        )
+        .unwrap();
+        logs.push(build(&root, 5));
+    }
+    assert!(archive(&logs[0]).ends_with("libextra.a"), "{}", logs[0]);
+    assert!(archive(&logs[1]).ends_with("(cached)"), "{}", logs[1]);
+}
+
 // The no-op check compares directory stamps instead of each path GCC
 // probed. A header created in front of the one in use must still win.
 #[test]

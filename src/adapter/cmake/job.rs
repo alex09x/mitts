@@ -76,6 +76,11 @@ pub(super) fn classify_plan(shared: &Shared<'_>, index: usize) -> Result<Cacheab
             .producers
             .contains_key(&super::ninja::canonicalize(f))
     });
+    plan.portable = plan.kind == Kind::Archive
+        && shared
+            .roots
+            .as_ref()
+            .is_some_and(|roots| roots.archive_is_portable(&shared.manifest.edges[index]));
     Ok(plan)
 }
 

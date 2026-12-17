@@ -36,6 +36,9 @@ pub struct Cacheable {
     /// `-l` libraries with their `-L` directories, resolved when the key is computed.
     pub libraries: Vec<String>,
     pub search_dirs: Vec<PathBuf>,
+    /// The key leaves out the build directory: an archive whose command
+    /// names no checkout path holds the same bytes in any checkout.
+    pub portable: bool,
 }
 
 pub fn kind(rule: &str) -> Kind {
@@ -117,6 +120,7 @@ pub fn classify(edge: &Edge, build_dir: &Path) -> Result<Cacheable, String> {
         named_files: Vec::new(),
         libraries: Vec::new(),
         search_dirs: Vec::new(),
+        portable: false,
     };
     for command in &commands {
         let program = PathBuf::from(&command[0]);

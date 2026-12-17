@@ -16,6 +16,7 @@ use anyhow::{ensure, Context, Result};
 use std::path::{Component, Path};
 
 mod generated;
+mod store;
 mod workspace;
 
 pub struct Roots {
@@ -92,6 +93,23 @@ impl Roots {
             memo.insert(real.to_owned(), result);
         }
         result
+    }
+
+    /// An archive built from relative names only: the command, response file
+    /// and every input and output name no checkout root.
+    pub(super) fn archive_is_portable(&self, edge: &Edge) -> bool {
+        let names_root = |text: &str| {
+            self.roots
+                .iter()
+                .any(|(root, _)| text.contains(root.trim_end_matches('/')))
+        };
+        !names_root(&edge.command)
+            && !names_root(&edge.rspfile_content)
+            && edge
+                .inputs
+                .iter()
+                .chain(&edge.outputs)
+                .all(|name| relative(name))
     }
 
     pub fn flags(&self) -> Vec<String> {
@@ -247,185 +265,7 @@ fn relative(s: &str) -> bool {
             .all(|c| matches!(c, Component::Normal(_)))
 }
 
-pub fn publish(
-    shared: &Shared<'_>,
-    edge: &Edge,
-    probe: &Probe,
-    previous: Option<&Proof>,
-    log: &str,
-    inputs: &[(String, String)],
-) -> Option<Proof> {
-    let roots = shared.roots.as_ref()?;
-    let store = shared.store?;
-    if !probe.stable(shared.build_dir, inputs) {
-        return None;
-    }
-    let key = roots.key(shared, probe, inputs, edge)?;
-    let stdout = roots.encode_output(edge, log, inputs)?;
-    // Keep the raw object shareable across worktrees on CoW filesystems.
-    let path = shared.build_dir.join(&edge.outputs[0]);
-    let before = super::hasher::Stamp::of(&path)?;
-    let mut scan = packed::PathScan::default();
-    let (cas_hash, file_size) = store
-        .cas
-        .store_inspecting(&path, |chunk| scan.push(chunk, &roots.roots))
-        .ok()?;
-    if scan.found
-        || previous.is_some_and(|p| p.object != cas_hash)
-        || super::hasher::Stamp::of(&path)? != before
-    {
-        return None;
-    }
-    let proof = Proof {
-        local_clock: None,
-        text: probe.text.clone(),
-        object: cas_hash.clone(),
-        diagnostics: !log.is_empty(),
-    };
-    let entry = ActionCacheEntry {
-        action_key: key,
-        action_id: format!("cmake:{}", edge.outputs[0]),
-        created_at_secs: std::time::UNIX_EPOCH.elapsed().ok()?.as_secs(),
-        outputs: vec![CachedOutput {
-            relative_path: edge.outputs[0].clone().into(),
-            cas_hash,
-            file_size,
-            executable: false,
-        }],
-        stdout,
-        stderr: String::new(),
-        exit_code: 0,
-        target_scopes: Vec::new(),
-    };
-    store.ac.put(&entry).ok()?;
-    super::direct::record(shared, edge, probe, inputs, &entry.action_key);
-    if log.is_empty() {
-        if let Some(alias) = generated::key(shared, edge, probe, inputs) {
-            let mut entry = entry;
-            entry.action_key = alias;
-            let _ = store.ac.put(&entry);
-        }
-    }
-    Some(proof)
-}
-
-type CheckedInputs = (String, Vec<(String, String)>);
-
-pub fn restore(
-    shared: &Shared<'_>,
-    edge: &Edge,
-    probe: &Probe,
-    base: &str,
-    verified: Option<CheckedInputs>,
-) -> Option<(EdgeRecord, String)> {
-    let candidate = probe.portable.as_ref()?;
-    let roots = shared.roots.as_ref()?;
-    let store = shared.store?;
-    let dir = shared.build_dir;
-    let fresh = verified.is_none();
-    let (key, portable, discovered) = match verified {
-        Some((id, inputs)) => (cache::key_from(base, &inputs), id, inputs),
-        None => {
-            let (local, inputs) = cache::result_key(base, &probe.paths, dir, shared.hasher)?;
-            (local, roots.key(shared, probe, &inputs, edge)?, inputs)
-        }
-    };
-    if !probe.stable(dir, &discovered) {
-        return None;
-    }
-    let (mut entry, expected) = match store.ac.get(&portable).ok()? {
-        Some(entry) => (entry, portable.clone()),
-        None if fresh => {
-            let id = generated::key(shared, edge, probe, &discovered)?;
-            (store.ac.get(&id).ok()??, id)
-        }
-        None => return None,
-    };
-    let [obj] = entry.outputs.as_slice() else {
-        return None;
-    };
-    if entry.action_key != expected
-        || (expected != portable && !entry.stdout.is_empty())
-        || obj.relative_path != Path::new(&edge.outputs[0])
-        || obj.cas_hash.len() != 64
-        || !obj.cas_hash.bytes().all(|c| c.is_ascii_hexdigit())
-        || obj.executable
-    {
-        return None;
-    }
-    let log = roots.decode_output(edge, &entry.stdout, &discovered)?;
-    let dest = dir.join(&obj.relative_path);
-    shared.hasher.forget(&dest);
-    packed::restore_verified(&store.cas, &obj.cas_hash, &dest)?;
-    // Use only this checkout's depfile, never write through a restored link.
-    let file = dir.join(&edge.depfile);
-    std::fs::create_dir_all(file.parent()?).ok()?;
-    match std::fs::remove_file(&file) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return None,
-        _ => {}
-    }
-    std::fs::write(file, &candidate.depfile).ok()?;
-    if !probe.stable(dir, &discovered) {
-        return None;
-    }
-    let proof = Proof {
-        local_clock: None,
-        text: probe.text.clone(),
-        object: obj.cas_hash.clone(),
-        diagnostics: !log.is_empty(),
-    };
-    if expected != portable {
-        entry.action_key = portable;
-        let _ = store.ac.put(&entry);
-    }
-    let record = EdgeRecord {
-        command: command_digest(edge),
-        key: Some(key),
-        outputs: output_stamps(dir, &edge.outputs)?,
-        preprocessed: Some(proof),
-        discovered,
-        ..Default::default()
-    };
-    Some((record, log))
-}
+pub use store::{publish, restore};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn marker_batching_preserves_literals_and_non_marker_lines() {
-        let roots = Roots {
-            roots: [("/ws/b/".into(), "build/"), ("/ws/".into(), "src/")],
-            suffix: String::new(),
-        };
-        let mut hash = Sha256::new();
-        roots.hash_markers(
-            b"# 1 \"/ws/a\"\n# other\n\"/ws/literal\"\nx# 2 \"/ws/b/x\"\n# 3 \"/ws/b/x\"",
-            &mut hash,
-        );
-        let expected =
-            b"# 1 \"src/a\"\n# other\n\"/ws/literal\"\nx# 2 \"/ws/b/x\"\n# 3 \"build/x\"";
-        let mut reference = Sha256::new();
-        reference.update(expected);
-        assert_eq!(hash.finalize(), reference.finalize());
-    }
-
-    #[test]
-    fn only_exact_roots_and_children_are_portable() {
-        let roots = Roots {
-            roots: [
-                ("/checkout/build/".into(), "/mitts/build/"),
-                ("/checkout/".into(), "/mitts/src/"),
-            ],
-            suffix: String::new(),
-        };
-        assert_eq!(roots.name("/checkout"), "/mitts/src");
-        assert_eq!(roots.name("/checkout/build"), "/mitts/build");
-        assert_eq!(roots.name("/checkout/build/a.h"), "/mitts/build/a.h");
-        assert_eq!(roots.name("/checkout2/a.h"), "external:/checkout2/a.h");
-        assert!(!relative("../other.o"));
-        assert!(!relative("/absolute.o"));
-        assert!(!relative("name:more"));
-    }
-}
+mod tests;

@@ -38,11 +38,12 @@ pub fn base_key(
     build_dir: &Path,
     hasher: &Hasher,
 ) -> Option<String> {
-    let mut payload = format!(
-        "{SCHEMA}\nkind {:?}\ncwd {}\n",
-        plan.kind,
-        build_dir.display()
-    );
+    let cwd = if plan.portable {
+        std::borrow::Cow::Borrowed("/mitts/build")
+    } else {
+        build_dir.to_string_lossy()
+    };
+    let mut payload = format!("{SCHEMA}\nkind {:?}\ncwd {cwd}\n", plan.kind);
     payload.push_str(&format!("command {}\n", edge.command));
     if !edge.rspfile.is_empty() {
         payload.push_str(&format!("rsp {}\n{}\n", edge.rspfile, edge.rspfile_content));
