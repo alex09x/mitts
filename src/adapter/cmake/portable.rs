@@ -22,6 +22,9 @@ pub struct Roots {
     // Longest first for matching. GCC applies the last prefix map first.
     pub(super) roots: [(String, &'static str); 2],
     suffix: String,
+    // Paths outside both checkout roots that this build found absent. A
+    // build cannot create them, so each one is checked once per build.
+    absent: std::sync::Mutex<std::collections::HashMap<String, bool>>,
 }
 
 pub struct Candidate {
@@ -58,12 +61,37 @@ impl Roots {
         let mut result = Self {
             roots,
             suffix: String::new(),
+            absent: Default::default(),
         };
         for flag in result.flags() {
             result.suffix.push(' ');
             result.suffix.push_str(&shell_escape(&flag));
         }
         Ok(result)
+    }
+
+    /// Nothing exists at `real`. Results for paths outside the checkout
+    /// roots are reused for the rest of this build.
+    pub(super) fn absent(&self, real: &str) -> bool {
+        let check = || {
+            !real.is_empty()
+                && std::fs::metadata(real).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        if self
+            .roots
+            .iter()
+            .any(|(root, _)| real.starts_with(root.as_str()) || real == root.trim_end_matches('/'))
+        {
+            return check();
+        }
+        if let Some(&known) = self.absent.lock().ok().as_ref().and_then(|m| m.get(real)) {
+            return known;
+        }
+        let result = check();
+        if let Ok(mut memo) = self.absent.lock() {
+            memo.insert(real.to_owned(), result);
+        }
+        result
     }
 
     pub fn flags(&self) -> Vec<String> {

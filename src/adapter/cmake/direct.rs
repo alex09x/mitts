@@ -101,11 +101,7 @@ fn check_missing(paths: &[String], mut absent: impl FnMut(&str) -> bool) -> bool
 impl Search {
     pub(super) fn valid(&self, roots: &Roots) -> Option<()> {
         check_missing(&self.missing, |path| {
-            expand(roots, path).is_some_and(|real| {
-                !real.is_empty()
-                    && std::fs::metadata(real)
-                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-            })
+            expand(roots, path).is_some_and(|real| roots.absent(&real))
         })
         .then_some(())?;
         self.present(roots)
