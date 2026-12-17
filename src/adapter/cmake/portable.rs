@@ -15,6 +15,8 @@ use crate::core::hash::Sha256;
 use anyhow::{ensure, Context, Result};
 use std::path::{Component, Path};
 
+mod generated;
+
 pub struct Roots {
     // Longest first for matching. GCC applies the last prefix map first.
     pub(super) roots: [(String, &'static str); 2],
@@ -261,6 +263,13 @@ pub fn publish(
     };
     store.ac.put(&entry).ok()?;
     super::direct::record(shared, edge, probe, inputs, &entry.action_key);
+    if log.is_empty() {
+        if let Some(alias) = generated::key(shared, edge, probe, inputs) {
+            let mut entry = entry;
+            entry.action_key = alias;
+            let _ = store.ac.put(&entry);
+        }
+    }
     Some(proof)
 }
 
@@ -277,6 +286,7 @@ pub fn restore(
     let roots = shared.roots.as_ref()?;
     let store = shared.store?;
     let dir = shared.build_dir;
+    let fresh = verified.is_none();
     let (key, portable, discovered) = match verified {
         Some((id, inputs)) => (cache::key_from(base, &inputs), id, inputs),
         None => {
@@ -287,11 +297,19 @@ pub fn restore(
     if !probe.stable(dir, &discovered) {
         return None;
     }
-    let entry = store.ac.get(&portable).ok()??;
+    let (mut entry, expected) = match store.ac.get(&portable).ok()? {
+        Some(entry) => (entry, portable.clone()),
+        None if fresh => {
+            let id = generated::key(shared, edge, probe, &discovered)?;
+            (store.ac.get(&id).ok()??, id)
+        }
+        None => return None,
+    };
     let [obj] = entry.outputs.as_slice() else {
         return None;
     };
-    if entry.action_key != portable
+    if entry.action_key != expected
+        || (expected != portable && !entry.stdout.is_empty())
         || obj.relative_path != Path::new(&edge.outputs[0])
         || obj.cas_hash.len() != 64
         || !obj.cas_hash.bytes().all(|c| c.is_ascii_hexdigit())
@@ -319,6 +337,10 @@ pub fn restore(
         object: obj.cas_hash.clone(),
         diagnostics: !log.is_empty(),
     };
+    if expected != portable {
+        entry.action_key = portable;
+        let _ = store.ac.put(&entry);
+    }
     let record = EdgeRecord {
         command: command_digest(edge),
         key: Some(key),

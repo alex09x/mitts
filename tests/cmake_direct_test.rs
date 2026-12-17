@@ -97,6 +97,40 @@ fn opencv_options_reuse_only_the_same_instruction_set() {
 }
 
 #[test]
+fn generated_includes_require_fresh_preprocessing_and_identical_code() {
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, value) in [("original", 5), ("copy", 5), ("changed", 7)] {
+        let root = tmp.path().join(name);
+        project(&root);
+        fs::write(
+            root.join("CMakeLists.txt"),
+            r#"cmake_minimum_required(VERSION 3.16)
+project(generated CXX)
+configure_file(unit.in unit.cpp @ONLY)
+add_executable(app unit.cpp)
+"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("unit.in"),
+            "#include \"@CMAKE_CURRENT_SOURCE_DIR@/fallback/value.h\"\nint main(){return VALUE;}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("fallback/value.h"),
+            format!("#define VALUE {value}\n"),
+        )
+        .unwrap();
+        let log = build(&root, value);
+        assert_eq!(log.contains("(portable)"), name == "copy", "{log}");
+        assert!(!log.contains("(direct portable)"));
+    }
+}
+
+#[test]
 fn local_plan_needs_no_shared_history_and_revalidates_missing_inputs() {
     if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
         return;
