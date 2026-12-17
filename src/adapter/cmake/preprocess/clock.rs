@@ -1,4 +1,4 @@
-// Mitts Build — local freshness of C++ objects with clock macros.
+// Mitts Build — local freshness for objects with clock macros or nonportable output.
 // Copyright (c) 2026 Alexander Panasenko
 // Contact: alex@prod.codes
 // Author: https://prod.codes/about/
@@ -67,8 +67,14 @@ pub(in crate::adapter::cmake) fn remember(
 ) -> Option<Proof> {
     let dir = shared.build_dir;
     if !probe.clock_only {
-        return portable::publish(shared, edge, probe, None, log, inputs)
-            .or_else(|| probe.remember(dir, edge, inputs));
+        if let Some(proof) = portable::publish(shared, edge, probe, None, log, inputs) {
+            return Some(proof);
+        }
+        // A full trace can still justify keeping a local output, even if the
+        // compiler printed diagnostics that cannot be moved to another tree.
+        if log.is_empty() || probe.observations.is_none() {
+            return probe.remember(dir, edge, inputs);
+        }
     }
     let mut proof = probe.remember(dir, edge, inputs)?;
     let mut clock = LocalClock {

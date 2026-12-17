@@ -16,6 +16,7 @@ use anyhow::{ensure, Context, Result};
 use std::path::{Component, Path};
 
 mod generated;
+mod workspace;
 
 pub struct Roots {
     // Longest first for matching. GCC applies the last prefix map first.
@@ -36,6 +37,7 @@ impl Roots {
             .find_map(|line| line.strip_prefix("CMAKE_HOME_DIRECTORY:INTERNAL="))
             .context("--portable needs CMAKE_HOME_DIRECTORY in CMakeCache.txt")?;
         let build = build.to_str().context("--portable needs UTF-8 paths")?;
+        let source = workspace::source_root(source)?;
         ensure!(
             source != build,
             "--portable requires an out-of-source build"
