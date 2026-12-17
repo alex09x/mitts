@@ -96,8 +96,12 @@ fn debug_objects_are_portable_and_survive_code_neutral_header_edits() {
         fs::write(root.join("fallback/value.h"), header).unwrap();
         root
     };
-    let first = build(&checkout("first", "#define VALUE 5\n"), 5);
+    let root = checkout("first", "#define VALUE 5\n");
+    let first = build(&root, 5);
     assert!(!reused(&first), "{first}");
+    // A no-op must not preprocess again.
+    let again = build(&root, 5);
+    assert!(again.contains("(0 ran, 0 from cache"), "{again}");
     let second = build(&checkout("second", "#define VALUE 5\n"), 5);
     assert!(reused(&second), "{second}");
     let neutral = "#define VALUE 5\n#define UNRELATED 1\n";

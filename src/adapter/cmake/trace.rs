@@ -101,6 +101,13 @@ fn parse(mut reader: impl BufRead) -> Option<Observations> {
         {
             continue;
         }
+        // With -g, GCC stats its working directory to name it in a line
+        // marker. That is the build directory, which the key already covers.
+        if call.starts_with("newfstatat(AT_FDCWD, \".\", {st_mode=S_IFDIR")
+            && call.ends_with(" = 0")
+        {
+            continue;
+        }
         let (before, args) = call.split_once('"')?;
         if !matches!(
             before,
@@ -182,5 +189,17 @@ mod tests {
         ] {
             assert!(parse(&bad).is_none());
         }
+    }
+
+    #[test]
+    fn debug_info_working_directory_stat_is_not_a_lookup() {
+        let log =
+            "5 newfstatat(AT_FDCWD, \".\", {st_mode=S_IFDIR|0755, st_size=4096, ...}, 0) = 0\n\
+                   5 openat(AT_FDCWD, \"/dev/stderr\", O_WRONLY) = 3\n\
+                   5 +++ exited with 0 +++\n4 +++ exited with 0 +++\n";
+        assert!(parse(log).unwrap().is_empty());
+        // Any other relative lookup still rejects the trace.
+        assert!(parse(&log.replace("\".\"", "\"include\"")).is_none());
+        assert!(parse(&log.replace(" = 0\n5 open", " = -1 ENOENT (x)\n5 open")).is_none());
     }
 }
