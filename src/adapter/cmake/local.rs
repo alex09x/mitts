@@ -71,7 +71,35 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn collect(state: &State, collector: Collector) -> Option<Self> {
+    // Number each input file once; every unit must agree on its hash.
+    fn intern(
+        &mut self,
+        ids: &mut HashMap<String, u32>,
+        inputs: &[(String, String)],
+    ) -> Option<Vec<u32>> {
+        let mut refs = Vec::with_capacity(inputs.len());
+        for (path, hash) in inputs {
+            let id = match ids.get(path) {
+                Some(&id) => id,
+                None => {
+                    let id = u32::try_from(self.files.len()).ok()?;
+                    ids.insert(path.clone(), id);
+                    self.files.push((path.clone(), hash.clone()));
+                    id
+                }
+            };
+            if self.files[id as usize].1 != *hash {
+                return None;
+            }
+            refs.push(id);
+        }
+        Some(refs)
+    }
+
+    // `plain` names compiles that portable mode never maps. The regular path
+    // accepts them from their depfile hashes alone, and so does the snapshot;
+    // their index stays empty so a later mapping invalidates the unit.
+    fn collect(state: &State, collector: Collector, plain: &HashSet<String>) -> Option<Self> {
         let mut found = collector.found.into_inner().ok()?;
         if found.is_empty() {
             return None;
@@ -91,22 +119,7 @@ impl Snapshot {
                 {
                     return None;
                 }
-                let mut refs = Vec::with_capacity(obs.inputs.len());
-                for (path, hash) in obs.inputs {
-                    let id = match ids.get(&path) {
-                        Some(&id) => id,
-                        None => {
-                            let id = u32::try_from(out.files.len()).ok()?;
-                            ids.insert(path.clone(), id);
-                            out.files.push((path, hash.clone()));
-                            id
-                        }
-                    };
-                    if out.files[id as usize].1 != hash {
-                        return None;
-                    }
-                    refs.push(id);
-                }
+                let refs = out.intern(&mut ids, &obs.inputs)?;
                 let search = obs.search;
                 for header in search.headers {
                     if !header.starts_with("external:") {
@@ -128,6 +141,8 @@ impl Snapshot {
                 Some((obs.index, refs))
             } else if record.preprocessed.is_none() && record.discovered.is_empty() {
                 None
+            } else if plain.contains(name) {
+                Some((String::new(), out.intern(&mut ids, &record.discovered)?))
             } else {
                 continue;
             };
@@ -188,7 +203,12 @@ impl Snapshot {
             let base = cache::base_key(edge, &spec, shared.build_dir, shared.hasher)?;
             let key = match (&unit.compile, spec.kind) {
                 (Some((index, refs)), Kind::Compile) => {
-                    if direct::index(shared, edge)? != *index {
+                    let valid = if index.is_empty() {
+                        mapped.is_none()
+                    } else {
+                        mapped.is_some() && direct::index(shared, edge)? == *index
+                    };
+                    if !valid {
                         return None;
                     }
                     let inputs = refs.iter().map(|&id| self.files.get(id as usize));
@@ -307,12 +327,18 @@ pub(super) fn save(
             }
         }
     }
-    let mut snapshot = Snapshot::collect(state, collector)?;
     let targets = graph::targets(manifest, &opts.targets);
-    for i in graph::plan(manifest, &producers, &targets, build)
-        .ok()?
+    let plan = graph::plan(manifest, &producers, &targets, build).ok()?;
+    let roots = portable::Roots::load(build).ok()?;
+    let plain: HashSet<String> = plan
         .edges
-    {
+        .iter()
+        .map(|&i| &manifest.edges[i])
+        .filter(|e| super::classify::edge_kind(e) == Kind::Compile && roots.apply(e).is_none())
+        .filter_map(|e| e.outputs.first().cloned())
+        .collect();
+    let mut snapshot = Snapshot::collect(state, collector, &plain)?;
+    for &i in &plan.edges {
         let edge = &manifest.edges[i];
         if !edge.is_phony() && !snapshot.units.contains_key(edge.outputs.first()?) {
             return None;

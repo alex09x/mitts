@@ -111,6 +111,39 @@ fn debug_objects_are_portable_and_survive_code_neutral_header_edits() {
     assert!(!reused(&changed), "{changed}");
 }
 
+// One compile with an option portable mode does not map must not disable
+// the verified local plan for the rest of the graph.
+#[test]
+fn unmapped_compiles_keep_the_local_plan() {
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("mixed");
+    project(&root);
+    fs::write(
+        root.join("extra.cpp"),
+        "#include <value.h>\nint extra(){return VALUE;}\n",
+    )
+    .unwrap();
+    let script = root.join("CMakeLists.txt");
+    let text = fs::read_to_string(&script)
+        .unwrap()
+        .replace("main.cpp)", "main.cpp extra.cpp)");
+    fs::write(
+        script,
+        text + "set_source_files_properties(extra.cpp PROPERTIES COMPILE_OPTIONS -fstack-protector-strong)\n",
+    )
+    .unwrap();
+    build(&root, 5);
+    let again = build(&root, 5);
+    assert!(again.contains("local plan verified"), "{again}");
+    fs::write(root.join("fallback/value.h"), "#define VALUE 7\n").unwrap();
+    let changed = build(&root, 7);
+    assert!(!changed.contains("local plan verified"), "{changed}");
+    assert!(build(&root, 7).contains("local plan verified"));
+}
+
 #[test]
 fn generated_includes_require_fresh_preprocessing_and_identical_code() {
     check_generated("\"@CMAKE_CURRENT_SOURCE_DIR@/fallback/value.h\"");
