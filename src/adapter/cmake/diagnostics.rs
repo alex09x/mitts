@@ -9,6 +9,8 @@ use super::ninja::Edge;
 use super::portable::Roots;
 use super::{job::Shared, preprocess::Probe, state::EdgeRecord};
 
+mod include_chain;
+
 // Only replay a warning we could rebase for this exact source and object.
 // The caller still checks the local object's bytes and current GCC output.
 pub(super) fn replay(
@@ -45,6 +47,26 @@ pub(super) fn replay(
 const MARKER: &str = "@mitts-source@:";
 
 impl Roots {
+    pub(super) fn encode_output(
+        &self,
+        edge: &Edge,
+        log: &str,
+        inputs: &[(String, String)],
+    ) -> Option<String> {
+        self.encode_diagnostics(edge, log)
+            .or_else(|| include_chain::encode(self, edge, log, inputs))
+    }
+
+    pub(super) fn decode_output(
+        &self,
+        edge: &Edge,
+        log: &str,
+        inputs: &[(String, String)],
+    ) -> Option<String> {
+        self.decode_diagnostics(edge, log)
+            .or_else(|| include_chain::decode(self, edge, log, inputs))
+    }
+
     pub fn encode_diagnostics(&self, edge: &Edge, log: &str) -> Option<String> {
         if log.is_empty() {
             return Some(String::new());

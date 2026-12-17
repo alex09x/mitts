@@ -70,6 +70,33 @@ fn build_with_mode(root: &Path, result: i32, mode: Option<&str>) -> String {
 }
 
 #[test]
+#[cfg(target_arch = "x86_64")]
+fn opencv_options_reuse_only_the_same_instruction_set() {
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, simd, hit) in [
+        ("first", "-msse3", false),
+        ("second", "-msse3", true),
+        ("third", "-mavx2", false),
+    ] {
+        let root = tmp.path().join(name);
+        project(&root);
+        let lists = root.join("CMakeLists.txt");
+        let mut text = fs::read_to_string(&lists).unwrap();
+        text.push_str(&format!(
+            "target_compile_options(app PRIVATE -W -Wimplicit-fallthrough=3 \
+             -fdiagnostics-show-option -fomit-frame-pointer -ffunction-sections \
+             -fdata-sections -msse -msse2 {simd})\n"
+        ));
+        fs::write(lists, text).unwrap();
+        let log = build(&root, 5);
+        assert_eq!(log.contains("(direct portable)"), hit, "{log}");
+    }
+}
+
+#[test]
 fn local_plan_needs_no_shared_history_and_revalidates_missing_inputs() {
     if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
         return;

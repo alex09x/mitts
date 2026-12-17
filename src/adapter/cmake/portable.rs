@@ -224,7 +224,7 @@ pub fn publish(
         return None;
     }
     let key = roots.key(shared, probe, inputs, edge)?;
-    let stdout = roots.encode_diagnostics(edge, log)?;
+    let stdout = roots.encode_output(edge, log, inputs)?;
     // Keep the raw object shareable across worktrees on CoW filesystems.
     let path = shared.build_dir.join(&edge.outputs[0]);
     let before = super::hasher::Stamp::of(&path)?;
@@ -299,7 +299,7 @@ pub fn restore(
     {
         return None;
     }
-    let log = roots.decode_diagnostics(edge, &entry.stdout)?;
+    let log = roots.decode_output(edge, &entry.stdout, &discovered)?;
     let dest = dir.join(&obj.relative_path);
     shared.hasher.forget(&dest);
     packed::restore_verified(&store.cas, &obj.cas_hash, &dest)?;

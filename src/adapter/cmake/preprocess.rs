@@ -16,6 +16,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
+mod options;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Proof {
     pub(super) text: String,
@@ -94,7 +96,12 @@ pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
             | "-Wextra"
             | "-Weffc++"
             | "-Werror" => result.push(arg),
-            _ if warning_flag(&arg) || arg.starts_with("-ffile-prefix-map=") => result.push(arg),
+            _ if options::codegen(&arg)
+                || warning_flag(&arg)
+                || arg.starts_with("-ffile-prefix-map=") =>
+            {
+                result.push(arg)
+            }
             _ if &arg == source && !input => {
                 input = true;
                 result.push(arg);
