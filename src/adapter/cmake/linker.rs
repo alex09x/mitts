@@ -43,6 +43,15 @@ impl Selection {
         for &i in &plan.edges {
             let edge = &manifest.edges[i];
             let changed = match kind(i) {
+                Kind::Link if exports_dynamic(edge) => {
+                    if verbose > 0 {
+                        eprintln!(
+                            "      {}: -rdynamic keeps the project's linker",
+                            edge.outputs[0]
+                        );
+                    }
+                    continue;
+                }
                 Kind::Link => route(edge, &key).map(Some),
                 Kind::Compile if cfg!(target_arch = "x86_64") => position_independent(edge),
                 _ => continue,
@@ -120,6 +129,20 @@ fn position_independent(edge: &Edge) -> Result<Option<Edge>, &'static str> {
     let mut pic = edge.clone();
     pic.command.push_str(" -fPIC");
     Ok(Some(pic))
+}
+
+/// Mitts Link does not build an executable's dynamic symbol table, which
+/// `-rdynamic` (`-export-dynamic`) asks for. Such links keep the system linker.
+fn exports_dynamic(edge: &Edge) -> bool {
+    classify::split(&edge.command).is_some_and(|words| {
+        words.iter().any(|w| {
+            w == "-rdynamic"
+                || w.strip_prefix("-Wl,").is_some_and(|opts| {
+                    opts.split(',')
+                        .any(|o| matches!(o, "-E" | "-export-dynamic" | "--export-dynamic"))
+                })
+        })
+    })
 }
 
 /// CMake supplies startup objects and language runtimes through the configured
@@ -251,5 +274,22 @@ mod tests {
             edge.command = format!("/usr/bin/cc {flag} x.o -o app");
             assert!(route(&edge, "one").is_err());
         }
+    }
+
+    #[test]
+    fn exported_dynamic_symbols_keep_the_system_linker() {
+        let edge = |command: &str| Edge {
+            command: command.into(),
+            ..Default::default()
+        };
+        for flag in ["-rdynamic", "-Wl,-E", "-Wl,--as-needed,--export-dynamic"] {
+            assert!(exports_dynamic(&edge(&format!(
+                "/usr/bin/cc {flag} a.o -o app"
+            ))));
+        }
+        assert!(!exports_dynamic(&edge(
+            "/usr/bin/cc -Wl,--as-needed a.o -o app"
+        )));
+        assert!(!exports_dynamic(&edge("/usr/bin/cc -Ea.o -o app")));
     }
 }
