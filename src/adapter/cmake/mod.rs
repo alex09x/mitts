@@ -33,6 +33,7 @@ mod preprocess;
 mod probes;
 pub mod state;
 mod system_memo;
+mod textkey;
 pub mod toolchain;
 mod trace;
 

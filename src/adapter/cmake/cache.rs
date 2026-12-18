@@ -203,7 +203,7 @@ pub fn publish(
     discovered: &[(String, String)],
     log: &str,
     build_dir: &Path,
-) -> Result<()> {
+) -> Result<ActionCacheEntry> {
     let mut paths: Vec<&str> = edge.outputs.iter().map(String::as_str).collect();
     if !edge.depfile.is_empty() && build_dir.join(&edge.depfile).is_file() {
         paths.push(&edge.depfile);
@@ -241,7 +241,7 @@ pub fn publish(
             .ac
             .record_manifest_entry(base, discovered.to_vec(), key)?;
     }
-    Ok(())
+    Ok(entry)
 }
 
 #[cfg(unix)]

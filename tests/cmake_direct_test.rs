@@ -144,6 +144,49 @@ fn unmapped_compiles_keep_the_local_plan() {
     assert!(build(&root, 7).contains("local plan verified"));
 }
 
+// Without --portable a header edit that keeps the preprocessed code restores
+// the object stored for that code at an earlier commit.
+#[test]
+fn default_mode_finds_objects_by_preprocessed_code() {
+    if ["cmake", "g++"]
+        .iter()
+        .any(|t| Command::new(t).arg("--version").output().is_err())
+    {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("history");
+    project(&root);
+    let header = root.join("fallback/value.h");
+    let run = |value: i32| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
+            .args(["cmake", "build", "-v"])
+            .current_dir(&root)
+            .env("MITTS_CACHE_DIR", tmp.path().join("cache"))
+            .env_remove("MITTS_CMAKE_TRACE")
+            .env("CXX", "g++")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+        assert!(output.status.success(), "{log}");
+        let code = Command::new(root.join("build/app"))
+            .status()
+            .unwrap()
+            .code();
+        assert_eq!(code, Some(value), "{log}");
+        log
+    };
+    run(5);
+    fs::write(&header, "#define VALUE 9\n").unwrap();
+    run(9);
+    fs::write(&header, "#define VALUE 5\n#define UNRELATED 1\n").unwrap();
+    let restored = run(5);
+    assert!(restored.contains("main.cpp.o (cached)"), "{restored}");
+    fs::write(&header, "#define VALUE 7\n").unwrap();
+    let compiled = run(7);
+    assert!(!compiled.contains("main.cpp.o (cached)"), "{compiled}");
+}
+
 // A static library built from relative object names has the same bytes in
 // any checkout, so a second checkout restores it instead of running ar.
 #[test]

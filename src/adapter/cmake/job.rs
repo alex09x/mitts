@@ -209,6 +209,13 @@ fn cached_edge(
             return done(Outcome::Preprocessed, Some(updated), log);
         }
     }
+    if let (Some(probe), None) = (&probe, portable) {
+        let compile_us = previous.and_then(|r| r.compile_us);
+        let hit = super::textkey::restore(shared, edge, base, probe, command.clone(), compile_us);
+        if let Some(hit) = hit {
+            return done(Outcome::Restored, Some(hit.record), hit.log);
+        }
+    }
     if let Some(probe) = &probe {
         if let Some((record, log)) = super::portable::restore(shared, edge, probe, base, None) {
             if let Some(roots) = &shared.roots {
@@ -240,8 +247,13 @@ fn cached_edge(
     // The local manifest is never consulted for portable compiles. The
     // destination checkout also regenerates its own depfile on every hit.
     if let Some(store) = shared.store.filter(|_| portable.is_none()) {
-        if let Err(error) = cache::publish(store, edge, base, &key, &hashed, &log, dir) {
-            eprintln!("warning: not cached: {error:#}");
+        match cache::publish(store, edge, base, &key, &hashed, &log, dir) {
+            Ok(entry) => {
+                if let Some(probe) = &probe {
+                    super::textkey::publish(store, &entry, base, probe, dir, shared.hasher);
+                }
+            }
+            Err(error) => eprintln!("warning: not cached: {error:#}"),
         }
     }
     let mut preprocessed = probe
