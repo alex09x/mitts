@@ -334,6 +334,7 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
             }
             let full = super::resolver::NativeResolver::for_cache_dir(opt.cache_dir.as_deref())?
                 .prefer_locked(&lockfile)
+                .keep_git_revisions(&lockfile)
                 .resolve_manifest(&manifest_path, opt.offline || opt.frozen)?;
             *LOCK_FOR_THIS_BUILD.lock().unwrap() = Some(full);
             drop(manifest_scope);

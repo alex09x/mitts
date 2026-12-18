@@ -46,6 +46,8 @@ pub struct GitResolver {
     config: RegistryConfig,
     /// `(lock source, package name)` already collected; also breaks dependency cycles.
     seen: HashSet<(String, String)>,
+    /// Commits an existing lock pins, by unpinned lock source (see `with_pins`).
+    pins: HashMap<String, String>,
 }
 
 impl GitResolver {
@@ -57,7 +59,16 @@ impl GitResolver {
             store: GitSourceStore::new(root),
             config,
             seen: HashSet::new(),
+            pins: HashMap::new(),
         }
+    }
+
+    /// Commits the existing lock pins, keyed by unpinned lock source (`git+<url>?tag=<t>`):
+    /// a dependency found there resolves to its pinned commit without asking the remote,
+    /// as Cargo keeps a locked git revision (#330).
+    pub fn with_pins(mut self, pins: HashMap<String, String>) -> Self {
+        self.pins = pins;
+        self
     }
 
     /// Resolves one `git = "..."` dependency and everything it pulls in; returns the package
@@ -79,11 +90,14 @@ impl GitResolver {
             (_, _, Some(r)) => GitReference::Rev(r.clone()),
             _ => GitReference::Default,
         };
-        let precise = resolve_reference(&self.store, url, &reference, offline)?;
-        let src = GitSource {
+        let mut src = GitSource {
             url: url.to_string(),
             reference,
-            precise,
+            precise: String::new(),
+        };
+        src.precise = match self.pins.get(&src.unpinned()) {
+            Some(pinned) => pinned.clone(),
+            None => resolve_reference(&self.store, url, &src.reference, offline)?,
         };
         let checkout = self.store.ensure_checkout(&src, offline)?;
         let pkg_name = dep

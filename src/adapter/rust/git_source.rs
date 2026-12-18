@@ -124,13 +124,19 @@ impl GitSource {
 
     /// The `source` string Cargo writes for this dependency in `Cargo.lock`.
     pub fn lock_source(&self) -> String {
+        format!("{}#{}", self.unpinned(), self.precise)
+    }
+
+    /// The lock source without its commit (`git+<url>?branch=<b>`): what a manifest's git
+    /// dependency names, and the key of the commit a lock pins for it.
+    pub fn unpinned(&self) -> String {
         let query = match &self.reference {
             GitReference::Tag(t) => format!("?tag={t}"),
             GitReference::Branch(b) => format!("?branch={b}"),
             GitReference::Rev(r) => format!("?rev={r}"),
             GitReference::Default => String::new(),
         };
-        format!("git+{}{}#{}", self.url, query, self.precise)
+        format!("git+{}{}", self.url, query)
     }
 }
 
