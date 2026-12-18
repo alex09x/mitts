@@ -232,6 +232,32 @@ fn unchanged_builds_skip_the_graph_and_edits_are_seen() {
     assert!(!run(8));
 }
 
+// An object that holds this checkout's path (a data directory compiled into
+// a string) stays local, but an unchanged rebuild must still be a no-op.
+#[test]
+fn objects_naming_the_checkout_stay_up_to_date() {
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("data");
+    project(&root);
+    let script = root.join("CMakeLists.txt");
+    let text = fs::read_to_string(&script).unwrap();
+    fs::write(
+        script,
+        text + "target_compile_definitions(app PRIVATE DATA_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/fallback\")\n",
+    )
+    .unwrap();
+    let main = root.join("main.cpp");
+    let source = fs::read_to_string(&main).unwrap();
+    fs::write(&main, format!("const char* data = DATA_DIR;\n{source}")).unwrap();
+    build(&root, 5);
+    let again = build(&root, 5);
+    assert!(!again.contains("(preprocessed)"), "{again}");
+    assert!(!again.contains("main.cpp.o"), "{again}");
+}
+
 // A static library built from relative object names has the same bytes in
 // any checkout, so a second checkout restores it instead of running ar.
 #[test]

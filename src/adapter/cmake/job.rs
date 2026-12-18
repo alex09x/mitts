@@ -179,7 +179,19 @@ fn cached_edge(
         }
     }
     let matching = previous.filter(|r| r.command == command);
-    let probe = if plan.kind == Kind::Compile && shared.store.is_some() {
+    // Without --portable every key the probe could find sits under this base.
+    // An edge never built with this base anywhere cannot hit: it compiles at
+    // once and preprocesses alongside, only to store the result by its text.
+    let known = || {
+        portable.is_some()
+            || matching.is_some()
+            || shared
+                .store
+                .is_some_and(|s| s.ac.get_manifest(base).ok().flatten().is_some())
+    };
+    let wants = plan.kind == Kind::Compile && shared.store.is_some();
+    let alongside = wants && !known();
+    let probe = if wants && !alongside {
         super::preprocess::probe(edge, shared, matching)
     } else {
         None
@@ -227,7 +239,16 @@ fn cached_edge(
         }
     }
     let started = std::time::Instant::now();
-    let (ok, log) = run(shared, edge);
+    let (ok, log, probe) = if alongside {
+        std::thread::scope(|scope| {
+            let early = scope.spawn(|| super::preprocess::probe(edge, shared, None));
+            let (ok, log) = run(shared, edge);
+            (ok, log, early.join().ok().flatten())
+        })
+    } else {
+        let (ok, log) = run(shared, edge);
+        (ok, log, probe)
+    };
     let compile_us = (plan.kind == Kind::Compile).then(|| started.elapsed().as_micros() as u64);
     if !ok {
         return done(Outcome::Failed, None, log);

@@ -70,9 +70,10 @@ pub(in crate::adapter::cmake) fn remember(
         if let Some(proof) = portable::publish(shared, edge, probe, None, log, inputs) {
             return Some(proof);
         }
-        // A full trace can still justify keeping a local output, even if the
-        // compiler printed diagnostics that cannot be moved to another tree.
-        if log.is_empty() || probe.observations.is_none() {
+        // A full trace can still justify keeping a local output that cannot
+        // move to another tree: its diagnostics or its bytes name this
+        // checkout (a test data directory compiled into a string, say).
+        if probe.observations.is_none() {
             return probe.remember(dir, edge, inputs);
         }
     }
