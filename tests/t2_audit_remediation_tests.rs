@@ -454,6 +454,7 @@ debug = 1
         is_workspace: true,
         workspace_root: Some(dir.path().to_path_buf()),
         lto_bitcode_only: false,
+        is_std: false,
         ..Default::default()
     };
     let flags = compute_unit_flags_with_ws(

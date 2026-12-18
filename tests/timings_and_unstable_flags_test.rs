@@ -134,11 +134,20 @@ fn unstable_flags_are_accepted_or_named() {
     let root = temp.path();
     assert_ok(&mitts(root, &["-Zunstable-options", "build", "-q"]));
     assert_ok(&mitts(root, &["build", "-q", "-Z", "unstable-options"]));
-    let other = mitts(root, &["build", "-Z", "build-std"]);
+    // A Cargo flag Mitts does not have is named, with where rustc's own -Z flags go.
+    let other = mitts(root, &["build", "-Z", "sbom"]);
     assert!(!other.status.success());
     let stderr = String::from_utf8_lossy(&other.stderr);
     assert!(
-        stderr.contains("-Z build-std") && stderr.contains("RUSTFLAGS"),
+        stderr.contains("-Z sbom") && stderr.contains("RUSTFLAGS"),
         "{stderr}"
     );
+    // `-Z build-std` (issue 325) needs a nightly toolchain, as in Cargo.
+    let rustc = Command::new("rustc").arg("-vV").current_dir(root).output().unwrap();
+    if !String::from_utf8_lossy(&rustc.stdout).contains("-nightly") {
+        let std = mitts(root, &["build", "-Z", "build-std"]);
+        assert!(!std.status.success());
+        let stderr = String::from_utf8_lossy(&std.stderr);
+        assert!(stderr.contains("-Z build-std") && stderr.contains("nightly"), "{stderr}");
+    }
 }

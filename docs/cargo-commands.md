@@ -33,6 +33,17 @@ so a tool that calls `$CARGO` back goes through Mitts. An unknown name is Cargo'
 `no such command` error, with a suggestion for a typo. `mitts --list` prints the built-in
 commands, aliases and the `cargo-NAME` tools found.
 
+## `-Z build-std`
+
+On a nightly toolchain, `-Z build-std[=CRATES]` and `-Z build-std-features[=FEATURES]` build
+the standard library from the toolchain's `rust-src` component, as Cargo does: the same
+crates (`std` by default; `core,alloc` for `no_std`), the same features and the same rustc
+flags, with the project's profile. The standard library goes into the shared cache like any
+dependency, so a second project or worktree on the same toolchain, target and profile reuses
+it instead of compiling it again. `[unstable] build-std` and `build-std-features` in the
+Cargo configuration work too. Other `-Z` flags of Cargo are refused with an error naming the
+supported ones; rustc's `-Z` flags go through `RUSTFLAGS`.
+
 ## `rust-version`
 
 A build fails before compiling anything when a package of the build declares a

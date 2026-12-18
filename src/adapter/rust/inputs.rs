@@ -52,6 +52,7 @@ pub fn discover_clippy_config(start_dir: &Path) -> Option<PathBuf> {
 ///    root the build runs against) with `.mitts-ok`, OR
 /// 3. Official Cargo git checkout (`$CARGO_HOME/git/checkouts/...`) with `.cargo-ok`, OR
 /// 4. A Mitts git checkout (`<cache root>/git/checkouts/<repo>/<rev>/...`) with `.mitts-ok`.
+/// 5. With `-Z build-std`, a package of the toolchain's `rust-src` (see `build_std`).
 ///    Rule 2 also covers `<cache root>/sources/src-<digest>/<name>-<version>/`, the store of a
 ///    registry other than crates.io, a mirror or a vendor directory.
 pub fn is_immutable_package_dir(package_dir: &Path, is_workspace: bool) -> bool {
@@ -97,7 +98,11 @@ pub fn is_immutable_package_dir(package_dir: &Path, is_workspace: bool) -> bool 
         .join(crate::core::source_store::MITTS_OK_MARKER)
         .is_file();
 
-    in_cargo_registry || in_mitts_sources || in_cargo_git || in_mitts_git
+    in_cargo_registry
+        || in_mitts_sources
+        || in_cargo_git
+        || in_mitts_git
+        || super::build_std::is_library_package(package_dir)
 }
 
 /// Label of a manifest's test-only digest (`[dev-dependencies]`, `[[test]]`, ...).

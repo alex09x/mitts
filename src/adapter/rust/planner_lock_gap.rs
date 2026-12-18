@@ -29,15 +29,16 @@ pub(crate) fn first_missing(
     units: &[PlannedCompilationUnit],
     resolved: &[(&CargoLockPackage, bool, PathBuf, CargoToml)],
 ) -> Option<String> {
-    let mut features_of: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
+    // Keyed by package id: a git copy and a registry copy of one name and version (two
+    // `num-traits 0.2.19`) have their own features and their own lock entries.
+    let mut features_of: HashMap<&str, Vec<&str>> = HashMap::new();
     for unit in units {
-        let entry = features_of
-            .entry((unit.package_name.as_str(), unit.version.as_str()))
-            .or_default();
+        let entry = features_of.entry(unit.package_id.as_str()).or_default();
         entry.extend(unit.features.iter().map(String::as_str));
     }
     for (pkg, _, _, toml) in resolved {
-        let Some(features) = features_of.get(&(pkg.name.as_str(), pkg.version.as_str())) else {
+        let id = super::features::format_package_id(&pkg.name, &pkg.version, pkg.source.as_deref());
+        let Some(features) = features_of.get(id.as_str()) else {
             continue;
         };
         for (key, package) in active_optional(toml, features) {
@@ -89,11 +90,18 @@ mod tests {
         CargoToml::parse(text).unwrap()
     }
 
+    const GIT: &str = "git+https://example.invalid/x#abc";
+    const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+    fn id(source: &str) -> String {
+        crate::adapter::rust::features::format_package_id("testing", "1.0.0", Some(source))
+    }
+
     fn package(deps: &[&str]) -> CargoLockPackage {
         CargoLockPackage {
             name: "testing".into(),
             version: "1.0.0".into(),
-            source: Some("git+https://example.invalid/x#abc".into()),
+            source: Some(GIT.into()),
             checksum: None,
             dependencies: deps.iter().map(|d| d.to_string()).collect(),
         }
@@ -103,6 +111,7 @@ mod tests {
         PlannedCompilationUnit {
             package_name: "testing".into(),
             version: "1.0.0".into(),
+            package_id: id(GIT),
             features: features.iter().map(|f| f.to_string()).collect(),
             ..Default::default()
         }
@@ -128,6 +137,21 @@ mod tests {
         let pkg = package(&["cfg_aliases"]);
         let resolved = vec![(&pkg, false, PathBuf::new(), toml(MANIFEST))];
         assert_eq!(first_missing(&[unit(&[])], &resolved), None);
+
+        // A registry copy of the same name and version turns the dependency on and locks
+        // it; the git copy, without the feature, has nothing missing.
+        let registry = CargoLockPackage {
+            source: Some(REGISTRY.into()),
+            ..package(&["cfg_aliases", "pbjson-build 0.9.0"])
+        };
+        let git = package(&["cfg_aliases"]);
+        let mut registry_unit = unit(&["mcp", "pbjson-build"]);
+        registry_unit.package_id = id(REGISTRY);
+        let resolved = vec![
+            (&git, false, PathBuf::new(), toml(MANIFEST)),
+            (&registry, false, PathBuf::new(), toml(MANIFEST)),
+        ];
+        assert_eq!(first_missing(&[unit(&[]), registry_unit], &resolved), None);
 
         let pkg = package(&["cfg_aliases", "pbjson-build 0.9.0"]);
         let resolved = vec![(&pkg, false, PathBuf::new(), toml(MANIFEST))];

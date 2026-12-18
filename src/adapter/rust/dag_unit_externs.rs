@@ -134,6 +134,9 @@ pub(crate) fn resolve_for_platform(
     let aliases = pkg_toml.dependency_aliases();
 
     let mut extern_crates = Vec::new();
+    // `-Z build-std`: the standard library's roots reach the project's units as
+    // `--extern noprelude:<crate>` (Cargo's `attach_std_deps`), not through its manifest.
+    let mut std_externs: Vec<(String, PathBuf)> = Vec::new();
 
     let mut sorted_deps = unit.dependencies.clone();
     sorted_deps.sort_by_key(|dep_id| {
@@ -154,6 +157,13 @@ pub(crate) fn resolve_for_platform(
     });
 
     for dep_id in &sorted_deps {
+        if !unit.is_std && PlannedCompilationUnit::is_std_id(dep_id) {
+            if let Some(path) = completed.get(dep_id) {
+                let name = dep_id.rsplit(':').next().unwrap_or_default();
+                std_externs.push((format!("noprelude:{name}"), path.clone()));
+            }
+            continue;
+        }
         let fallback_id = if dep_id.ends_with(":host") {
             dep_id.strip_suffix(":host").map(|s| s.to_string())
         } else {
@@ -366,6 +376,8 @@ pub(crate) fn resolve_for_platform(
         }
     }
 
+    std_externs.sort();
+    extern_crates.extend(std_externs);
     extern_crates
 }
 

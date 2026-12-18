@@ -57,14 +57,16 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         super::key_flags::resolve_explicit_target_from_args_and_dir(&opt.extra_args, &cfg_dir)
     });
     let _ = super::cargo_config::load_cargo_config_rustflags(&cfg_dir, explicit_target.as_deref())?;
-    let _ = super::profile::resolve_unit_profile(
-        &manifest_path,
-        "",
-        true,
-        false,
-        opt.release,
-        Some(ws_root.as_path()),
-    )?;
+    if !super::build_std::planning_std() {
+        let _ = super::profile::resolve_unit_profile(
+            &manifest_path,
+            "",
+            true,
+            false,
+            opt.release,
+            Some(ws_root.as_path()),
+        )?;
+    }
 
     let members = root_toml.discover_workspace_members(project_dir)?;
     let mut workspace_manifests: HashMap<String, (PathBuf, CargoToml)> = HashMap::new();
@@ -425,12 +427,18 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
     let profile = crate::adapter::rust::profile::profile_dir(opt.release);
     manifest_scope.snapshot().verify_fresh()?;
 
-    Ok(EffectivePlanExplanation {
+    let mut explanation = EffectivePlanExplanation {
         manifest_path,
         target_directory: target_dir,
         profile,
         toolchain,
         units,
         manifest_snapshot: manifest_scope.snapshot(),
-    })
+    };
+    drop(manifest_scope);
+    // `-Z build-std`: the standard library joins the plan (planned in a scope of its own).
+    if let Some(request) = super::build_std::requested() {
+        super::build_std::extend(&mut explanation, opt, request)?;
+    }
+    Ok(explanation)
 }

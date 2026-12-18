@@ -319,6 +319,19 @@ pub(super) fn build_compiler_command_with_linker(
         let arg = format!("{}={}", dep_crate.replace('-', "_"), dep_path.display());
         cmd.args(["--extern", &arg]);
     }
+    // `-Z build-std` (Cargo): `noprelude` externs need `-Z unstable-options`; the library's
+    // own crates are built with `-Z force-unstable-if-unmarked` and `RUSTC_BOOTSTRAP=1`.
+    if inv
+        .extern_crates
+        .iter()
+        .any(|(name, _)| name.starts_with("noprelude:"))
+    {
+        cmd.args(["-Z", "unstable-options"]);
+    }
+    if inv.unit.is_std && !inv.unit.for_host {
+        cmd.args(["-Z", "force-unstable-if-unmarked"]);
+        cmd.env("RUSTC_BOOTSTRAP", "1");
+    }
     if let Some(deps) = inv.deps_dir {
         cmd.args([
             "-L",

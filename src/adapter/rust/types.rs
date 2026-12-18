@@ -104,18 +104,35 @@ pub struct PlannedCompilationUnit {
     /// thrown away (see `lto_plan`).
     #[serde(default)]
     pub lto_bitcode_only: bool,
+    /// Part of the standard library built by `-Z build-std` (see `build_std`). Its id
+    /// carries `std-` before the kind, so a crates.io package the library uses (`libc`)
+    /// never shares an id with the project's own copy of it.
+    #[serde(default)]
+    pub is_std: bool,
 }
 
 impl PlannedCompilationUnit {
     pub fn unit_id(&self) -> String {
+        let std = if self.is_std { "std-" } else { "" };
         if self.for_host {
             format!(
-                "{}::{}:{}:host",
+                "{}::{std}{}:{}:host",
                 self.package_id, self.kind, self.target_name
             )
         } else {
-            format!("{}::{}:{}", self.package_id, self.kind, self.target_name)
+            format!(
+                "{}::{std}{}:{}",
+                self.package_id, self.kind, self.target_name
+            )
         }
+    }
+
+    /// Whether `unit_id` names a unit of the standard library built by `-Z build-std`.
+    pub fn is_std_id(unit_id: &str) -> bool {
+        unit_id
+            .split("::")
+            .nth(1)
+            .is_some_and(|rest| rest.starts_with("std-"))
     }
 }
 

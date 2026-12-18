@@ -191,6 +191,7 @@ fn test_m8_compiler_test_no_dest_and_non_semver() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     let inv = RustcInvocation {

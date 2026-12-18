@@ -132,6 +132,7 @@ fn test_target_root_and_test_env_agree() {
         manifest_path: member.join("Cargo.toml"),
         workspace_root: Some(root.to_path_buf()),
         lto_bitcode_only: false,
+        is_std: false,
         ..Default::default()
     };
     for release in [false, true] {
@@ -208,6 +209,7 @@ fn test_m8_compiler_invocation_modes_and_args() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     let extra_args = vec!["-C".to_string(), "opt-level=0".to_string()];
@@ -282,6 +284,7 @@ fn test_m8_compiler_non_workspace_cap_lints() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     let inv = RustcInvocation {

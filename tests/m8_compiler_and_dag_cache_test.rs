@@ -54,6 +54,7 @@ fn test_m8_compiler_source_fallback_and_test_dest_none() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     let invocation = RustcInvocation {
@@ -106,6 +107,7 @@ fn test_m8_compiler_source_fallback_and_test_dest_none() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     let test_invocation = RustcInvocation {

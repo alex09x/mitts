@@ -230,10 +230,16 @@ impl GitResolver {
 }
 
 /// The directory of the package called `name` inside a checkout: the root package, a
-/// workspace member, or a direct subdirectory / `crates/*` entry.
+/// workspace member, or the shallowest package of that name anywhere in the tree (Cargo's
+/// `read_packages`).
 fn find_package_dir_by_name(checkout: &Path, name: &str) -> Option<PathBuf> {
     let root_manifest = checkout.join("Cargo.toml");
-    let root = CargoToml::from_file(&root_manifest).ok();
+    // A repository may have no root manifest; a failed read would count as an unknown
+    // input of the manifest snapshot.
+    let root = root_manifest
+        .is_file()
+        .then(|| CargoToml::from_file(&root_manifest).ok())
+        .flatten();
     if let Some(ref toml) = root {
         if toml.package.as_ref().is_some_and(|p| p.name == name) {
             return Some(checkout.to_path_buf());
@@ -244,25 +250,9 @@ fn find_package_dir_by_name(checkout: &Path, name: &str) -> Option<PathBuf> {
             }
         }
     }
-    let mut candidates = Vec::new();
-    for sub in std::fs::read_dir(checkout).ok()?.flatten() {
-        let p = sub.path();
-        if !p.is_dir() || sub.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
-        candidates.push(p.clone());
-        if sub.file_name() == "crates" {
-            candidates.extend(
-                std::fs::read_dir(&p)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|e| e.path()),
-            );
-        }
-    }
-    candidates.into_iter().find(|dir| {
-        CargoToml::from_file(&dir.join("Cargo.toml"))
+    // mimalloc keeps its crate in `contrib/rust`.
+    super::source_lookup::search_checkout(checkout, |m| {
+        CargoToml::from_file(m)
             .ok()
             .and_then(|t| t.package)
             .is_some_and(|p| p.name == name)
