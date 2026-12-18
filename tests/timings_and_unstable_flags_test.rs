@@ -143,11 +143,18 @@ fn unstable_flags_are_accepted_or_named() {
         "{stderr}"
     );
     // `-Z build-std` (issue 325) needs a nightly toolchain, as in Cargo.
-    let rustc = Command::new("rustc").arg("-vV").current_dir(root).output().unwrap();
+    let rustc = Command::new("rustc")
+        .arg("-vV")
+        .current_dir(root)
+        .output()
+        .unwrap();
     if !String::from_utf8_lossy(&rustc.stdout).contains("-nightly") {
         let std = mitts(root, &["build", "-Z", "build-std"]);
         assert!(!std.status.success());
         let stderr = String::from_utf8_lossy(&std.stderr);
-        assert!(stderr.contains("-Z build-std") && stderr.contains("nightly"), "{stderr}");
+        assert!(
+            stderr.contains("-Z build-std") && stderr.contains("nightly"),
+            "{stderr}"
+        );
     }
 }
