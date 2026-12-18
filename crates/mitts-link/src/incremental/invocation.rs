@@ -54,6 +54,7 @@ pub(super) fn fingerprint(options: &Options, files: &[Proof]) -> Option<[u8; 32]
         u8::from(options.interpreter.is_some()),
         u8::from(options.shared.is_some()),
         u8::from(options.reserve_section_space),
+        u8::from(options.inputs.export_dynamic),
     ]);
     field(
         &mut hasher,

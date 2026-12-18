@@ -17,6 +17,8 @@ use std::process::Command;
 
 #[path = "exception_frames.rs"]
 mod exception_frames;
+#[path = "export_dynamic.rs"]
+mod export_dynamic;
 #[path = "shared_imports.rs"]
 mod shared_imports;
 #[path = "startup_crt.rs"]
