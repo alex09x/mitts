@@ -92,7 +92,13 @@ pub fn link<'a>(
         return Err("ELF preinitialization arrays require an executable".into());
     }
     let mut startup = Startup::plan(objects, requirements, dynamic)?;
-    let exports = Exports::select(libraries, objects, requirements, shared)?;
+    let exports = Exports::select(
+        libraries,
+        objects,
+        requirements,
+        shared,
+        inputs.export_dynamic,
+    )?;
     let symbols = LinkSymbols::new(objects, libraries, requirements, shared, &exports)
         .bind_weak_at_runtime(dynamic && shared.is_none());
     let start = entry

@@ -65,7 +65,13 @@ pub fn link_target_elf(options: &Options) -> Result<Vec<u8>> {
         },
     )?;
     let libraries = &input.libraries;
-    let exports = Exports::select(libraries, objects, &input.requirements, shared)?;
+    let exports = Exports::select(
+        libraries,
+        objects,
+        &input.requirements,
+        shared,
+        plan.export_dynamic,
+    )?;
     let symbols = LinkSymbols::new(objects, libraries, &input.requirements, shared, &exports)
         .bind_weak_at_runtime(dynamic && shared.is_none());
     let mut startup = Startup::plan(objects, &input.requirements, dynamic)?;

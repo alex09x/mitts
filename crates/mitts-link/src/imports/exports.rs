@@ -50,13 +50,17 @@ impl ExportSection {
 }
 
 impl Exports {
+    /// `export_dynamic` (`-E`, `--export-dynamic`): an executable also exports every global
+    /// definition that is not hidden, as GNU ld does, so libraries it loads with `dlopen`
+    /// can bind to them. A shared library exports them anyway.
     pub fn select(
         libraries: &[Library<'_>],
         objects: &[Object<'_>],
         requirements: &SymbolRequirements<'_>,
         shared: Option<&SharedOptions>,
+        export_dynamic: bool,
     ) -> Result<Self> {
-        if libraries.is_empty() && shared.is_none() {
+        if libraries.is_empty() && shared.is_none() && !export_dynamic {
             return Ok(Self::default());
         }
         let hidden: BTreeSet<_> = objects
@@ -83,31 +87,73 @@ impl Exports {
                 }
             }
             let mut exports = Self::default();
-            for name in requirements.definition_names() {
-                if hidden.contains(name) || !shared.exports.visible(name) {
-                    continue;
-                }
-                let (oid, sid) = requirements.definition(name).expect("defined symbol");
-                let symbol = &objects[oid].symbols[sid];
-                if symbol.section != ABS {
-                    let section = &objects[oid].sections[symbol.section as usize];
-                    if !section.allocated() && section.name != b".rustc" {
-                        continue;
-                    }
-                }
-                if !matches!(symbol.kind, 0..=2 | tls::SYMBOL) || name.contains(&b'@') {
-                    return Err(format!(
-                        "unsupported shared library export {}",
-                        String::from_utf8_lossy(name)
-                    ));
-                }
-                exports.targets.insert((oid, sid));
-                if protected.contains(name) {
+            exports.add_definitions(
+                objects,
+                requirements,
+                |name| !hidden.contains(name) && shared.exports.visible(name),
+                true,
+            )?;
+            for &(oid, sid) in &exports.targets {
+                if protected.contains(objects[oid].symbols[sid].name) {
                     exports.protected.insert((oid, sid));
                 }
             }
             return Ok(exports);
         }
+        let mut exports = Self::default();
+        if export_dynamic {
+            exports.add_definitions(objects, requirements, |name| !hidden.contains(name), false)?;
+        }
+        exports.add_library_references(libraries, objects, requirements, &hidden)?;
+        Ok(exports)
+    }
+
+    /// Exports every loaded definition `wanted` accepts. A shared library also exports its
+    /// Rust metadata symbol (`.rustc`, kept for dylib consumers); an executable does not.
+    fn add_definitions(
+        &mut self,
+        objects: &[Object<'_>],
+        requirements: &SymbolRequirements<'_>,
+        wanted: impl Fn(&[u8]) -> bool,
+        shared: bool,
+    ) -> Result<()> {
+        let what = if shared {
+            "shared library"
+        } else {
+            "executable"
+        };
+        for name in requirements.definition_names() {
+            if !wanted(name) {
+                continue;
+            }
+            let (oid, sid) = requirements.definition(name).expect("defined symbol");
+            let symbol = &objects[oid].symbols[sid];
+            if symbol.section != ABS {
+                let section = &objects[oid].sections[symbol.section as usize];
+                if !section.allocated() && !(shared && section.name == b".rustc") {
+                    continue;
+                }
+            }
+            if !matches!(symbol.kind, 0..=2 | tls::SYMBOL) || name.contains(&b'@') {
+                return Err(format!(
+                    "unsupported {what} export {}",
+                    String::from_utf8_lossy(name)
+                ));
+            }
+            self.targets.insert((oid, sid));
+        }
+        Ok(())
+    }
+
+    /// Exports the executable's definitions its libraries reference or may preempt.
+    fn add_library_references(
+        &mut self,
+        libraries: &[Library<'_>],
+        objects: &[Object<'_>],
+        requirements: &SymbolRequirements<'_>,
+        hidden: &BTreeSet<&[u8]>,
+    ) -> Result<()> {
+        let exports = self;
         let default_aliases: BTreeSet<_> = requirements
             .definition_names()
             .filter_map(|name| {
@@ -116,7 +162,6 @@ impl Exports {
                     .map(|at| &name[..at])
             })
             .collect();
-        let mut exports = Self::default();
         for library in libraries {
             let references = library
                 .undefined
@@ -187,7 +232,7 @@ impl Exports {
                 }
             }
         }
-        Ok(exports)
+        Ok(())
     }
 
     pub fn is_preemptible(&self, object: usize, symbol: usize) -> bool {
