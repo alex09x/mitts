@@ -158,6 +158,11 @@ impl Probes {
 }
 
 impl Search {
+    /// The driver's library directories, in search order.
+    pub(super) fn library_dirs(&self) -> &[PathBuf] {
+        &self.dirs
+    }
+
     pub(super) fn system_only(&self) -> bool {
         let system = |p: &Path| {
             p.starts_with("/usr/lib")

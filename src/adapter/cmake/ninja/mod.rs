@@ -72,4 +72,6 @@ pub struct Manifest {
     pub pools: BTreeMap<String, usize>,
     /// The `builddir` of the top-level file, if set.
     pub builddir: Option<String>,
+    /// Every manifest file read, relative to the build directory, top first.
+    pub files: Vec<String>,
 }

@@ -48,12 +48,15 @@ pub fn load(build_dir: &Path, file: &str) -> Result<Manifest> {
     let mut manifest = Manifest::default();
     manifest.pools.insert("console".to_string(), 1);
     let mut scope = Scope::default();
+    let mut files = Vec::new();
     let mut reader = |path: &str| -> Result<String> {
         let full = build_dir.join(path);
+        files.push(path.to_string());
         std::fs::read_to_string(&full).with_context(|| format!("failed to read {}", full.display()))
     };
     let source = reader(file)?;
     parse_into(&source, file, &mut scope, &mut manifest, &mut reader, true)?;
+    manifest.files = files;
     Ok(manifest)
 }
 

@@ -35,6 +35,11 @@ impl Stamp {
         Some(Self::from_metadata(&meta))
     }
 
+    /// The stamp of whatever `path` resolves to, file or directory.
+    pub fn of_any(path: &Path) -> Option<Self> {
+        Some(Self::from_metadata(&std::fs::metadata(path).ok()?))
+    }
+
     /// A directory's own stamp, `Some(None)` when nothing exists there, and
     /// `None` for anything else, including a symlink to a directory.
     pub fn of_dir(path: &Path) -> Option<Option<Self>> {
@@ -86,6 +91,9 @@ pub struct Hasher {
     memo: Mutex<HashMap<PathBuf, Memo>>,
     pub(super) probes: super::probes::Probes,
     changed: std::sync::atomic::AtomicBool,
+    // Every file this build hashed, with the stamp and hash it saw: the
+    // content inputs of all keys, for the no-op snapshot.
+    seen: Mutex<HashMap<PathBuf, Memo>>,
 }
 
 impl Hasher {
@@ -99,10 +107,29 @@ impl Hasher {
     /// The content hash of `path`, or `None` when it is not a readable regular file.
     pub fn hash(&self, path: &Path) -> Option<String> {
         let stamp = Stamp::of(path)?;
-        if let Some(memo) = self.memo.lock().ok()?.get(path) {
-            if memo.stamp == stamp {
-                return Some(memo.hash.clone());
-            }
+        let known = self
+            .memo
+            .lock()
+            .ok()?
+            .get(path)
+            .filter(|memo| memo.stamp == stamp)
+            .map(|memo| memo.hash.clone());
+        let hash = self.hash_unmemoized(path, stamp, known)?;
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.insert(
+                path.to_path_buf(),
+                Memo {
+                    stamp,
+                    hash: hash.clone(),
+                },
+            );
+        }
+        Some(hash)
+    }
+
+    fn hash_unmemoized(&self, path: &Path, stamp: Stamp, known: Option<String>) -> Option<String> {
+        if let Some(hash) = known {
+            return Some(hash);
         }
         let hash = Sha256::digest_file(path).ok()?;
         // Re-stat after reading: a file rewritten while hashed is not memoized.
@@ -129,6 +156,11 @@ impl Hasher {
 
     pub(super) fn changed(&self) -> bool {
         self.changed.load(std::sync::atomic::Ordering::Relaxed) || self.probes.changed()
+    }
+
+    /// The files hashed so far in this build.
+    pub(super) fn seen(&self) -> HashMap<PathBuf, Memo> {
+        self.seen.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
     pub fn into_memo(self) -> HashMap<PathBuf, Memo> {

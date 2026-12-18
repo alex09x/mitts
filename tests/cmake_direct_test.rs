@@ -187,6 +187,51 @@ fn default_mode_finds_objects_by_preprocessed_code() {
     assert!(!compiled.contains("main.cpp.o (cached)"), "{compiled}");
 }
 
+// An unchanged build is answered from file stamps without reading the graph,
+// and an edit right after a build, inside the clock's racy window, is seen.
+#[test]
+fn unchanged_builds_skip_the_graph_and_edits_are_seen() {
+    if ["cmake", "g++"]
+        .iter()
+        .any(|t| Command::new(t).arg("--version").output().is_err())
+    {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("noop");
+    project(&root);
+    let run = |value: i32| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
+            .args(["cmake", "build", "-v"])
+            .current_dir(&root)
+            .env("MITTS_CACHE_DIR", tmp.path().join("cache"))
+            .env("CXX", "g++")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+        assert!(output.status.success(), "{log}");
+        let code = Command::new(root.join("build/app"))
+            .status()
+            .unwrap()
+            .code();
+        assert_eq!(code, Some(value), "{log}");
+        log.contains("no input changed")
+    };
+    assert!(!run(5));
+    assert!(run(5));
+    let header = root.join("fallback/value.h");
+    // Same size, written at once: only the content tells it apart.
+    fs::write(&header, "#define VALUE 6\n").unwrap();
+    assert!(!run(6));
+    assert!(run(6));
+    fs::write(root.join("first/value.h"), "#define VALUE 8\n").unwrap();
+    // A new header in an include directory is not tracked by Ninja either;
+    // the depfile still names the old one. Touching the source picks it up.
+    let source = root.join("main.cpp");
+    fs::write(&source, fs::read_to_string(&source).unwrap() + "\n").unwrap();
+    assert!(!run(8));
+}
+
 // A static library built from relative object names has the same bytes in
 // any checkout, so a second checkout restores it instead of running ar.
 #[test]

@@ -27,6 +27,7 @@ mod linker;
 mod local;
 pub mod ninja;
 pub mod ninja_mode;
+mod noop;
 mod packed;
 mod portable;
 mod preprocess;
@@ -86,6 +87,16 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         .context("failed to lock the build directory")?;
 
     let jobs = crate::core::jobs::limit()?;
+    if let Some(count) = noop::check(&build, options) {
+        if options.verbose > 0 {
+            eprintln!("      no input changed since the last build");
+        }
+        eprintln!(
+            "    Finished cmake build in {:.2}s (0 ran, 0 from cache, {count} up to date)",
+            started.elapsed().as_secs_f64()
+        );
+        return Ok(0);
+    }
     let mut manifest = ninja::load(&build, "build.ninja")?;
     if let Some(count) = local::check(&build, options, &manifest, jobs) {
         if options.verbose > 0 {
@@ -168,6 +179,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     state.edges.extend(report.records);
     add(&mut counts, report.counts);
     let collector = std::mem::take(&mut hasher.local);
+    let seen = hasher.seen();
     if counts.ran > 0 || counts.restored > 0 || counts.failed > 0 || hasher.changed() {
         finish(&mut state, hasher, &build)?;
         if let Some(file) = seed.filter(|_| counts.failed == 0) {
@@ -179,6 +191,12 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     }
     if counts.failed == 0 && collector.enabled {
         local::save(&build, &mut state, collector, &manifest, options);
+    }
+    let total = counts.ran + counts.restored + counts.up_to_date;
+    if counts.failed == 0 {
+        noop::save(&build, options, &manifest, &state, seen, total);
+    } else {
+        noop::discard(&build);
     }
     let status = if counts.failed > 0 {
         "Failed"
