@@ -81,7 +81,10 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
     // Path packages are followed transitively, as Cargo does, and two path packages may
     // share a name (rand_core 0.3 is a shim over rand_core 0.4), so a name maps to every
     // package found under it.
-    let path_dependencies = super::planner_paths::discover_path_dependencies(
+    let super::planner_paths::PathPackages {
+        by_name: path_dependencies,
+        member_reachable,
+    } = super::planner_paths::discover_path_dependencies(
         project_dir,
         &root_toml,
         &workspace_manifests,
@@ -96,6 +99,11 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
             .flat_map(|(n, v)| v.iter().map(move |(p, t)| (n, p, t)))
         {
             let canon_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+            // A `[patch]` path package inside the root is not a member (`cargo test -p` refuses
+            // it); `--workspace` would test it with its dev-dependencies.
+            if !member_reachable.contains(&canon_path) {
+                continue;
+            }
             if let Ok(rel) = canon_path.strip_prefix(&canon_proj) {
                 // Reached through a symlink from outside, the package is a member by where it
                 // really is: keep it under the workspace path, or its key falls back to the
