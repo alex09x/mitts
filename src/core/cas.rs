@@ -15,6 +15,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "cas_adopt.rs"]
+mod adopt;
+pub use adopt::Adopted;
+
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Content-Addressed Store (CAS) managing immutable build artifacts.

@@ -9,6 +9,7 @@
  */
 
 mod aliases;
+mod executable;
 mod inputs;
 mod keys;
 mod multi_crate_outputs;
@@ -131,26 +132,17 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
     if let Some(dest) = args.dest_binary {
         if let Some(ref bp) = args.output.primary_output {
             if bp.is_file() {
+                let roots = [args.staging_dir, ctx.target_dir];
                 let stored_bin = if let Some(root) = ws_root.as_ref() {
                     let needle = root.to_string_lossy();
                     let mut scan = path_scan::Scan::new(needle.as_bytes());
-                    let stored = ctx.cas.store_inspecting(bp, |chunk| scan.push(chunk)).ok();
+                    let stored =
+                        executable::store_and_place(ctx.cas, bp, dest, &roots, |c| scan.push(c));
                     scanned_binary = stored.as_ref().map(|_| scan.found());
                     stored
                 } else {
-                    ctx.cas.store_file(bp).ok()
+                    executable::store_and_place(ctx.cas, bp, dest, &roots, |_| {})
                 };
-                if let Some(parent) = dest.parent() {
-                    let _ = fs::create_dir_all(parent);
-                }
-                if bp != dest && fs::rename(bp, dest).is_err() {
-                    let _ = crate::core::link_intra_workspace(
-                        bp,
-                        dest,
-                        &[args.staging_dir, ctx.target_dir],
-                        true,
-                    );
-                }
                 if let Some((bin_hash, bin_size)) = stored_bin {
                     let rel = dest
                         .strip_prefix(ctx.target_dir)
