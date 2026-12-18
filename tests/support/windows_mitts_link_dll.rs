@@ -40,24 +40,6 @@ pub(super) fn check(linker: &Path, root: &Path) {
         .unwrap();
     super::success(output);
     assert!(lib.is_file());
-    let main = assemble("main", ".text\n.globl mainCRTStartup\nmainCRTStartup:\n subq $40, %rsp\n call answer\n movq __imp_counter(%rip), %rcx\n addl (%rcx), %eax\n addq $40, %rsp\n ret\n");
-    let exe = dir.join("mitts-test.exe");
-    let result = Command::new(linker)
-        .arg("--coff-x64")
-        .arg(format!("/out:{}", exe.display()))
-        .arg(&main)
-        .arg(&lib)
-        .output()
-        .unwrap();
-    super::success(result);
-    assert_eq!(
-        Command::new(&exe)
-            .current_dir(&dir)
-            .status()
-            .unwrap()
-            .code(),
-        Some(45)
-    );
     let sysroot = super::success(
         Command::new("rustc")
             .args(["--print", "sysroot"])
@@ -75,6 +57,44 @@ pub(super) fn check(linker: &Path, root: &Path) {
         .join("lib/rustlib")
         .join(host)
         .join("bin/rust-lld.exe");
+    // The program ends with ExitProcess, not a return from its entry point. A return ends
+    // only the main thread: while the loader's worker threads are still alive (they idle
+    // for about 30 s after loading sample.dll), the process waits for them and exits with
+    // their code, 0. That made this check, for every linker, fail now and then.
+    let kernel32_def = dir.join("kernel32.def");
+    fs::write(
+        &kernel32_def,
+        "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n",
+    )
+    .unwrap();
+    let kernel32 = dir.join("kernel32.lib");
+    super::success(
+        Command::new(&lld)
+            .args(["-flavor", "link", "/lib", "/machine:x64"])
+            .arg(format!("/def:{}", kernel32_def.display()))
+            .arg(format!("/out:{}", kernel32.display()))
+            .output()
+            .unwrap(),
+    );
+    let main = assemble("main", ".text\n.globl mainCRTStartup\nmainCRTStartup:\n subq $40, %rsp\n call answer\n movq __imp_counter(%rip), %rcx\n addl (%rcx), %eax\n movl %eax, %ecx\n call *__imp_ExitProcess(%rip)\n");
+    let exe = dir.join("mitts-test.exe");
+    let result = Command::new(linker)
+        .arg("--coff-x64")
+        .arg(format!("/out:{}", exe.display()))
+        .arg(&main)
+        .arg(&lib)
+        .arg(&kernel32)
+        .output()
+        .unwrap();
+    super::success(result);
+    assert_eq!(
+        Command::new(&exe)
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .code(),
+        Some(45)
+    );
     let lld_exe = dir.join("lld-test.exe");
     let result = Command::new(lld)
         .args([
@@ -87,6 +107,7 @@ pub(super) fn check(linker: &Path, root: &Path) {
         .arg(format!("/out:{}", lld_exe.display()))
         .arg(&main)
         .arg(&lib)
+        .arg(&kernel32)
         .output()
         .unwrap();
     super::success(result);
@@ -108,6 +129,7 @@ pub(super) fn check(linker: &Path, root: &Path) {
         .arg(format!("/out:{}", msvc_exe.display()))
         .arg(&main)
         .arg(&lib)
+        .arg(&kernel32)
         .output()
         .unwrap();
     super::success(result);
