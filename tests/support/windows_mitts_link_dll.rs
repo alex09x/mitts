@@ -62,7 +62,11 @@ pub(super) fn check(linker: &Path, root: &Path) {
     // for about 30 s after loading sample.dll), the process waits for them and exits with
     // their code, 0. That made this check, for every linker, fail now and then.
     let kernel32_def = dir.join("kernel32.def");
-    fs::write(&kernel32_def, "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
+    fs::write(
+        &kernel32_def,
+        "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n",
+    )
+    .unwrap();
     let kernel32 = dir.join("kernel32.lib");
     super::success(
         Command::new(&lld)
