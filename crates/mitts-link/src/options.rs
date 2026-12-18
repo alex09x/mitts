@@ -94,6 +94,7 @@ impl Options {
         let mut incremental_state = None;
         let mut incremental_history = false;
         let mut reserve_section_space = false;
+        let mut export_dynamic = false;
         while let Some(arg) = args.next() {
             if !flags {
                 inputs.push((InputName::Path(arg.into()), mode));
@@ -143,6 +144,9 @@ impl Options {
                 Some("--version-script") => {
                     export_script = Some(PathBuf::from(value(&mut args, "--version-script")?));
                 }
+                // `g++ -rdynamic` passes `-export-dynamic`; GNU ld also takes `-E`.
+                Some("-E" | "-export-dynamic" | "--export-dynamic") => export_dynamic = true,
+                Some("--no-export-dynamic" | "-no-export-dynamic") => export_dynamic = false,
                 Some("--no-undefined") => require_defined = true,
                 Some("--no-undefined-version") => require_version_definitions = true,
                 Some("-dynamic-linker" | "--dynamic-linker") => {
@@ -272,6 +276,9 @@ impl Options {
             machine,
             runtime_path: (!runtime_paths.is_empty())
                 .then(|| (new_dtags, runtime_paths.join(&b':'))),
+            // A static executable has no dynamic symbol table to export into; GNU ld
+            // ignores the option there too.
+            export_dynamic: export_dynamic && shared.is_none() && interpreter.is_some(),
             ..InputPlan::default()
         };
         for (name, mut mode) in inputs {

@@ -273,7 +273,7 @@ fn keeps_numbered_preinit_entries_before_bare_ones() {
     assert_eq!(status.code(), Some(42));
 }
 
-fn compiler_file(name: &str) -> Option<PathBuf> {
+pub(super) fn compiler_file(name: &str) -> Option<PathBuf> {
     let result = ok(Command::new("cc").arg(format!("-print-file-name={name}")));
     let path = PathBuf::from(String::from_utf8(result.stdout).ok()?.trim());
     path.is_file().then_some(path)

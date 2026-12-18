@@ -43,6 +43,8 @@ pub struct Inputs<'a> {
 #[derive(Default)]
 pub struct InputPlan {
     pub runtime_path: Option<(bool, Vec<u8>)>,
+    /// `-E` / `--export-dynamic`: a dynamic executable exports its global definitions.
+    pub export_dynamic: bool,
     pub machine: Machine,
     pub files: Vec<InputFile>,
     pub entries: Vec<InputEntry>,
