@@ -39,6 +39,7 @@ fn make_unit(pkg_dir: &Path) -> PlannedCompilationUnit {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     }
 }
 

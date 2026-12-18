@@ -18,6 +18,7 @@ pub mod build_script_keys;
 pub mod build_script_override;
 pub mod build_script_purity;
 pub mod build_script_tool_env;
+pub mod build_std;
 pub mod builder;
 pub mod cargo_config;
 pub mod cargo_config_cli;
@@ -217,6 +218,12 @@ impl RustAdapter {
             cargo_config_target_dir::load_build_target_dir(&config_start)?
                 .unwrap_or_else(|| workspace_dir.join("target"))
         };
+        // Under `-Z build-std` absolute, as Cargo resolves a relative `--target-dir` against
+        // the current directory: rustc runs in each package's directory, so a relative
+        // `-L dependency=` named nothing there and `core` was taken from the sysroot (E0460).
+        if build_std::requested().is_some() || build_std::planning_std() {
+            target_dir = std::path::absolute(&target_dir).unwrap_or(target_dir);
+        }
 
         if let Some(target) = key_flags::resolve_explicit_target(opt) {
             target_dir.push(target);

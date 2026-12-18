@@ -51,6 +51,7 @@ fn test_m8_compiler_check_and_clippy_modes() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     // 1. BuildMode::Check emits rmeta
@@ -162,6 +163,7 @@ fn test_m8_compiler_directives_and_error_handling() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     let mut envs = HashMap::new();

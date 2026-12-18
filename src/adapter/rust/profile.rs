@@ -361,7 +361,12 @@ fn load_workspace_and_config_profiles(
     active_profile: &str,
 ) -> anyhow::Result<ResolvedProfiles> {
     let config_dir = super::cargo_config::resolve_config_start_dir(ws_root);
-    let mut files = vec![ws_root.join("Cargo.toml")];
+    let mut files = Vec::new();
+    // The `library` workspace of `-Z build-std` keeps profiles Cargo ignores: std is built
+    // with the project's profiles.
+    if !super::build_std::is_library_package(ws_root) {
+        files.push(ws_root.join("Cargo.toml"));
+    }
     files.extend(super::cargo_config::discover_cargo_config_files(
         &config_dir,
     ));

@@ -197,6 +197,7 @@ description = "Demo package for MSRV check"
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     let env_ws = compute_unit_rustc_env(&unit_ws, None, None);

@@ -46,6 +46,8 @@ pub struct GitResolver {
     config: RegistryConfig,
     /// `(lock source, package name)` already collected; also breaks dependency cycles.
     seen: HashSet<(String, String)>,
+    /// Commits an existing lock pins, by unpinned lock source (see `with_pins`).
+    pins: HashMap<String, String>,
 }
 
 impl GitResolver {
@@ -57,7 +59,16 @@ impl GitResolver {
             store: GitSourceStore::new(root),
             config,
             seen: HashSet::new(),
+            pins: HashMap::new(),
         }
+    }
+
+    /// Commits the existing lock pins, keyed by unpinned lock source (`git+<url>?tag=<t>`):
+    /// a dependency found there resolves to its pinned commit without asking the remote,
+    /// as Cargo keeps a locked git revision (#330).
+    pub fn with_pins(mut self, pins: HashMap<String, String>) -> Self {
+        self.pins = pins;
+        self
     }
 
     /// Resolves one `git = "..."` dependency and everything it pulls in; returns the package
@@ -79,11 +90,14 @@ impl GitResolver {
             (_, _, Some(r)) => GitReference::Rev(r.clone()),
             _ => GitReference::Default,
         };
-        let precise = resolve_reference(&self.store, url, &reference, offline)?;
-        let src = GitSource {
+        let mut src = GitSource {
             url: url.to_string(),
             reference,
-            precise,
+            precise: String::new(),
+        };
+        src.precise = match self.pins.get(&src.unpinned()) {
+            Some(pinned) => pinned.clone(),
+            None => resolve_reference(&self.store, url, &src.reference, offline)?,
         };
         let checkout = self.store.ensure_checkout(&src, offline)?;
         let pkg_name = dep
@@ -216,10 +230,16 @@ impl GitResolver {
 }
 
 /// The directory of the package called `name` inside a checkout: the root package, a
-/// workspace member, or a direct subdirectory / `crates/*` entry.
+/// workspace member, or the shallowest package of that name anywhere in the tree (Cargo's
+/// `read_packages`).
 fn find_package_dir_by_name(checkout: &Path, name: &str) -> Option<PathBuf> {
     let root_manifest = checkout.join("Cargo.toml");
-    let root = CargoToml::from_file(&root_manifest).ok();
+    // A repository may have no root manifest; a failed read would count as an unknown
+    // input of the manifest snapshot.
+    let root = root_manifest
+        .is_file()
+        .then(|| CargoToml::from_file(&root_manifest).ok())
+        .flatten();
     if let Some(ref toml) = root {
         if toml.package.as_ref().is_some_and(|p| p.name == name) {
             return Some(checkout.to_path_buf());
@@ -230,25 +250,9 @@ fn find_package_dir_by_name(checkout: &Path, name: &str) -> Option<PathBuf> {
             }
         }
     }
-    let mut candidates = Vec::new();
-    for sub in std::fs::read_dir(checkout).ok()?.flatten() {
-        let p = sub.path();
-        if !p.is_dir() || sub.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
-        candidates.push(p.clone());
-        if sub.file_name() == "crates" {
-            candidates.extend(
-                std::fs::read_dir(&p)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|e| e.path()),
-            );
-        }
-    }
-    candidates.into_iter().find(|dir| {
-        CargoToml::from_file(&dir.join("Cargo.toml"))
+    // mimalloc keeps its crate in `contrib/rust`.
+    super::source_lookup::search_checkout(checkout, |m| {
+        CargoToml::from_file(m)
             .ok()
             .and_then(|t| t.package)
             .is_some_and(|p| p.name == name)

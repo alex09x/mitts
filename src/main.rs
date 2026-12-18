@@ -79,18 +79,32 @@ fn main() -> ExitCode {
     if let Some(jobs) = cli.command.jobs() {
         mitts::core::jobs::set_flag_limit(jobs);
     }
-    // Cargo's -Z flags select unstable Cargo features; `unstable-options` only unlocks
-    // flags, which Mitts has none of behind it. rustc's own -Z flags belong in RUSTFLAGS.
-    if let Some(flag) = cli
-        .unstable
-        .iter()
-        .find(|f| f.as_str() != "unstable-options")
-    {
-        eprintln!(
-            "error: unstable Cargo flag `-Z {flag}` is not supported by Mitts \
-             (pass rustc -Z flags through RUSTFLAGS)"
-        );
-        return ExitCode::from(101);
+    // Cargo's -Z flags select unstable Cargo features. Mitts supports `build-std`,
+    // `build-std-features` and `unstable-options`; rustc's own -Z flags belong in RUSTFLAGS.
+    match mitts::adapter::rust::build_std::parse(&cli.unstable) {
+        Ok(Some(request)) => {
+            if let Err(error) = mitts::adapter::rust::build_std::require_nightly() {
+                eprintln!("error: {error:#}");
+                return ExitCode::from(101);
+            }
+            mitts::adapter::rust::build_std::set(Some(request))
+        }
+        // `[unstable] build-std` in the Cargo configuration, as Cargo reads it.
+        Ok(None) => match mitts::adapter::rust::build_std::from_config(std::path::Path::new(".")) {
+            Ok(request) => mitts::adapter::rust::build_std::set(request),
+            Err(error) => {
+                eprintln!("error: {error:#}");
+                return ExitCode::from(101);
+            }
+        },
+        Err(flag) => {
+            eprintln!(
+                "error: unstable Cargo flag `-Z {flag}` is not supported by Mitts \
+                 (supported: build-std, build-std-features, unstable-options; \
+                 pass rustc -Z flags through RUSTFLAGS)"
+            );
+            return ExitCode::from(101);
+        }
     }
     if let Some(value) = &flags.timings {
         match mitts::core::unit_timings::parse_formats(value) {

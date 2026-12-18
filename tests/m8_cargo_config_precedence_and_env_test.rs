@@ -283,6 +283,7 @@ fn test_compiler_args_fails_closed_on_config_cli_arg() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     let inv = RustcInvocation {
