@@ -55,7 +55,7 @@ pub fn records(plan: &BuildPlan, root_dir: &Path) -> Vec<String> {
         lines.push(record(
             &package_id,
             &manifest,
-            target(target_name, &name, &action.args),
+            target(target_name, &name, &action.args, root_dir),
             profile(&action.args),
             features(&action.args),
             &executable,
@@ -130,7 +130,7 @@ fn codegen<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
 
 /// Mitts names a package's test units after the target they test: `<lib>_unit_test` for the
 /// library, `<bin>_bin_test` for a binary, the test's own name otherwise.
-fn target(unit_name: &str, package: &str, args: &[String]) -> Value {
+fn target(unit_name: &str, package: &str, args: &[String], root_dir: &Path) -> Value {
     let lib_name = package.replace('-', "_");
     let (kind, name) = if unit_name == format!("{lib_name}_unit_test") {
         ("lib", lib_name)
@@ -139,10 +139,12 @@ fn target(unit_name: &str, package: &str, args: &[String]) -> Value {
     } else {
         ("test", unit_name.to_string())
     };
+    // A member's crate root is relative to the workspace root, as rustc got it (#348);
+    // Cargo reports it absolute.
     let src_path = args
         .iter()
         .find(|a| a.ends_with(".rs"))
-        .cloned()
+        .map(|src| absolute(root_dir, Path::new(src)))
         .unwrap_or_default();
     json!({
         "kind": [kind],
@@ -205,12 +207,16 @@ mod tests {
     #[test]
     fn test_units_map_to_the_cargo_target_they_test() {
         let a = args(&["src/lib.rs", "--edition", "2024"]);
-        let lib = target("my_pkg_unit_test", "my-pkg", &a);
+        let lib = target("my_pkg_unit_test", "my-pkg", &a, Path::new("/w"));
         assert_eq!(lib["kind"][0], "lib");
         assert_eq!(lib["name"], "my_pkg");
         assert_eq!(lib["edition"], "2024");
-        assert_eq!(target("cli_bin_test", "my-pkg", &a)["kind"][0], "bin");
-        let it = target("smoke", "my-pkg", &a);
+        assert_eq!(lib["src_path"], json!(Path::new("/w").join("src/lib.rs")));
+        assert_eq!(
+            target("cli_bin_test", "my-pkg", &a, Path::new("/w"))["kind"][0],
+            "bin"
+        );
+        let it = target("smoke", "my-pkg", &a, Path::new("/w"));
         assert_eq!(
             (it["kind"][0].clone(), it["name"].clone()),
             (json!("test"), json!("smoke"))

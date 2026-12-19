@@ -20,6 +20,7 @@ pub(crate) mod crate_types;
 pub(crate) mod diagnostics;
 pub(crate) mod incremental;
 pub(crate) mod linker;
+pub(crate) mod source_path;
 mod trim_paths;
 use std::process::Command;
 
@@ -110,7 +111,13 @@ pub(super) fn build_compiler_command_with_linker(
             inv.unit.src_path.clone()
         }
     };
-    cmd.arg(&actual_src);
+    let pkg_dir = inv.unit.manifest_path.parent().unwrap_or(Path::new("."));
+    let cwd = source_path::working_dir(inv, pkg_dir);
+    cmd.arg(source_path::rustc_input(
+        &actual_src,
+        &cwd,
+        inv.unit.is_workspace,
+    ));
     cmd.args(["--edition", edition]);
 
     let is_build_script = matches!(inv.unit.kind.as_str(), "custom-build" | "build-script");
@@ -249,7 +256,6 @@ pub(super) fn build_compiler_command_with_linker(
 
     cmd.args(profile.unstable.rustc_args());
 
-    let pkg_dir = inv.unit.manifest_path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(inv.out_dir)?;
     // Cargo's `trim-paths` remaps first: Mitts' own (staging and output directories, the
     // workspace) come after and win where both match, so cached outputs stay portable.
@@ -357,19 +363,6 @@ pub(super) fn build_compiler_command_with_linker(
             cmd.args(["-L", &format!("dependency={}", meta_deps.display())]);
         }
     }
-    let cwd = if inv.unit.is_workspace {
-        find_workspace_root(&inv.unit.manifest_path)
-    } else if pkg_dir.is_dir() {
-        pkg_dir.to_path_buf()
-    } else {
-        inv.out_dir.to_path_buf()
-    };
-    let immutable_package = super::inputs::is_immutable_package_dir(pkg_dir, inv.unit.is_workspace);
-    let cwd = if immutable_package {
-        cwd
-    } else {
-        super::compiler_remap::coverage_working_dir(inv).unwrap_or(cwd)
-    };
     cmd.current_dir(&cwd);
     cmd.envs(super::unit_env::compute_unit_rustc_env_with_target(
         inv.unit,
