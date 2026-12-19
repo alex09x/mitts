@@ -87,8 +87,11 @@ fn a_build_dependency_reaches_the_build_script_only() {
     assert_eq!(lib.len(), 1, "{lib:?}");
     assert!(!lib[0].contains("helper="), "{}", lib[0]);
     let script = commands_for(&out, "build_script_build");
+    // `-v` quotes an argument holding a Windows path: `--extern 'helper=C:\…'`.
     assert!(
-        script.iter().any(|c| c.contains("--extern helper=")),
+        script
+            .iter()
+            .any(|c| c.contains("--extern helper=") || c.contains("--extern 'helper=")),
         "{script:?}"
     );
 }
