@@ -252,12 +252,14 @@ fn destination(rel: &Path, deps_dir: &Path, dest_binary: Option<&Path>) -> PathB
 }
 
 /// Stores the unit's split debug-info files and places them; returns them as cached
-/// outputs (empty when rustc left none).
+/// outputs (empty when rustc left none). `dwarf_dir`: the cache directory unpacked DWARF
+/// objects of this unit name ([`super::split_dwarf_dir`]), which gets the `.dwo` files too.
 pub(crate) fn collect(
     cas: &ContentAddressedStore,
     staging: &Path,
     deps_dir: &Path,
     dest_binary: Option<&Path>,
+    dwarf_dir: Option<&Path>,
 ) -> Result<Vec<CachedOutput>> {
     let mut outputs = Vec::new();
     for rel in staged_files(staging)? {
@@ -270,7 +272,23 @@ pub(crate) fn collect(
             executable: false,
         });
     }
+    if let Some(dir) = dwarf_dir {
+        if !super::split_dwarf_dir::place(cas, &by_name(&outputs), dir) {
+            anyhow::bail!("placing split DWARF in {}", dir.display());
+        }
+    }
     Ok(outputs)
+}
+
+/// Debug-info outputs with their paths below [`PREFIX`].
+fn by_name(files: &[CachedOutput]) -> Vec<(PathBuf, CachedOutput)> {
+    files
+        .iter()
+        .filter_map(|o| {
+            let rel = o.relative_path.strip_prefix(PREFIX).ok()?;
+            Some((rel.to_path_buf(), o.clone()))
+        })
+        .collect()
 }
 
 fn place(cas: &ContentAddressedStore, hash: &str, dest: &Path) -> Result<()> {
@@ -306,6 +324,7 @@ pub(crate) fn restore(
     files: &[CachedOutput],
     deps_dir: &Path,
     dest_binary: Option<&Path>,
+    dwarf_dir: Option<&Path>,
 ) -> bool {
     valid_entry(files)
         && files.iter().all(|o| {
@@ -315,6 +334,7 @@ pub(crate) fn restore(
                 .unwrap_or(Path::new(""));
             place(cas, &o.cas_hash, &destination(rel, deps_dir, dest_binary)).is_ok()
         })
+        && dwarf_dir.is_none_or(|dir| super::split_dwarf_dir::place(cas, &by_name(files), dir))
 }
 
 #[cfg(test)]

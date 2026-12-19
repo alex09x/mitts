@@ -367,15 +367,9 @@ pub(crate) fn remove(path: &Path) -> u64 {
     }
 }
 
+/// A target file may be a hard link to a read-only store object: only this name goes.
 fn remove_file(path: &Path) -> bool {
-    #[cfg(not(unix))]
-    if let Ok(meta) = fs::metadata(path) {
-        let mut perms = meta.permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        perms.set_readonly(false);
-        let _ = fs::set_permissions(path, perms);
-    }
-    fs::remove_file(path).is_ok()
+    crate::core::unlink::removed(path)
 }
 
 /// The bytes under `path` (a file, or a directory and everything in it).

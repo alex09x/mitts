@@ -164,16 +164,8 @@ impl<'a> CacheGc<'a> {
         // Unlinking needs no write permission on Unix, and the inode may have other names
         // (a store hardlink in a workspace target, a named artifact): its mode must not
         // change, or a linked executable would lose its execute bit.
-        let remove_readonly_file = |p: &std::path::Path| -> bool {
-            #[cfg(not(unix))]
-            if let Ok(meta) = fs::metadata(p) {
-                let mut perms = meta.permissions();
-                #[allow(clippy::permissions_set_readonly_false)]
-                perms.set_readonly(false);
-                let _ = fs::set_permissions(p, perms);
-            }
-            fs::remove_file(p).is_ok()
-        };
+        // Windows: the read-only attribute is shared the same way (see `core::unlink`).
+        let remove_readonly_file = |p: &std::path::Path| crate::core::unlink::removed(p);
         let other_names =
             |p: &std::path::Path| crate::core::file_id::of(p).is_some_and(|id| id.nlink > 1);
         // A build holding the cache keeps what it may still use (see `eviction`): objects
@@ -283,6 +275,12 @@ impl<'a> CacheGc<'a> {
                 .collect();
             let mut counted_inodes: HashSet<(u64, u64)> =
                 objects.iter().map(|o| o.ino_key).collect();
+            // Split-DWARF directories of units whose `.dwo` objects are gone.
+            crate::adapter::rust::split_dwarf_dir::prune(
+                &super::cache_root::from_cas_root(self.cas.root()),
+                &remaining_hashes,
+                now,
+            );
 
             for (artifacts_dir, path) in artifact_dirs
                 .iter()

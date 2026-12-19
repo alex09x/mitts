@@ -41,6 +41,7 @@ pub mod slow_units;
 pub mod source_store;
 pub mod target_index;
 pub mod unit_timings;
+pub mod unlink;
 pub mod verbosity;
 
 pub use action::{Action, ActionKind, ActionResult, BuildPlan, ToolchainInfo};

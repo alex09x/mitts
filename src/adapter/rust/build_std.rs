@@ -67,7 +67,12 @@ pub fn parse(flags: &[String]) -> std::result::Result<Option<BuildStd>, String> 
             None => (flag.trim(), None),
         };
         match name.replace('_', "-").as_str() {
-            "unstable-options" => {}
+            // Cargo's gates for profile settings Mitts takes without them (issue 339).
+            "unstable-options"
+            | "panic-immediate-abort"
+            | "codegen-backend"
+            | "trim-paths"
+            | "profile-rustflags" => {}
             "build-std" => {
                 build_std = Some(BuildStd {
                     crates: value.map(list).unwrap_or_default(),

@@ -206,14 +206,7 @@ fn read_entries(ac: &ActionCache) -> Vec<(PathBuf, ActionCacheEntry)> {
 }
 
 fn remove_file(path: &Path) -> bool {
-    #[cfg(not(unix))]
-    if let Ok(meta) = fs::metadata(path) {
-        let mut perms = meta.permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        perms.set_readonly(false);
-        let _ = fs::set_permissions(path, perms);
-    }
-    fs::remove_file(path).is_ok()
+    crate::core::unlink::removed(path)
 }
 
 fn unused_for(path: &Path, now: SystemTime) -> bool {

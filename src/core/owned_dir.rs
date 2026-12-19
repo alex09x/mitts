@@ -119,15 +119,9 @@ pub fn remove_owned(dir: &Path) -> bool {
             let path = entry.path();
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 let _ = fs::remove_dir_all(&path);
-            } else if fs::remove_file(&path).is_err() {
-                // A read-only store object: writable first (Windows refuses otherwise).
-                if let Ok(meta) = fs::metadata(&path) {
-                    let mut perms = meta.permissions();
-                    #[allow(clippy::permissions_set_readonly_false)]
-                    perms.set_readonly(false);
-                    let _ = fs::set_permissions(&path, perms);
-                }
-                let _ = fs::remove_file(&path);
+            } else {
+                // A read-only store object may have other names: they keep its attribute.
+                let _ = crate::core::unlink::remove_file(&path);
             }
         }
     }

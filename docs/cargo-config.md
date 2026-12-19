@@ -66,6 +66,17 @@ debug = true
 For a single run: `CARGO_PROFILE_DEV_DEBUG=true mitts build`. `release` and `bench` are
 unchanged (no debug info unless set).
 
+### `split-debuginfo = "unpacked"` on Linux
+
+With unpacked split debug info, each object records the absolute path of its `.dwo` file.
+Mitts points that path at `<cache>/split-dwarf/<unit>/` in the shared cache instead of the
+target directory, so a second worktree or checkout of the same code reuses these units, and
+a debugger still finds the `.dwo` files after the first worktree is deleted. The files are
+also placed in `<profile>/deps`, where Cargo puts them. `mitts clean` leaves the cache
+directory alone; `mitts gc` removes a unit's directory together with its objects, and a
+binary built from such a unit then loses only its debug info. `packed` and macOS work as
+before.
+
 ## Accepted and ignored
 
 Keys that only tune Cargo itself or do not apply to Mitts' layout are accepted without

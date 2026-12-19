@@ -20,6 +20,7 @@ pub(crate) mod crate_types;
 pub(crate) mod diagnostics;
 pub(crate) mod incremental;
 pub(crate) mod linker;
+mod trim_paths;
 use std::process::Command;
 
 /// Prepares and configures the `Command` for a `RustcInvocation`.
@@ -204,6 +205,9 @@ pub(super) fn build_compiler_command_with_linker(
         .filter(|_| !inv.unit.for_host && !is_proc_macro && !is_test && inv.mode != BuildMode::Test)
     {
         cmd.args(["-C", &format!("panic={p}")]);
+        if p.as_str() == "immediate-abort" {
+            cmd.args(["-Z", "unstable-options"]);
+        }
     }
     if let Some(cgu) = profile.codegen_units {
         cmd.args(["-C", &format!("codegen-units={cgu}")]);
@@ -243,8 +247,15 @@ pub(super) fn build_compiler_command_with_linker(
         cmd.args(["-C", &format!("overflow-checks={v}")]);
     }
 
+    cmd.args(profile.unstable.rustc_args());
+
     let pkg_dir = inv.unit.manifest_path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(inv.out_dir)?;
+    // Cargo's `trim-paths` remaps first: Mitts' own (staging and output directories, the
+    // workspace) come after and win where both match, so cached outputs stay portable.
+    if let Some(scope) = &profile.unstable.trim_paths {
+        trim_paths::append(&mut cmd, inv, scope, pkg_dir);
+    }
     append_path_remaps(inv, &clean_crate, &mut cmd, pkg_dir);
 
     // Toolchains before 1.80 reject `--check-cfg`; Cargo of that era did not pass it either.
@@ -444,14 +455,16 @@ pub(super) fn build_compiler_command_with_linker(
         .or_else(|| super::split_debuginfo::last_in(&target_rustflags))
         .or(profile_split);
     // Unpacked DWARF: the objects record where their `.dwo` files are. Point that at the
-    // deps directory they are placed in, as Cargo's paths do (the path is in the unit key).
-    if let (true, Some(target_dir)) = (
-        super::split_debuginfo::unpacked_dwarf(final_split.as_deref(), unit_triple),
-        inv.target_dir,
-    ) {
-        let deps = super::split_debuginfo::deps_dir(target_dir, inv.release);
-        if super::split_debuginfo::remappable(&deps) {
-            super::compiler_remap::append_aliases(&mut cmd, inv.out_dir, &deps.to_string_lossy());
+    // unit's directory in the shared cache, which no worktree owns (#321); the unit key
+    // names its root (`split_dwarf_dir`).
+    if super::split_debuginfo::unpacked_dwarf(final_split.as_deref(), unit_triple) {
+        let cache_root = inv
+            .cache_root
+            .map(Path::to_path_buf)
+            .unwrap_or_else(crate::core::cache_root::default_root);
+        let dir = super::split_dwarf_dir::unit_dir(&cache_root, inv.action_key);
+        if super::split_debuginfo::remappable(&dir) {
+            super::compiler_remap::append_aliases(&mut cmd, inv.out_dir, &dir.to_string_lossy());
         }
     }
     if incremental_dir.is_some() {

@@ -289,6 +289,7 @@ pub fn compute_unit_flags_with_ws(
     if let Some(cgu) = profile.codegen_units {
         u_flags.push(format!("CODEGEN_UNITS={cgu}"));
     }
+    u_flags.extend(profile.unstable.key_flags());
     // Incremental output is partitioned differently and carries a stable `-C metadata`;
     // keep it apart from non-incremental builds of the same unit.
     if super::compiler_args::incremental::applies(unit, &profile) {

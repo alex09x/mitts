@@ -21,10 +21,13 @@ fn main() -> ExitCode {
     if let Some(code) = mitts::adapter::rust::link_timing::run_as_linker_if_requested() {
         return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
+    // Started as `cargo` through `mitts shim`: version queries go to the real Cargo.
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if let Some(code) = mitts::cli::cargo_shim::run_if_for_real_cargo(&argv) {
+        return ExitCode::from(u8::try_from(code).unwrap_or(101));
+    }
     // `mitts +nightly build`, like `cargo +nightly build`.
-    let args = match mitts::adapter::rust::toolchain_select::split_toolchain_arg(
-        std::env::args_os().collect(),
-    ) {
+    let args = match mitts::adapter::rust::toolchain_select::split_toolchain_arg(argv) {
         Ok((toolchain, args)) => {
             if let Some(toolchain) = toolchain {
                 if let Err(error) = mitts::adapter::rust::toolchain_select::select(&toolchain) {
@@ -79,8 +82,9 @@ fn main() -> ExitCode {
     if let Some(jobs) = cli.command.jobs() {
         mitts::core::jobs::set_flag_limit(jobs);
     }
-    // Cargo's -Z flags select unstable Cargo features. Mitts supports `build-std`,
-    // `build-std-features` and `unstable-options`; rustc's own -Z flags belong in RUSTFLAGS.
+    // Cargo's -Z flags select unstable Cargo features. Mitts supports `build-std` and
+    // `build-std-features`, and takes the gates of the profile settings it supports
+    // (`build_std::parse`); rustc's own -Z flags belong in RUSTFLAGS.
     match mitts::adapter::rust::build_std::parse(&cli.unstable) {
         Ok(Some(request)) => {
             if let Err(error) = mitts::adapter::rust::build_std::require_nightly() {
@@ -100,7 +104,8 @@ fn main() -> ExitCode {
         Err(flag) => {
             eprintln!(
                 "error: unstable Cargo flag `-Z {flag}` is not supported by Mitts \
-                 (supported: build-std, build-std-features, unstable-options; \
+                 (supported: build-std, build-std-features, codegen-backend, \
+                 panic-immediate-abort, profile-rustflags, trim-paths, unstable-options; \
                  pass rustc -Z flags through RUSTFLAGS)"
             );
             return ExitCode::from(101);
@@ -138,6 +143,7 @@ fn main() -> ExitCode {
         Commands::LocateProject(ref args) => mitts::cli::project_info::handle_locate_project(args),
         Commands::Pkgid(ref args) => mitts::cli::project_info::handle_pkgid(args),
         Commands::Version(ref args) => mitts::cli::project_info::handle_version(args),
+        Commands::Shim(ref args) => mitts::cli::cargo_shim::handle_shim(args),
         Commands::GenerateLockfile(ref args) => {
             mitts::cli::lock_cmds::handle_generate_lockfile(args)
         }
