@@ -183,6 +183,7 @@ pub(super) fn settled(build: &Path) -> bool {
 }
 
 /// Record the snapshot after a successful build, or remove a stale one.
+/// True when a snapshot now stands for this build.
 pub(super) fn save(
     build: &Path,
     options: &CmakeBuildOptions,
@@ -191,24 +192,27 @@ pub(super) fn save(
     seen: HashMap<PathBuf, Memo>,
     cover: SearchCover,
     count: usize,
-) {
+) -> bool {
     discard(build);
     let path = file(build);
     if !eligible(options) {
-        return;
+        return false;
     }
     let Some(snap) = collect(build, options, manifest, state, seen, &cover, count) else {
         // Glob checks, symbolic targets or untraced compiles: the local plan
         // answers unchanged builds instead.
         let _ = std::fs::write(unavailable(build), b"");
-        return;
+        return false;
     };
-    if let Ok(bytes) = serde_json::to_vec(&snap) {
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, &path).is_err() {
-            let _ = std::fs::remove_file(tmp);
-        }
+    let Ok(bytes) = serde_json::to_vec(&snap) else {
+        return false;
+    };
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(tmp);
+        return false;
     }
+    true
 }
 
 fn collect(

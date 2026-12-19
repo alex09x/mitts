@@ -579,10 +579,15 @@ fn local_plan_needs_no_shared_history_and_revalidates_missing_inputs() {
     build(&root, 7);
     fs::write(root.join("fallback/value.h"), "#define VALUE 8\n").unwrap();
     build(&root, 10);
-    let snapshot = root.join("build/.mitts/cmake-plan.bin");
-    assert!(snapshot.is_file());
-    fs::write(snapshot, b"damaged").unwrap();
-    assert!(!build(&root, 10).contains("local plan verified"));
+    // The local plan is written only when the stamp snapshot cannot stand
+    // for the build; whichever exists, a damaged one is never trusted.
+    let plan = root.join("build/.mitts/cmake-plan.bin");
+    let stamps = root.join("build/.mitts/cmake-noop.json");
+    assert!(plan.is_file() || stamps.is_file());
+    for file in [plan, stamps].iter().filter(|f| f.is_file()) {
+        fs::write(file, b"damaged").unwrap();
+    }
+    assert!(!fast(&build(&root, 10)));
     let lists = root.join("CMakeLists.txt");
     let mut text = fs::read_to_string(&lists).unwrap();
     text.push_str("\ntarget_compile_definitions(app PRIVATE NEW_OPTION=1)\n");

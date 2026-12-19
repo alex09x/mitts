@@ -214,14 +214,16 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         state.searches = std::mem::take(&mut hasher.probes).finish();
         state.memo = hasher.into_memo();
     }
-    if counts.failed == 0 && collector.enabled {
-        local::save(&build, &mut state, collector, &manifest, options);
-    }
     let total = counts.ran + counts.restored + counts.up_to_date;
-    if counts.failed == 0 {
-        noop::save(&build, options, &manifest, &state, seen, cover, total);
+    let snapshot = if counts.failed == 0 {
+        noop::save(&build, options, &manifest, &state, seen, cover, total)
     } else {
         noop::discard(&build);
+        false
+    };
+    // The local plan answers only builds the stamp snapshot cannot.
+    if counts.failed == 0 && collector.enabled && !snapshot {
+        local::save(&build, &mut state, collector, &manifest, options);
     }
     let status = if counts.failed > 0 {
         "Failed"

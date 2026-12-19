@@ -64,26 +64,77 @@ struct Packed {
     refs: HashMap<String, Vec<u32>>,
 }
 
+// The saved shape of `State`, borrowed: an `EdgeRecord` without its depfile
+// entries, which go to the shared table. Field names and omissions match
+// `EdgeRecord` so the file reads back as one.
+#[derive(Serialize)]
+struct RecordOut<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preprocessed: Option<&'a super::preprocess::Proof>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compile_us: Option<u64>,
+    command: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<&'a str>,
+    outputs: &'a [(String, Stamp)],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_time: Option<i128>,
+}
+
+#[derive(Serialize)]
+struct PackedOut<'a> {
+    files: Vec<(&'a str, &'a str)>,
+    refs: HashMap<&'a str, Vec<u32>>,
+}
+
+#[derive(Serialize)]
+struct StateOut<'a> {
+    schema: u32,
+    edges: HashMap<&'a str, RecordOut<'a>>,
+    memo: &'a HashMap<PathBuf, Memo>,
+    searches: &'a HashMap<PathBuf, super::probes::Search>,
+    packed: PackedOut<'a>,
+}
+
 impl State {
-    fn pack(&mut self) {
-        let mut ids: HashMap<(String, String), u32> = HashMap::new();
-        let mut packed = Packed::default();
-        for (name, record) in &mut self.edges {
-            if record.discovered.is_empty() {
-                continue;
-            }
-            let refs = std::mem::take(&mut record.discovered)
-                .into_iter()
-                .map(|pair| {
-                    *ids.entry(pair).or_insert_with_key(|pair| {
-                        packed.files.push(pair.clone());
-                        (packed.files.len() - 1) as u32
+    fn borrowed(&self) -> StateOut<'_> {
+        let mut ids: HashMap<(&str, &str), u32> = HashMap::new();
+        let mut packed = PackedOut {
+            files: Vec::new(),
+            refs: HashMap::new(),
+        };
+        let mut edges = HashMap::with_capacity(self.edges.len());
+        for (name, r) in &self.edges {
+            if !r.discovered.is_empty() {
+                let refs = r
+                    .discovered
+                    .iter()
+                    .map(|(p, h)| {
+                        *ids.entry((p.as_str(), h.as_str())).or_insert_with(|| {
+                            packed.files.push((p.as_str(), h.as_str()));
+                            (packed.files.len() - 1) as u32
+                        })
                     })
-                })
-                .collect();
-            packed.refs.insert(name.clone(), refs);
+                    .collect();
+                packed.refs.insert(name.as_str(), refs);
+            }
+            let record = RecordOut {
+                preprocessed: r.preprocessed.as_ref(),
+                compile_us: r.compile_us,
+                command: &r.command,
+                key: r.key.as_deref(),
+                outputs: &r.outputs,
+                input_time: r.input_time,
+            };
+            edges.insert(name.as_str(), record);
         }
-        self.packed = packed;
+        StateOut {
+            schema: SCHEMA,
+            edges,
+            memo: &self.memo,
+            searches: &self.searches,
+            packed,
+        }
     }
 
     fn unpack(&mut self) -> Option<()> {
@@ -120,10 +171,8 @@ impl State {
         let dir = file.parent().expect("state file has a parent");
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!("cmake-state.{}.tmp", std::process::id()));
-        self.pack();
-        let bytes = serde_json::to_vec(self);
-        self.unpack();
-        std::fs::write(&tmp, bytes?)
+        let bytes = serde_json::to_vec(&self.borrowed())?;
+        std::fs::write(&tmp, bytes)
             .with_context(|| format!("failed to write {}", tmp.display()))?;
         std::fs::rename(&tmp, &file)
             .with_context(|| format!("failed to replace {}", file.display()))?;
