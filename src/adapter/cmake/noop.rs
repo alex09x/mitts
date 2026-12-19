@@ -250,6 +250,7 @@ fn collect(
     for path in read {
         files.entry(path).or_insert((false, None, false));
     }
+    let mut deps: HashSet<&str> = HashSet::new();
     for &i in &plan.edges {
         let edge = &manifest.edges[i];
         if edge.is_phony() {
@@ -279,9 +280,16 @@ fn collect(
         for input in edge.data_inputs() {
             files.entry(absolute(input)).or_insert((false, None, false));
         }
-        for (dep, _) in record.iter().flat_map(|r| &r.discovered) {
-            files.entry(absolute(dep)).or_insert((false, None, false));
-        }
+        // Hundreds of edges name the same headers: collect the names first.
+        deps.extend(
+            record
+                .iter()
+                .flat_map(|r| &r.discovered)
+                .map(|(p, _)| p.as_str()),
+        );
+    }
+    for dep in deps {
+        files.entry(absolute(dep)).or_insert((false, None, false));
     }
     for (path, memo) in seen {
         files.entry(path).or_insert((false, Some(memo.hash), true));
@@ -312,7 +320,11 @@ fn collect(
         .flat_map(|s| s.library_dirs().iter().cloned())
         .collect();
     for &i in &plan.edges {
-        if let Ok(plan) = super::classify::classify(&manifest.edges[i], build) {
+        let edge = &manifest.edges[i];
+        if classify::edge_kind(edge) != Kind::Link {
+            continue;
+        }
+        if let Ok(plan) = classify::classify(edge, build) {
             dirs.extend(plan.search_dirs);
         }
     }

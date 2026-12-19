@@ -31,7 +31,8 @@ pub(in crate::adapter::cmake) fn trusted(
     let Ok(plan) = graph::plan(manifest, &producers, targets, build) else {
         return HashSet::new();
     };
-    let absolute = |name: &str| build.join(canonicalize(name));
+    // Hundreds of edges name the same headers: resolve each name once.
+    let mut seen: HashMap<&str, bool> = HashMap::new();
     let planned: HashSet<usize> = plan.edges.iter().copied().collect();
     // An edge is dirty when one of its own files moved.
     let mut dirty: HashSet<usize> = HashSet::new();
@@ -53,7 +54,7 @@ pub(in crate::adapter::cmake) fn trusted(
             .chain(&edge.inputs)
             .chain(deps)
             .chain(clock.iter().map(|(p, _)| p))
-            .any(|name| changed.contains(&absolute(name)));
+            .any(|name| moved(&mut seen, name, build, changed));
         if touched || (record.is_none() && !edge.is_phony()) {
             dirty.insert(i);
         }
@@ -73,6 +74,17 @@ pub(in crate::adapter::cmake) fn trusted(
         .filter(|i| !dirty.contains(i))
         .filter_map(|&i| manifest.edges[i].outputs.first().cloned())
         .collect()
+}
+
+fn moved<'a>(
+    seen: &mut HashMap<&'a str, bool>,
+    name: &'a str,
+    build: &Path,
+    changed: &HashSet<PathBuf>,
+) -> bool {
+    *seen
+        .entry(name)
+        .or_insert_with(|| changed.contains(&build.join(canonicalize(name))))
 }
 
 // Producer edge -> the planned edges that read one of its outputs.
