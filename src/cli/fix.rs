@@ -167,6 +167,10 @@ pub struct FixArgs {
     /// Error format of the diagnostics left after fixing: human, short, json…
     #[arg(long, value_name = "FMT")]
     pub message_format: Option<String>,
+
+    /// Set by `mitts clippy --fix`: lint with Clippy and pass these arguments to it
+    #[arg(skip)]
+    pub clippy: Option<Vec<String>>,
 }
 
 const MAX_PASSES: usize = 4;
@@ -177,6 +181,16 @@ pub fn handle_fix(args: &FixArgs) -> i32 {
         Err(error) => {
             eprintln!("error: {error:#}");
             101
+        }
+    }
+}
+
+impl FixArgs {
+    fn command_name(&self) -> &'static str {
+        if self.clippy.is_some() {
+            "mitts clippy --fix"
+        } else {
+            "mitts fix"
         }
     }
 }
@@ -277,8 +291,9 @@ fn check_vcs(dir: &Path, args: &FixArgs) -> Result<()> {
                 return Ok(());
             }
             bail!(
-                "no VCS found for this package and `mitts fix` can potentially perform \
-                 destructive changes; if you'd like to suppress this error pass `--allow-no-vcs`"
+                "no VCS found for this package and `{}` can potentially perform \
+                 destructive changes; if you'd like to suppress this error pass `--allow-no-vcs`",
+                args.command_name()
             );
         }
     };
@@ -309,16 +324,21 @@ fn check_vcs(dir: &Path, args: &FixArgs) -> Result<()> {
         files.push_str(&format!("  * {f} (staged)\n"));
     }
     bail!(
-        "the working directory of this package has uncommitted changes, and `mitts fix` can \
+        "the working directory of this package has uncommitted changes, and `{}` can \
          potentially perform destructive changes; if you'd like to suppress this error pass \
-         `--allow-dirty`, or commit the changes to these files:\n\n{files}"
+         `--allow-dirty`, or commit the changes to these files:\n\n{files}",
+        args.command_name()
     )
 }
 
 fn run_check(args: &FixArgs, lint_flags: &[String], json: bool) -> Result<std::process::Output> {
     let exe = crate::core::process::own_executable().context("locate the mitts executable")?;
     let mut cmd = Command::new(exe);
-    cmd.arg("check");
+    cmd.arg(if args.clippy.is_some() {
+        "clippy"
+    } else {
+        "check"
+    });
     cmd.args(crate::adapter::rust::cargo_config_cli::child_args());
     if json {
         cmd.args(["--message-format", "json"]);
@@ -337,7 +357,9 @@ fn run_check(args: &FixArgs, lint_flags: &[String], json: bool) -> Result<std::p
         || !args.example.is_empty()
         || !args.test.is_empty()
         || !args.bench.is_empty();
-    if args.all_targets || !selected {
+    // `cargo fix` defaults to every target; `cargo clippy --fix`, whatever its help
+    // says, fixes the default check targets (library and binaries).
+    if args.all_targets || (!selected && args.clippy.is_none()) {
         cmd.arg("--all-targets");
     }
     for (flag, on) in [
@@ -404,6 +426,10 @@ fn run_check(args: &FixArgs, lint_flags: &[String], json: bool) -> Result<std::p
             flags.push_str(f);
         }
         cmd.env("RUSTFLAGS", flags);
+    }
+    if let Some(clippy_args) = args.clippy.as_ref().filter(|a| !a.is_empty()) {
+        cmd.arg("--");
+        cmd.args(clippy_args);
     }
     if json {
         cmd.stderr(std::process::Stdio::piped());

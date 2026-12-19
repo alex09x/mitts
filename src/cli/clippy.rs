@@ -159,15 +159,44 @@ pub struct ClippyArgs {
     #[arg(long)]
     pub keep_going: bool,
 
+    /// Run Clippy only on the given crates, without linting the dependencies (Mitts lints only the selected packages either way)
+    #[arg(long)]
+    pub no_deps: bool,
+
+    /// Automatically apply lint suggestions in the selected targets (library and binaries by default). Implies --no-deps
+    #[arg(long)]
+    pub fix: bool,
+
+    /// With --fix: fix code even if the working directory is dirty or has staged changes
+    #[arg(long, requires = "fix")]
+    pub allow_dirty: bool,
+
+    /// With --fix: fix code even if the working directory has staged changes
+    #[arg(long, requires = "fix")]
+    pub allow_staged: bool,
+
+    /// With --fix: fix code even if a VCS was not detected
+    #[arg(long, requires = "fix")]
+    pub allow_no_vcs: bool,
+
+    /// With --fix: fix in local packages even if they have errors
+    #[arg(long, requires = "fix")]
+    pub broken_code: bool,
+
     /// Additional arguments passed to clippy-driver (e.g. -D warnings)
     #[arg(last = true)]
     pub extra_args: Vec<String>,
 }
 
+mod fix;
+
 pub fn handle_clippy(args: &ClippyArgs) -> i32 {
     if let Err(error) = crate::adapter::rust::cargo_config_cli::set(&args.config) {
         eprintln!("error: {error:#}");
         return 101;
+    }
+    if args.fix {
+        return fix::run(args);
     }
 
     let mut extra_args = args.extra_args.clone();

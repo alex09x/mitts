@@ -152,7 +152,7 @@ pub fn discover_test_binaries(
     ))
 }
 
-fn is_executable_binary(path: &Path) -> bool {
+pub(super) fn is_executable_binary(path: &Path) -> bool {
     let Ok(meta) = path.metadata() else {
         return false;
     };
