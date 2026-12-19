@@ -11,13 +11,15 @@
 use super::hash::Sha256;
 
 /// The target directory named by the environment, as Cargo reads it: `CARGO_TARGET_DIR`,
-/// else `CARGO_BUILD_TARGET_DIR`; an empty value counts as unset.
+/// else `CARGO_BUILD_TARGET_DIR`; an empty value counts as unset. A relative value is
+/// resolved against the current directory, as Cargo does.
 pub fn env_target_dir() -> Option<std::path::PathBuf> {
     ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"]
         .into_iter()
         .filter_map(std::env::var_os)
         .find(|dir| !dir.is_empty())
         .map(std::path::PathBuf::from)
+        .map(|dir| std::path::absolute(&dir).unwrap_or(dir))
 }
 
 /// Collects all compiler-relevant environment variable pairs (CARGO_*, RUST_*, etc.).

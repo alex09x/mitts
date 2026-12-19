@@ -113,10 +113,12 @@ fn test_target_root_and_test_env_agree() {
         ..Default::default()
     };
     let target = RustAdapter::resolve_target_dir(&root.join("Cargo.toml"), &opt).unwrap();
+    // A relative directory is resolved against the current directory, as under Cargo.
     let expected = explicit
         .clone()
         .or_else(|| std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from))
         .unwrap_or_else(|| root.join("target"));
+    let expected = std::path::absolute(&expected).unwrap();
     assert_eq!(target, expected);
     if explicit.is_none() {
         assert!(target.join("CACHEDIR.TAG").is_file());
@@ -136,7 +138,11 @@ fn test_target_root_and_test_env_agree() {
         ..Default::default()
     };
     for release in [false, true] {
-        for target_override in [explicit.as_deref(), Some(target.as_path())] {
+        // Builds pass the resolved directory; without an override the env reads it itself.
+        for target_override in [
+            explicit.as_ref().map(|_| target.as_path()),
+            Some(target.as_path()),
+        ] {
             let compile_env =
                 compute_unit_rustc_env_with_target(&unit, None, None, target_override, release);
             let mut cmd = Command::new("unused");
