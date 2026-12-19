@@ -30,7 +30,8 @@ fn mitts(dir: &Path, cache: &Path, args: &[&str]) -> Output {
 }
 
 fn stderr(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).into_owned()
+    // Windows prints `src\lib.rs`, as Cargo does there.
+    String::from_utf8_lossy(&out.stderr).replace('\\', "/")
 }
 
 #[test]
