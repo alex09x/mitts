@@ -131,6 +131,9 @@ pub enum Commands {
     /// Show version information
     Version(project_info::VersionArgs),
 
+    /// Put a `cargo` that runs Mitts into a directory to place ahead of Cargo on PATH
+    Shim(cargo_shim::ShimArgs),
+
     /// Generate the lockfile for a package
     GenerateLockfile(lock_cmds::GenerateLockfileArgs),
 
@@ -685,6 +688,7 @@ pub mod fmt;
 pub mod future_incompat;
 pub mod handlers;
 pub mod install;
+pub mod cargo_shim;
 pub mod git_status;
 pub mod lock_cmds;
 pub mod manifest_discovery;

@@ -25,7 +25,21 @@ Cargo's do. Options every command takes: `--config`, `--color`, `-C DIR`, `-Z`,
 | `version`, `help` | | |
 
 Commands Mitts adds: `explain` (the plan and why each unit is or is not cached),
-`coverage` / `llvm-cov`, `gc` (prune the shared cache).
+`coverage` / `llvm-cov`, `gc` (prune the shared cache), `shim` (see below).
+
+## A `cargo` that runs Mitts
+
+`mitts shim` creates `cargo` (`cargo.exe` on Windows) in `$CARGO_HOME/mitts-shim`, or in
+`--dir DIR`. Put that directory ahead of Cargo on `PATH`, and scripts, editors and tools that
+run `cargo build`, `cargo test` or `cargo metadata` get Mitts without changes. On Linux and
+macOS the shim is a symbolic link to the `mitts` executable, so an upgrade takes effect at
+once; on Windows it is a hard link or a copy, so run `mitts shim` again after upgrading.
+
+`cargo --version`, `cargo -V`, `cargo -vV` and `cargo version` still answer from the real
+Cargo, because tools read them to learn the toolchain. The real Cargo is the first `cargo`
+on `PATH` that is not the shim, so the shim never starts itself. `MITTS_CARGO_SHIM=off`
+sends every command to the real Cargo. `mitts shim --remove` deletes the shim, and only
+when it is Mitts.
 
 External subcommands work as in Cargo: `mitts NAME ARGS` runs `cargo-NAME NAME ARGS` from
 `$CARGO_HOME/bin` or `PATH` (`mitts nextest run`, `mitts expand`), with `CARGO` set to Mitts,

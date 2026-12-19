@@ -21,9 +21,14 @@ fn main() -> ExitCode {
     if let Some(code) = mitts::adapter::rust::link_timing::run_as_linker_if_requested() {
         return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
+    // Started as `cargo` through `mitts shim`: version queries go to the real Cargo.
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if let Some(code) = mitts::cli::cargo_shim::run_if_for_real_cargo(&argv) {
+        return ExitCode::from(u8::try_from(code).unwrap_or(101));
+    }
     // `mitts +nightly build`, like `cargo +nightly build`.
     let args = match mitts::adapter::rust::toolchain_select::split_toolchain_arg(
-        std::env::args_os().collect(),
+        argv,
     ) {
         Ok((toolchain, args)) => {
             if let Some(toolchain) = toolchain {
@@ -140,6 +145,7 @@ fn main() -> ExitCode {
         Commands::LocateProject(ref args) => mitts::cli::project_info::handle_locate_project(args),
         Commands::Pkgid(ref args) => mitts::cli::project_info::handle_pkgid(args),
         Commands::Version(ref args) => mitts::cli::project_info::handle_version(args),
+        Commands::Shim(ref args) => mitts::cli::cargo_shim::handle_shim(args),
         Commands::GenerateLockfile(ref args) => {
             mitts::cli::lock_cmds::handle_generate_lockfile(args)
         }
