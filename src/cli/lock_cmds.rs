@@ -265,6 +265,8 @@ fn resolve_precise(
     if !offline && !args.quiet {
         status("Updating", "crates.io index");
     }
+    let _git_status =
+        (!offline && !args.quiet).then(|| super::git_status::start("Updating crates.io index"));
     let mut resolver = NativeResolver::for_cache_dir(args.cache_dir.as_deref())?;
     if let Some(keep) = keep {
         resolver = resolver.prefer_locked(keep);

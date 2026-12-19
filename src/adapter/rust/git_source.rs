@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use super::git_progress::{self, GitStep};
 use crate::core::cache_root::{self, GIT_DIR};
 use crate::core::lock::FileLock;
 use crate::core::source_store::MITTS_OK_MARKER;
@@ -143,6 +144,7 @@ impl GitSource {
 /// `git ls-remote <url> <patterns…>`: `(commit, ref name)` pairs as the server advertises
 /// them. An annotated tag's peeled entry (`refs/tags/x^{}`) is listed only when asked for.
 pub fn ls_remote(url: &str, patterns: &[&str]) -> Result<Vec<(String, String)>> {
+    let _step = git_progress::begin(GitStep::Repository(url.to_string()));
     let mut args = vec!["ls-remote", url];
     args.extend_from_slice(patterns);
     let out = run_git(None, &args)?;
@@ -259,6 +261,7 @@ impl GitSourceStore {
             fs::create_dir_all(&db)?;
             run_git(None, &["init", "--quiet", "--bare", &db.to_string_lossy()])?;
         }
+        let _step = git_progress::begin(GitStep::Repository(url.to_string()));
         run_git(
             Some(&db),
             &[
@@ -330,6 +333,7 @@ impl GitSourceStore {
             &["checkout", "--quiet", "--detach", &src.precise],
         )?;
         if staging.join(".gitmodules").is_file() {
+            let _step = git_progress::begin(GitStep::Submodules(src.url.clone()));
             run_git(
                 Some(&staging),
                 &["submodule", "update", "--init", "--recursive", "--quiet"],
@@ -366,6 +370,7 @@ fn fetch_into_db(src: &GitSource, db: &Path) -> Result<()> {
         fs::create_dir_all(db)?;
         run_git(None, &["init", "--quiet", "--bare", &db.to_string_lossy()])?;
     }
+    let _step = git_progress::begin(GitStep::Repository(src.url.clone()));
     let mut last_err = None;
     let mut attempt = |refspec: &str| -> bool {
         match run_git(Some(db), &["fetch", "--quiet", &src.url, refspec]) {

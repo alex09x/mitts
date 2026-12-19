@@ -685,6 +685,7 @@ pub mod fmt;
 pub mod future_incompat;
 pub mod handlers;
 pub mod install;
+pub mod git_status;
 pub mod lock_cmds;
 pub mod manifest_discovery;
 pub mod manifest_edit;

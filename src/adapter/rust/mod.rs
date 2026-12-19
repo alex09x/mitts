@@ -60,6 +60,7 @@ pub mod fetch_workers;
 pub mod fetcher;
 pub mod git_index;
 pub mod git_resolve;
+pub mod git_progress;
 pub mod git_source;
 pub mod http_client;
 pub mod http_routing;
