@@ -383,7 +383,7 @@ version = "0.1.0"
 edition = "2021"
 
 [profile.dev]
-trim-paths = "all"
+rpath = true
 "#,
     )
     .unwrap();
@@ -394,7 +394,7 @@ trim-paths = "all"
         .expect("Expected RustAdapterError");
     assert!(
         matches!(adapter_err, RustAdapterError::UnsupportedOption(msg)
-            if msg.contains("profile.dev.trim-paths") && msg.contains("Cargo.toml")),
+            if msg.contains("profile.dev.rpath") && msg.contains("Cargo.toml")),
         "Unexpected error: {:?}",
         adapter_err
     );

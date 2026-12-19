@@ -79,8 +79,9 @@ fn main() -> ExitCode {
     if let Some(jobs) = cli.command.jobs() {
         mitts::core::jobs::set_flag_limit(jobs);
     }
-    // Cargo's -Z flags select unstable Cargo features. Mitts supports `build-std`,
-    // `build-std-features` and `unstable-options`; rustc's own -Z flags belong in RUSTFLAGS.
+    // Cargo's -Z flags select unstable Cargo features. Mitts supports `build-std` and
+    // `build-std-features`, and takes the gates of the profile settings it supports
+    // (`build_std::parse`); rustc's own -Z flags belong in RUSTFLAGS.
     match mitts::adapter::rust::build_std::parse(&cli.unstable) {
         Ok(Some(request)) => {
             if let Err(error) = mitts::adapter::rust::build_std::require_nightly() {
@@ -100,7 +101,8 @@ fn main() -> ExitCode {
         Err(flag) => {
             eprintln!(
                 "error: unstable Cargo flag `-Z {flag}` is not supported by Mitts \
-                 (supported: build-std, build-std-features, unstable-options; \
+                 (supported: build-std, build-std-features, codegen-backend, \
+                 panic-immediate-abort, profile-rustflags, trim-paths, unstable-options; \
                  pass rustc -Z flags through RUSTFLAGS)"
             );
             return ExitCode::from(101);

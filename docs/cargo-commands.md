@@ -44,6 +44,18 @@ it instead of compiling it again. `[unstable] build-std` and `build-std-features
 Cargo configuration work too. Other `-Z` flags of Cargo are refused with an error naming the
 supported ones; rustc's `-Z` flags go through `RUSTFLAGS`.
 
+## Nightly profile settings
+
+The profile settings Cargo takes behind `cargo-features` work in `Cargo.toml` and in the
+Cargo configuration: `panic = "immediate-abort"`, `codegen-backend`, `rustflags` and
+`trim-paths` (with Cargo's remaps of the sysroot, registry, git and path sources and the
+target directory). Like the other settings, they apply to package overrides and
+`build-override` and are part of the cache key. Mitts does not ask for the
+`cargo-features` entry or the `-Z` flag that enables each one in Cargo, and accepts
+`-Z panic-immediate-abort`, `-Z codegen-backend`, `-Z profile-rustflags` and `-Z trim-paths`.
+rustc takes these flags on a nightly toolchain only. `panic = "immediate-abort"` also needs
+`-Z build-std`, so that the standard library is built with it.
+
 ## `rust-version`
 
 A build fails before compiling anything when a package of the build declares a

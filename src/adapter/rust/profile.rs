@@ -11,6 +11,7 @@
 pub mod custom;
 pub mod debuginfo;
 mod ingest;
+pub mod unstable;
 pub use custom::{custom_profile, profile_dir, profile_name, set_custom_profile};
 pub use debuginfo::DebugInfo;
 use ingest::ingest_profiles_from_toml;
@@ -42,6 +43,8 @@ pub struct UnitProfileSettings {
     /// Profile `split-debuginfo` as written (`off`, `packed`, `unpacked`); the value rustc
     /// gets also depends on the target (see `split_debuginfo::effective`).
     pub split_debuginfo: Option<String>,
+    /// `codegen-backend`, `rustflags` and `trim-paths` (nightly Cargo features).
+    pub unstable: unstable::UnstableSettings,
 }
 
 type ProfileCacheKey = (PathBuf, String, u64);
@@ -269,7 +272,10 @@ pub fn resolve_unit_profile_for(
         })
         .flatten();
 
+    let unstable = unstable::resolve(|key, env| resolve_overridable(key, env, true));
+
     Ok(UnitProfileSettings {
+        unstable,
         debuginfo,
         opt_level,
         panic,
