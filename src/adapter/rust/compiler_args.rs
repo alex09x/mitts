@@ -434,6 +434,22 @@ pub(super) fn build_compiler_command_with_linker(
     if let Some(ref split) = profile_split {
         cmd.args(["-C", &format!("split-debuginfo={split}")]);
     }
+    // A library that also builds native types (`lib` + `cdylib`) gets the unit's crate
+    // identity, as under Cargo, and the key in its file names where Cargo puts it there.
+    let native_library =
+        !native_crate_types.is_empty() && !is_bin && !is_test && !is_proc_macro && !is_check_only;
+    let native_library_suffixed = native_library
+        && crate_types::suffixed(
+            &native_crate_types,
+            crate_types::is_path_package(inv.unit),
+            unit_triple,
+        );
+    if native_library && incremental_dir.is_none() {
+        cmd.args(["-C", &meta_arg]);
+        if native_library_suffixed {
+            cmd.args(["-C", &extra_fn_arg]);
+        }
+    }
     // The linker goes before RUSTFLAGS, as Cargo's `-C linker` does, so a `-C linker` in
     // RUSTFLAGS wins over `target.<triple>.linker`.
     let passed_rustflags = linker::apply(
@@ -487,7 +503,7 @@ pub(super) fn build_compiler_command_with_linker(
             explicit_target.as_deref(),
         );
         cmd.args(["-C", &format!("metadata={stable}")]);
-        if keyed_output {
+        if keyed_output || native_library_suffixed {
             cmd.args(["-C", &format!("extra-filename=-{stable}")]);
         }
     }
