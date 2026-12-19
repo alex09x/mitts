@@ -256,6 +256,12 @@ fn objects_naming_the_checkout_stay_up_to_date() {
     let again = build(&root, 5);
     assert!(!again.contains("(preprocessed)"), "{again}");
     assert!(!again.contains("main.cpp.o"), "{again}");
+    // A fresh build directory at the same path restores it by its text.
+    fs::remove_dir_all(root.join("build")).unwrap();
+    let fresh = build(&root, 5);
+    assert!(fresh.contains("main.cpp.o (cached)"), "{fresh}");
+    let after = build(&root, 5);
+    assert!(!after.contains("main.cpp.o"), "{after}");
 }
 
 // A static library built from relative object names has the same bytes in

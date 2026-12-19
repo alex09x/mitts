@@ -23,8 +23,10 @@ use crate::core::action_cache::ActionCacheEntry;
 use crate::core::hash::Sha256;
 use std::path::Path;
 
+// The base names the build directory, so with --portable this key, like the
+// object it finds, stays in this checkout.
 fn key(base: &str, probe: &Probe) -> Option<String> {
-    (!probe.clock_only && probe.portable.is_none())
+    (!probe.clock_only)
         .then(|| Sha256::digest(format!("cmake-text-v1\n{base}\n{}", probe.text).as_bytes()))
 }
 

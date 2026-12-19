@@ -221,10 +221,20 @@ fn cached_edge(
             return done(Outcome::Preprocessed, Some(updated), log);
         }
     }
-    if let (Some(probe), None) = (&probe, portable) {
+    if let Some(probe) = &probe {
         let compile_us = previous.and_then(|r| r.compile_us);
         let hit = super::textkey::restore(shared, edge, base, probe, command.clone(), compile_us);
-        if let Some(hit) = hit {
+        if let Some(mut hit) = hit {
+            if portable.is_some() {
+                // The trace that found it also keeps it fresh locally.
+                hit.record.preprocessed = super::preprocess::clock::remember(
+                    shared,
+                    edge,
+                    probe,
+                    &hit.log,
+                    &hit.record.discovered,
+                );
+            }
             return done(Outcome::Restored, Some(hit.record), hit.log);
         }
     }
@@ -265,9 +275,10 @@ fn cached_edge(
     let Some((key, hashed)) = keyed else {
         return done(Outcome::Ran, None, log);
     };
-    // The local manifest is never consulted for portable compiles. The
-    // destination checkout also regenerates its own depfile on every hit.
-    if let Some(store) = shared.store.filter(|_| portable.is_none()) {
+    // Portable compiles never consult the header-hash manifest: a depfile
+    // cannot show a new shadowing header. Their text key, which needs the
+    // traced probe, still lets this checkout reuse objects it cannot share.
+    if let Some(store) = shared.store {
         match cache::publish(store, edge, base, &key, &hashed, &log, dir) {
             Ok(entry) => {
                 if let Some(probe) = &probe {
