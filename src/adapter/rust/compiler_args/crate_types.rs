@@ -34,9 +34,43 @@ pub(crate) fn for_unit_kind(kind: &str) -> Vec<&str> {
     types
 }
 
+/// Whether a library unit with native crate types (`types`, from [`for_unit_kind`]) names its
+/// outputs with the unit's `-C extra-filename`: a registry or git package's do, as under Cargo.
+/// Without the suffix, two builds of one such crate (its host and target variants, or two
+/// feature sets) wrote the same `lib<name>.rlib` into the dependency directory, and a
+/// dependent compiled against one met the other: E0463 "can't find crate" (`oxc_sourcemap`, a
+/// `lib` + `cdylib`). A path package's stay unsuffixed, where Mitts places them by their plain
+/// names (`target/<profile>/lib<name>.a`), and so does a WebAssembly cdylib, whose module Mitts
+/// places as `<name>.wasm`.
+pub(crate) fn suffixed(types: &[&str], path_package: bool, triple: &str) -> bool {
+    let wasm = matches!(triple.split('-').next(), Some("wasm32" | "wasm64"));
+    !path_package && !(wasm && types.contains(&"cdylib"))
+}
+
+/// Whether the package of a unit comes from a path (a workspace member or a `path`
+/// dependency), going by its Cargo package id.
+pub(crate) fn is_path_package(unit: &crate::adapter::rust::types::PlannedCompilationUnit) -> bool {
+    unit.is_workspace || unit.package_id.contains("(path+")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::for_unit_kind;
+    use super::{for_unit_kind, suffixed};
+
+    #[test]
+    fn registry_libraries_with_native_types_are_suffixed_as_under_cargo() {
+        let host = "x86_64-unknown-linux-gnu";
+        assert!(suffixed(&["rlib", "cdylib"], false, host));
+        assert!(suffixed(&["rlib", "staticlib"], false, host));
+        assert!(!suffixed(&["rlib", "staticlib"], true, host));
+        assert!(!suffixed(&["rlib", "cdylib"], true, host));
+        assert!(!suffixed(&["dylib"], true, host));
+        assert!(!suffixed(
+            &["rlib", "cdylib"],
+            false,
+            "wasm32-unknown-unknown"
+        ));
+    }
 
     #[test]
     fn lib_is_an_rlib_next_to_native_types() {
