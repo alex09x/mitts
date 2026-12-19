@@ -110,7 +110,7 @@ fn duplicate(source: &File, target: &File, rounded: u64) -> bool {
     while offset < rounded {
         let count = CHUNK.min(rounded - offset);
         let request = DuplicateExtentsData {
-            file_handle: source.as_raw_handle() as *mut c_void,
+            file_handle: source.as_raw_handle(),
             source_file_offset: offset as i64,
             target_file_offset: offset as i64,
             byte_count: count as i64,
@@ -118,7 +118,7 @@ fn duplicate(source: &File, target: &File, rounded: u64) -> bool {
         let mut returned = 0u32;
         let ok = unsafe {
             DeviceIoControl(
-                target.as_raw_handle() as *mut c_void,
+                target.as_raw_handle(),
                 FSCTL_DUPLICATE_EXTENTS_TO_FILE,
                 &request as *const DuplicateExtentsData as *const c_void,
                 std::mem::size_of::<DuplicateExtentsData>() as u32,
