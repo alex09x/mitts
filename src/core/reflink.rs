@@ -15,6 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(windows)]
+mod windows;
+
 #[cfg(target_os = "macos")]
 mod macos_sys {
     use std::os::raw::{c_char, c_int};
@@ -67,7 +70,8 @@ fn staged_tmp(dst: &Path, tag: &str) -> Result<PathBuf> {
     )))
 }
 
-/// Attempts a copy-on-write clone of `src` at `tmp_dst` (APFS `clonefile`, Linux `FICLONE`).
+/// Attempts a copy-on-write clone of `src` at `tmp_dst` (APFS `clonefile`, Linux `FICLONE`,
+/// Windows ReFS block cloning).
 /// `MITTS_NO_REFLINK=1`: the diagnostic mode that measures a real byte copy.
 fn reflink_disabled() -> bool {
     std::env::var_os("MITTS_NO_REFLINK").is_some()
@@ -115,7 +119,11 @@ fn try_reflink(src: &Path, tmp_dst: &Path) -> bool {
         }
         false
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        windows::clone_file(src, tmp_dst)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (src, tmp_dst);
         false
@@ -316,7 +324,7 @@ pub fn is_path_under_roots(path: &Path, allowed_roots: &[&Path]) -> bool {
 /// or half-created destination file, and existing files remain untouched if hardlink creation fails.
 ///
 /// If `dst` already shares the same inode on the same device as `src`, this is a no-op returning `Ok(())`.
-/// On Unix, hardlink creation is strictly gated: both `src` and `dst` must positively reside within
+/// Hardlink creation is strictly gated: both `src` and `dst` must positively reside within
 /// the provided `allowed_roots` (e.g. `target_dir` and the unit compilation `out_dir`).
 /// Any path outside allowed roots (such as CAS objects or artifacts) will fail this check and safely fall
 /// back to `reflink_or_copy`.
@@ -330,15 +338,9 @@ pub fn link_intra_workspace(
         return Ok(());
     }
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let (Ok(src_meta), Ok(dst_meta)) = (fs::symlink_metadata(src), fs::symlink_metadata(dst))
-        {
-            if src_meta.dev() == dst_meta.dev() && src_meta.ino() == dst_meta.ino() {
-                return Ok(());
-            }
-        }
+    let regular = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file());
+    if regular(src) && regular(dst) && crate::core::file_id::same_file(src, dst) {
+        return Ok(());
     }
 
     let parent = dst
@@ -355,28 +357,19 @@ pub fn link_intra_workspace(
     let counter = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp_dst = parent.join(format!(".{}.tmp_link.{}.{}", file_name, pid, counter));
 
-    // Hard links within a workspace only on unix (on Windows the read-only attribute is
-    // shared by every name of a file): elsewhere the file is copied.
-    #[cfg_attr(not(unix), allow(unused_mut))]
+    // Hard links within a workspace on every platform, as Cargo uplifts. A name's
+    // permissions (Windows: its read-only attribute) belong to all names of the file, so
+    // nothing that removes a workspace file changes them (`core::unlink`, #340).
     let mut hardlink_succeeded = false;
-    #[cfg(not(unix))]
-    let _ = allowed_roots;
-
-    #[cfg(unix)]
+    let disable_hardlinks = std::env::var_os("MITTS_NO_HARDLINK").is_some();
+    if !disable_hardlinks
+        && regular(src)
+        && is_path_under_roots(src, allowed_roots)
+        && is_path_under_roots(dst, allowed_roots)
     {
-        let disable_hardlinks = std::env::var_os("MITTS_NO_HARDLINK").is_some();
-        let src_is_regular_file = fs::symlink_metadata(src)
-            .map(|m| m.file_type().is_file())
-            .unwrap_or(false);
-        if !disable_hardlinks
-            && src_is_regular_file
-            && is_path_under_roots(src, allowed_roots)
-            && is_path_under_roots(dst, allowed_roots)
-        {
-            let _ = fs::remove_file(&tmp_dst);
-            if fs::hard_link(src, &tmp_dst).is_ok() {
-                hardlink_succeeded = true;
-            }
+        let _ = fs::remove_file(&tmp_dst);
+        if fs::hard_link(src, &tmp_dst).is_ok() {
+            hardlink_succeeded = true;
         }
     }
 
