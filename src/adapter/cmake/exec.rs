@@ -34,18 +34,71 @@ pub struct Report {
 
 type Ready = BinaryHeap<(u64, Reverse<usize>, usize)>;
 
-// Prefer measured durations. On a first build use file length to order
-// unmeasured compiles among themselves, without comparing bytes to time.
-fn priority(previous: Option<&EdgeRecord>, size: impl FnOnce() -> u64) -> u64 {
-    const MEASURED: u64 = 1 << 63;
-    match previous.and_then(|record| record.compile_us) {
-        Some(us) => MEASURED + us.min(MEASURED - 2),
-        None => size().min(MEASURED - 1),
+// Estimated time of one edge, in microseconds: a measured compile, else
+// its source length as a stand-in; fixed guesses for the other kinds.
+fn cost(shared: &Shared<'_>, index: usize) -> u64 {
+    let edge = &shared.manifest.edges[index];
+    if edge.is_phony() {
+        return 0;
     }
+    match super::classify::edge_kind(edge) {
+        super::classify::Kind::Compile => {
+            let previous = shared.previous.get(&edge.outputs[0]);
+            previous.and_then(|r| r.compile_us).unwrap_or_else(|| {
+                let size = edge
+                    .inputs
+                    .first()
+                    .and_then(|s| shared.build_dir.join(s).metadata().ok())
+                    .map_or(0, |m| m.len());
+                size.saturating_mul(40)
+            })
+        }
+        super::classify::Kind::Link => 2_000_000,
+        super::classify::Kind::Archive => 200_000,
+        _ => 300_000,
+    }
+}
+
+// The longest estimated path from each edge to the end of the plan. Starting
+// the edges with the longest remaining chain first keeps the workers busy
+// to the end; ordering by own size alone left code generators and the links
+// they unblock behind hundreds of ready compiles.
+fn critical_paths(shared: &Shared<'_>, plan: &Plan) -> HashMap<usize, u64> {
+    let mut paths: HashMap<usize, u64> = HashMap::with_capacity(plan.edges.len());
+    for &start in &plan.edges {
+        let mut stack = vec![(start, false)];
+        while let Some((edge, expanded)) = stack.pop() {
+            if paths.contains_key(&edge) {
+                continue;
+            }
+            let next = plan
+                .unblocks
+                .get(&edge)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            if expanded {
+                let tail = next.iter().filter_map(|n| paths.get(n)).max().copied();
+                paths.insert(edge, cost(shared, edge).saturating_add(tail.unwrap_or(0)));
+            } else {
+                stack.push((edge, true));
+                stack.extend(
+                    next.iter()
+                        .filter(|n| !paths.contains_key(n))
+                        .map(|&n| (n, false)),
+                );
+            }
+        }
+    }
+    paths
 }
 
 pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report {
     let manifest = shared.manifest;
+    let paths = if jobs > 1 {
+        critical_paths(shared, plan)
+    } else {
+        HashMap::new()
+    };
     let mut waiting: HashMap<usize, usize> = plan
         .edges
         .iter()
@@ -58,16 +111,8 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
             0
         } else if edge.is_phony() {
             u64::MAX
-        } else if super::classify::edge_kind(edge) == super::classify::Kind::Compile {
-            let previous = shared.previous.get(&edge.outputs[0]);
-            priority(previous, || {
-                edge.inputs
-                    .first()
-                    .and_then(|s| shared.build_dir.join(s).metadata().ok())
-                    .map_or(0, |m| m.len())
-            })
         } else {
-            0
+            paths.get(&index).copied().unwrap_or(0)
         };
         ready.push((score, Reverse(sequence), index));
         sequence += 1;
@@ -240,19 +285,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn longest_ready_compile_first_with_fifo_ties() {
-        let known = EdgeRecord {
-            compile_us: Some(10),
-            ..Default::default()
+    fn a_generator_that_unblocks_compiles_goes_before_a_free_compile() {
+        let manifest = super::super::ninja::parse_str(
+            "rule cc\n  command = cc $in -o $out\nrule gen\n  command = gen $out\n\
+             rule link\n  command = c++ $in -o $out\n\
+             build gen.inc: gen\nbuild a.o: cc a.c || gen.inc\nbuild b.o: cc b.c\n\
+             build app: link a.o b.o\n",
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let producers = super::super::graph::producers(&manifest).unwrap();
+        let plan =
+            super::super::graph::plan(&manifest, &producers, &["app".into()], dir.path()).unwrap();
+        let hasher = super::super::hasher::Hasher::default();
+        let previous = HashMap::new();
+        let none = std::collections::HashSet::new();
+        let shared = Shared {
+            roots: None,
+            linker: None,
+            manifest: &manifest,
+            producers: &producers,
+            build_dir: dir.path(),
+            store: None,
+            hasher: &hasher,
+            previous: &previous,
+            console: false,
+            trusted: &none,
         };
-        let mut queue = Ready::new();
-        for (i, bytes) in [3, 17, 17].into_iter().enumerate() {
-            queue.push((priority(None, || bytes), Reverse(i), i));
-        }
-        queue.push((priority(Some(&known), || unreachable!()), Reverse(3), 3));
-        for i in [3, 1, 2, 0] {
-            assert_eq!(queue.pop().unwrap().2, i);
-        }
+        let paths = critical_paths(&shared, &plan);
+        let at = |out: &str| paths[&producers[out]];
+        assert!(at("gen.inc") > at("b.o"));
+        assert!(at("a.o") >= at("b.o"));
+        assert!(at("app") <= at("a.o"));
     }
 
     #[test]
