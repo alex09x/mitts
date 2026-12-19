@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-const SCHEMA: u32 = 1;
+// Schema 2 stores each depfile entry once (see `Packed`); 1 is still read.
+const SCHEMA: u32 = 2;
 
 /// The last successful run of one edge, keyed by its first output.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +51,52 @@ pub struct State {
     pub memo: HashMap<PathBuf, Memo>,
     #[serde(default)]
     pub(super) searches: HashMap<PathBuf, super::probes::Search>,
+    #[serde(default)]
+    packed: Packed,
+}
+
+/// The depfile entries of all edges: a large project names the same few
+/// thousand headers, with their hashes, in hundreds of edges. The file keeps
+/// each (path, hash) pair once and every edge refers to it by number.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Packed {
+    files: Vec<(String, String)>,
+    refs: HashMap<String, Vec<u32>>,
+}
+
+impl State {
+    fn pack(&mut self) {
+        let mut ids: HashMap<(String, String), u32> = HashMap::new();
+        let mut packed = Packed::default();
+        for (name, record) in &mut self.edges {
+            if record.discovered.is_empty() {
+                continue;
+            }
+            let refs = std::mem::take(&mut record.discovered)
+                .into_iter()
+                .map(|pair| {
+                    *ids.entry(pair).or_insert_with_key(|pair| {
+                        packed.files.push(pair.clone());
+                        (packed.files.len() - 1) as u32
+                    })
+                })
+                .collect();
+            packed.refs.insert(name.clone(), refs);
+        }
+        self.packed = packed;
+    }
+
+    fn unpack(&mut self) -> Option<()> {
+        let packed = std::mem::take(&mut self.packed);
+        for (name, refs) in packed.refs {
+            let record = self.edges.get_mut(&name)?;
+            record.discovered = refs
+                .iter()
+                .map(|&i| packed.files.get(i as usize).cloned())
+                .collect::<Option<_>>()?;
+        }
+        Some(())
+    }
 }
 
 pub fn path(build_dir: &Path) -> PathBuf {
@@ -62,7 +109,8 @@ impl State {
         std::fs::read(path(build_dir))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<State>(&bytes).ok())
-            .filter(|state| state.schema == SCHEMA)
+            .filter(|state| state.schema == 1 || state.schema == SCHEMA)
+            .and_then(|mut state| state.unpack().map(|_| state))
             .unwrap_or_default()
     }
 
@@ -72,7 +120,10 @@ impl State {
         let dir = file.parent().expect("state file has a parent");
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!("cmake-state.{}.tmp", std::process::id()));
-        std::fs::write(&tmp, serde_json::to_vec(self)?)
+        self.pack();
+        let bytes = serde_json::to_vec(self);
+        self.unpack();
+        std::fs::write(&tmp, bytes?)
             .with_context(|| format!("failed to write {}", tmp.display()))?;
         std::fs::rename(&tmp, &file)
             .with_context(|| format!("failed to replace {}", file.display()))?;
@@ -115,8 +166,24 @@ mod tests {
                 ..EdgeRecord::default()
             },
         );
+        let header = ("h.h".to_string(), "abc".to_string());
+        state.edges.get_mut("a.o").unwrap().discovered = vec![header.clone()];
+        state.edges.insert(
+            "b.o".into(),
+            EdgeRecord {
+                discovered: vec![header.clone(), ("g.h".into(), "def".into())],
+                ..EdgeRecord::default()
+            },
+        );
         state.save(dir.path()).unwrap();
-        assert_eq!(State::load(dir.path()).edges["a.o"].command, "c");
+        // The state in memory keeps its depfile entries after the save.
+        assert_eq!(state.edges["a.o"].discovered, [header.clone()]);
+        let text = std::fs::read_to_string(super::path(dir.path())).unwrap();
+        assert_eq!(text.matches("h.h").count(), 1, "{text}");
+        let loaded = State::load(dir.path());
+        assert_eq!(loaded.edges["a.o"].command, "c");
+        assert_eq!(loaded.edges["a.o"].discovered, [header.clone()]);
+        assert_eq!(loaded.edges["b.o"].discovered[1].0, "g.h");
         std::fs::write(
             super::path(dir.path()),
             r#"{"schema":99,"edges":{},"memo":{}}"#,
