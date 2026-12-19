@@ -9,6 +9,7 @@
  */
 
 pub mod c;
+pub mod cmake;
 pub mod rust;
 
 pub use c::{CAdapter, CBuildOptions, CPackageManifest};

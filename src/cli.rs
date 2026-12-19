@@ -116,6 +116,9 @@ pub enum Commands {
     /// Remove generated artifacts and fast build lock for the workspace
     Clean(CleanArgs),
 
+    /// Build CMake C/C++ projects with the shared cache (experimental, Linux)
+    Cmake(cmake::CmakeArgs),
+
     /// Create a new Cargo package
     New(project_new::NewArgs),
 
@@ -301,6 +304,10 @@ impl Commands {
             Commands::Coverage(args) | Commands::LlvmCov(args) => args.jobs,
             Commands::Run(args) => args.build_args.jobs,
             Commands::Doc(args) | Commands::Rustdoc(args) => args.jobs,
+            Commands::Cmake(args) => match &args.command {
+                cmake::CmakeCommand::Build(build) => build.jobs,
+                cmake::CmakeCommand::Ninja { .. } => None,
+            },
             _ => None,
         };
         jobs.and_then(|n| usize::try_from(n).ok())
@@ -673,6 +680,7 @@ pub mod build_flags;
 pub mod build_summary;
 pub mod check;
 pub mod clippy;
+pub mod cmake;
 pub mod color;
 pub mod coverage;
 pub mod coverage_tools;
