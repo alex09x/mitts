@@ -125,7 +125,11 @@ fn cached_edge(
         .filter(|roots| plan.kind == Kind::Compile && roots.arguments(edge).is_some());
     let direct = portable.and_then(|_| super::direct::lookup(shared, edge));
     // A depfile alone cannot prove that a higher-priority header is still absent.
-    let checked = portable.is_none() || direct.is_some();
+    // A portable compile whose probe failed has no proof and will fail again:
+    // it keeps the depfile check, as without --portable, instead of rerunning.
+    let checked = portable.is_none()
+        || direct.is_some()
+        || previous.is_some_and(|r| r.command == command && r.preprocessed.is_none());
     // Up to date: same key as last time and the outputs untouched since.
     if let Some(record) = previous.filter(|r| {
         checked

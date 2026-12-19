@@ -271,6 +271,28 @@ fn objects_naming_the_checkout_stay_up_to_date() {
     assert!(!after.contains("main.cpp.o"), "{after}");
 }
 
+// A compile Mitts cannot preprocess for a proof (an assembler .incbin reads
+// a file the depfile misses) still stays up to date on an unchanged rebuild.
+#[test]
+fn unprovable_portable_compiles_do_not_rerun_every_build() {
+    if ["cmake", "g++"]
+        .iter()
+        .any(|t| Command::new(t).arg("--version").output().is_err())
+    {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("incbin");
+    project(&root);
+    let main = root.join("main.cpp");
+    let source = fs::read_to_string(&main).unwrap();
+    let asm = "__asm__(\".pushsection .rodata\\n.incbin \\\"/etc/hostname\\\"\\n.popsection\");\n";
+    fs::write(&main, format!("{asm}{source}")).unwrap();
+    build(&root, 5);
+    let again = build(&root, 5);
+    assert!(!again.contains("main.cpp.o"), "{again}");
+}
+
 // A static library built from relative object names has the same bytes in
 // any checkout, so a second checkout restores it instead of running ar.
 #[test]

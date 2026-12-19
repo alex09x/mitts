@@ -143,6 +143,16 @@ pub(super) fn arguments(edge: &Edge) -> Option<Vec<String>> {
     (compile && input && out && dep).then_some(result)
 }
 
+// An assembler `.incbin` reads a file the depfile never names. The directive
+// takes its operand after whitespace; a bare ".incbin" string (an assembler's
+// own table of directives) is ordinary data.
+fn includes_binary(text: &[u8]) -> bool {
+    memchr::memmem::find_iter(text, b".incbin").any(|at| {
+        text.get(at + 7)
+            .is_some_and(|&next| matches!(next, b' ' | b'\t'))
+    })
+}
+
 // Keep warnings in both invocations and in the ordered key. Never pass
 // driver forwarding options (-Wp,..., -Wa,... or -Wl,...) through this rule.
 fn warning_flag(arg: &str) -> bool {
@@ -221,7 +231,7 @@ pub(super) fn probe(
     if !output.status.success()
         || output.stdout.is_empty()
         || memchr::memmem::find(&output.stdout, b"pch_preprocess").is_some()
-        || memchr::memmem::find(&output.stdout, b".incbin").is_some()
+        || includes_binary(&output.stdout)
     {
         return None;
     }
@@ -371,6 +381,14 @@ mod tests {
         );
         edge.command.push_str(" -Wp,-MF,b.d");
         assert!(arguments(&edge).is_none());
+    }
+
+    #[test]
+    fn only_an_incbin_directive_with_an_operand_reads_a_file() {
+        assert!(includes_binary(b"asm(\".incbin \\\"data.bin\\\"\");"));
+        assert!(includes_binary(b"\t.incbin\t\"x\"\n"));
+        assert!(!includes_binary(b"{ \".incbin\", DK_INCBIN },"));
+        assert!(!includes_binary(b"x.incbin"));
     }
 
     #[test]
