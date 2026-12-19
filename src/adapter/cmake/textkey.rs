@@ -23,11 +23,20 @@ use crate::core::action_cache::ActionCacheEntry;
 use crate::core::hash::Sha256;
 use std::path::Path;
 
-// The base names the build directory, so with --portable this key, like the
+/// The two bases of one compile: `full` holds its inputs' content and keys
+/// the header-hash result; `text` leaves the source out, since the
+/// preprocessed text holds it, so a comment edit in the source still hits.
+pub(super) struct Bases<'a> {
+    pub full: &'a str,
+    pub text: String,
+}
+
+// The bases name the build directory, so with --portable this key, like the
 // object it finds, stays in this checkout.
-fn key(base: &str, probe: &Probe) -> Option<String> {
-    (!probe.clock_only)
-        .then(|| Sha256::digest(format!("cmake-text-v1\n{base}\n{}", probe.text).as_bytes()))
+fn key(bases: &Bases<'_>, probe: &Probe) -> Option<String> {
+    (!probe.clock_only).then(|| {
+        Sha256::digest(format!("cmake-text-v2\n{}\n{}", bases.text, probe.text).as_bytes())
+    })
 }
 
 pub(super) struct Hit {
@@ -38,13 +47,14 @@ pub(super) struct Hit {
 pub(super) fn restore(
     shared: &Shared<'_>,
     edge: &Edge,
-    base: &str,
+    bases: &Bases<'_>,
     probe: &Probe,
     command: String,
     compile_us: Option<u64>,
 ) -> Option<Hit> {
     let (store, dir, hasher) = (shared.store?, shared.build_dir, shared.hasher);
-    let text = key(base, probe)?;
+    let base = bases.full;
+    let text = key(bases, probe)?;
     let entry = store.ac.get(&text).ok()??;
     let named = |rel: &str| {
         entry
@@ -91,15 +101,15 @@ pub(super) fn restore(
 pub(super) fn publish(
     store: &Store,
     entry: &ActionCacheEntry,
-    base: &str,
+    bases: &Bases<'_>,
     probe: &Probe,
     dir: &Path,
     hasher: &Hasher,
 ) {
-    let Some(text) = key(base, probe) else {
+    let Some(text) = key(bases, probe) else {
         return;
     };
-    let Some((_, hashed)) = cache::result_key(base, &probe.paths, dir, hasher) else {
+    let Some((_, hashed)) = cache::result_key(bases.full, &probe.paths, dir, hasher) else {
         return;
     };
     if !probe.stable(dir, &hashed) {

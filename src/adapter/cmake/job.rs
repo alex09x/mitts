@@ -182,9 +182,11 @@ fn cached_edge(
     // Without --portable every key the probe could find sits under this base.
     // An edge never built with this base anywhere cannot hit: it compiles at
     // once and preprocesses alongside, only to store the result by its text.
+    // A previous build of this output, even with other include options, can
+    // have stored the same text.
     let known = || {
         portable.is_some()
-            || matching.is_some()
+            || previous.is_some()
             || shared
                 .store
                 .is_some_and(|s| s.ac.get_manifest(base).ok().flatten().is_some())
@@ -221,9 +223,15 @@ fn cached_edge(
             return done(Outcome::Preprocessed, Some(updated), log);
         }
     }
-    if let Some(probe) = &probe {
+    let bases = || {
+        Some(super::textkey::Bases {
+            full: base,
+            text: cache::text_base(edge, plan, dir, shared.hasher)?,
+        })
+    };
+    if let (Some(probe), Some(bases)) = (&probe, probe.as_ref().and_then(|_| bases())) {
         let compile_us = previous.and_then(|r| r.compile_us);
-        let hit = super::textkey::restore(shared, edge, base, probe, command.clone(), compile_us);
+        let hit = super::textkey::restore(shared, edge, &bases, probe, command.clone(), compile_us);
         if let Some(mut hit) = hit {
             if portable.is_some() {
                 // The trace that found it also keeps it fresh locally.
@@ -281,8 +289,8 @@ fn cached_edge(
     if let Some(store) = shared.store {
         match cache::publish(store, edge, base, &key, &hashed, &log, dir) {
             Ok(entry) => {
-                if let Some(probe) = &probe {
-                    super::textkey::publish(store, &entry, base, probe, dir, shared.hasher);
+                if let (Some(probe), Some(bases)) = (&probe, bases()) {
+                    super::textkey::publish(store, &entry, &bases, probe, dir, shared.hasher);
                 }
             }
             Err(error) => eprintln!("warning: not cached: {error:#}"),

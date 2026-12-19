@@ -185,6 +185,13 @@ fn default_mode_finds_objects_by_preprocessed_code() {
     fs::write(&header, "#define VALUE 7\n").unwrap();
     let compiled = run(7);
     assert!(!compiled.contains("main.cpp.o (cached)"), "{compiled}");
+    // A comment in the source itself keeps the preprocessed code too.
+    fs::write(&header, "#define VALUE 5\n").unwrap();
+    let main = root.join("main.cpp");
+    let source = fs::read_to_string(&main).unwrap();
+    fs::write(&main, source.replacen('\n', " // note\n", 1)).unwrap();
+    let commented = run(5);
+    assert!(commented.contains("main.cpp.o (cached)"), "{commented}");
 }
 
 // An unchanged build is answered from file stamps without reading the graph,

@@ -38,13 +38,42 @@ pub fn base_key(
     build_dir: &Path,
     hasher: &Hasher,
 ) -> Option<String> {
+    base_payload(edge, plan, build_dir, hasher, true)
+}
+
+/// The base key without the content of the edge's inputs, for keys that also
+/// hold the preprocessed text: that text already contains the source.
+pub fn text_base(
+    edge: &Edge,
+    plan: &Cacheable,
+    build_dir: &Path,
+    hasher: &Hasher,
+) -> Option<String> {
+    base_payload(edge, plan, build_dir, hasher, false)
+}
+
+fn base_payload(
+    edge: &Edge,
+    plan: &Cacheable,
+    build_dir: &Path,
+    hasher: &Hasher,
+    inputs: bool,
+) -> Option<String> {
     let cwd = if plan.portable {
         std::borrow::Cow::Borrowed("/mitts/build")
     } else {
         build_dir.to_string_lossy()
     };
     let mut payload = format!("{SCHEMA}\nkind {:?}\ncwd {cwd}\n", plan.kind);
-    payload.push_str(&format!("command {}\n", edge.command));
+    let command = if inputs {
+        None
+    } else {
+        without_preprocessor_options(&edge.command)
+    };
+    payload.push_str(&format!(
+        "command {}\n",
+        command.as_deref().unwrap_or(&edge.command)
+    ));
     if !edge.rspfile.is_empty() {
         payload.push_str(&format!("rsp {}\n{}\n", edge.rspfile, edge.rspfile_content));
     }
@@ -71,7 +100,10 @@ pub fn base_key(
         }
     }
     payload.push_str(&toolchain::environment());
-    for input in edge.data_inputs() {
+    if !inputs {
+        payload.push_str("inputs by text\n");
+    }
+    for input in edge.data_inputs().iter().filter(|_| inputs) {
         payload.push_str(&format!(
             "in {input} {}\n",
             hasher.hash(&build_dir.join(input))?
@@ -82,6 +114,31 @@ pub fn base_key(
         payload.push_str(&format!("file {file} {}\n", hasher.hash(&path)?));
     }
     Some(Sha256::digest(payload.as_bytes()))
+}
+
+/// A compile command without the options that only steer the preprocessor
+/// (`-I`, `-isystem`, `-iquote`, `-idirafter`, `-D`, `-U`): their effect is in
+/// the preprocessed text and its line markers, and GCC leaves them out of the
+/// debug producer string. As ccache's preprocessor mode, for the text key only.
+fn without_preprocessor_options(command: &str) -> Option<String> {
+    const SPLIT: [&str; 6] = ["-I", "-isystem", "-iquote", "-idirafter", "-D", "-U"];
+    let words = super::classify::split(command)?;
+    if words.iter().any(|w| w == "&&" || w == ";" || w == "|") {
+        return None;
+    }
+    let mut kept = Vec::with_capacity(words.len());
+    let mut skip = false;
+    for word in words {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        if SPLIT.contains(&word.as_str()) {
+            skip = true;
+        } else if !SPLIT.iter().any(|p| word.starts_with(p)) {
+            kept.push(super::ninja::shell_escape(&word));
+        }
+    }
+    Some(kept.join(" "))
 }
 
 fn locate(file: &str, build_dir: &Path, search_dirs: &[PathBuf]) -> Option<PathBuf> {
@@ -255,4 +312,20 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn is_executable(_path: &Path) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_preprocessor_options;
+
+    #[test]
+    fn text_keys_leave_out_only_preprocessor_options() {
+        let command = "/usr/bin/c++ -DA=1 -I /x -I/y/include -isystem /s -iquote q -U B \
+                       -include pre.h -O2 -g -std=c++17 -o a.o -c /src/a.cpp";
+        assert_eq!(
+            without_preprocessor_options(command).unwrap(),
+            "/usr/bin/c++ -include pre.h -O2 -g -std=c++17 -o a.o -c /src/a.cpp"
+        );
+        assert!(without_preprocessor_options("cc -c a.c && touch b").is_none());
+    }
 }
