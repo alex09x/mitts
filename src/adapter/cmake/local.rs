@@ -29,6 +29,10 @@ pub(super) struct SearchCover {
     pub tools: Vec<(String, Stamp)>,
     /// Set when a searched directory was too recent to record.
     pub racy: std::cell::Cell<bool>,
+    /// Edges this build trusted from the previous snapshot without a check,
+    /// and that snapshot's searched directories, which still cover them.
+    pub trusted: HashSet<String>,
+    pub carried: Vec<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -343,6 +347,7 @@ pub(super) fn check(
         hasher: &hasher,
         previous: &HashMap::new(),
         console: false,
+        trusted: &HashSet::new(),
     };
     // Header checks and command/tool identity checks are independent.
     // Nothing can execute until both agree on the complete requested plan.

@@ -43,6 +43,7 @@ use crate::core::cache_root;
 use crate::core::cas::ContentAddressedStore;
 use crate::core::lock::FileLock;
 use anyhow::{bail, Context, Result};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -87,19 +88,23 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         .context("failed to lock the build directory")?;
 
     let jobs = crate::core::jobs::limit()?;
-    if let Some(count) = noop::check(&build, options) {
-        if options.verbose > 0 {
-            eprintln!("      no input changed since the last build");
+    let mut partial = match noop::check(&build, options) {
+        noop::Verdict::Unchanged(count) => {
+            if options.verbose > 0 {
+                eprintln!("      no input changed since the last build");
+            }
+            eprintln!(
+                "    Finished cmake build in {:.2}s (0 ran, 0 from cache, {count} up to date)",
+                started.elapsed().as_secs_f64()
+            );
+            return Ok(0);
         }
-        eprintln!(
-            "    Finished cmake build in {:.2}s (0 ran, 0 from cache, {count} up to date)",
-            started.elapsed().as_secs_f64()
-        );
-        return Ok(0);
-    }
+        noop::Verdict::Changed { paths, searched } => Some((paths, searched)),
+        noop::Verdict::Unknown => None,
+    };
     noop::forget_stale(&build);
     let mut manifest = ninja::load(&build, "build.ninja")?;
-    let local = noop::settled(&build)
+    let local = (partial.is_none() && noop::settled(&build))
         .then(|| local::check(&build, options, &manifest, jobs))
         .flatten();
     if let Some(count) = local {
@@ -154,6 +159,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
             false,
             jobs,
             options.verbose,
+            &HashSet::new(),
         )?;
         let regenerated = report.counts.ran > 0;
         add(&mut counts, report.counts);
@@ -164,10 +170,21 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         }
         if regenerated {
             manifest = ninja::load(&build, "build.ninja")?;
+            partial = None;
         }
     }
     let targets = graph::targets(&manifest, &options.targets);
     hasher.local.enabled = local::eligible(options, &manifest);
+    let trusted = partial
+        .as_ref()
+        .map(|(paths, _)| noop::trusted(&build, &manifest, &state, &targets, paths))
+        .unwrap_or_default();
+    if options.verbose > 0 && !trusted.is_empty() {
+        eprintln!(
+            "      {} edges unaffected by the changed files",
+            trusted.len()
+        );
+    }
     let report = run_targets(
         &manifest,
         &build,
@@ -179,11 +196,14 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         options.mitts_link,
         jobs,
         options.verbose,
+        &trusted,
     )?;
     state.edges.extend(report.records);
     add(&mut counts, report.counts);
     let collector = std::mem::take(&mut hasher.local);
-    let cover = collector.cover();
+    let mut cover = collector.cover();
+    cover.carried = partial.map(|(_, searched)| searched).unwrap_or_default();
+    cover.trusted = trusted;
     let seen = hasher.seen();
     if counts.ran > 0 || counts.restored > 0 || counts.failed > 0 || hasher.changed() {
         finish(&mut state, hasher, &build)?;
@@ -230,6 +250,7 @@ fn run_targets(
     mitts_link: bool,
     jobs: usize,
     verbose: u8,
+    trusted: &HashSet<String>,
 ) -> Result<exec::Report> {
     let producers = graph::producers(manifest)?;
     let plan = graph::plan(manifest, &producers, targets, build)?;
@@ -248,6 +269,7 @@ fn run_targets(
         hasher,
         previous: &state.edges,
         console: false,
+        trusted,
     };
     Ok(exec::run(&shared, &plan, jobs, verbose))
 }

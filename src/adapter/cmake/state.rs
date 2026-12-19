@@ -177,12 +177,15 @@ mod tests {
         );
         state.save(dir.path()).unwrap();
         // The state in memory keeps its depfile entries after the save.
-        assert_eq!(state.edges["a.o"].discovered, [header.clone()]);
+        assert_eq!(state.edges["a.o"].discovered, std::slice::from_ref(&header));
         let text = std::fs::read_to_string(super::path(dir.path())).unwrap();
         assert_eq!(text.matches("h.h").count(), 1, "{text}");
         let loaded = State::load(dir.path());
         assert_eq!(loaded.edges["a.o"].command, "c");
-        assert_eq!(loaded.edges["a.o"].discovered, [header.clone()]);
+        assert_eq!(
+            loaded.edges["a.o"].discovered,
+            std::slice::from_ref(&header)
+        );
         assert_eq!(loaded.edges["b.o"].discovered[1].0, "g.h");
         std::fs::write(
             super::path(dir.path()),

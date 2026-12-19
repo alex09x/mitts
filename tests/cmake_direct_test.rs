@@ -299,6 +299,74 @@ fn unprovable_portable_compiles_do_not_rerun_every_build() {
     assert!(!again.contains("main.cpp.o"), "{again}");
 }
 
+// After an edit only the edges that read the changed file, and everything
+// downstream of them, are checked; the result must still be complete.
+#[test]
+fn edits_check_only_the_edges_they_reach() {
+    if ["cmake", "g++"]
+        .iter()
+        .any(|t| Command::new(t).arg("--version").output().is_err())
+    {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("partial");
+    project(&root);
+    fs::write(root.join("extra.cpp"), "int extra(){return 1;}\n").unwrap();
+    fs::write(root.join("other.cpp"), "int other(){return 2;}\n").unwrap();
+    let script = root.join("CMakeLists.txt");
+    let text = fs::read_to_string(&script).unwrap();
+    fs::write(
+        script,
+        text + "add_library(extra STATIC extra.cpp other.cpp)\ntarget_link_libraries(app PRIVATE extra)\n",
+    )
+    .unwrap();
+    let main = root.join("main.cpp");
+    let source = fs::read_to_string(&main).unwrap();
+    fs::write(
+        &main,
+        source
+            .replace("return VALUE + EXTRA;", "return VALUE + EXTRA + extra();")
+            .replace("#include <value.h>", "#include <value.h>\nint extra();"),
+    )
+    .unwrap();
+    let run = |value: i32| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
+            .args(["cmake", "build", "-v"])
+            .current_dir(&root)
+            .env("MITTS_CACHE_DIR", tmp.path().join("cache"))
+            .env("CXX", "g++")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+        assert!(output.status.success(), "{log}");
+        let code = Command::new(root.join("build/app"))
+            .status()
+            .unwrap()
+            .code();
+        assert_eq!(code, Some(value), "{log}");
+        log
+    };
+    run(6);
+    assert!(run(6).contains("no input changed"));
+    // The library source changes: its object, the archive and the link.
+    fs::write(root.join("extra.cpp"), "int extra(){return 3;}\n").unwrap();
+    let edited = run(8);
+    assert!(edited.contains("edges unaffected"), "{edited}");
+    assert!(edited.contains("Building CXX object CMakeFiles/extra.dir/extra.cpp.o"));
+    assert!(!edited.contains("Building CXX object CMakeFiles/extra.dir/other.cpp.o"));
+    assert!(edited.contains("Linking CXX executable app"), "{edited}");
+    // A header only main.cpp reads.
+    fs::write(root.join("fallback/value.h"), "#define VALUE 9\n").unwrap();
+    let header = run(12);
+    assert!(header.contains("Building CXX object CMakeFiles/app.dir/main.cpp.o"));
+    assert!(
+        !header.contains("Building CXX object CMakeFiles/extra.dir"),
+        "{header}"
+    );
+    assert!(run(12).contains("no input changed"));
+}
+
 // A static library built from relative object names has the same bytes in
 // any checkout, so a second checkout restores it instead of running ar.
 #[test]

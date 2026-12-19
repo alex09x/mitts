@@ -18,7 +18,7 @@ use super::ninja::{Edge, Manifest};
 use super::state::{output_stamps, outputs_intact, EdgeRecord};
 use super::{depfile, freshness};
 use crate::core::hash::Sha256;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -53,6 +53,9 @@ pub struct Shared<'a> {
     pub hasher: &'a Hasher,
     pub previous: &'a HashMap<String, EdgeRecord>,
     pub console: bool,
+    /// First outputs of edges the stamp snapshot shows cannot have changed:
+    /// none of their files, nor any file upstream of them, moved.
+    pub trusted: &'a HashSet<String>,
 }
 
 impl Shared<'_> {
@@ -85,6 +88,12 @@ pub(super) fn classify_plan(shared: &Shared<'_>, index: usize) -> Result<Cacheab
 }
 
 pub fn process(shared: &Shared<'_>, index: usize) -> Done {
+    if shared
+        .trusted
+        .contains(&shared.manifest.edges[index].outputs[0])
+    {
+        return done(Outcome::UpToDate, None, String::new());
+    }
     let plan = classify_plan(shared, index);
     let edge = shared.effective_edge(index);
     let previous = shared.previous.get(&edge.outputs[0]);
