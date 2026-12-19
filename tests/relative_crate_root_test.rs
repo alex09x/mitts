@@ -68,7 +68,11 @@ fn integration_tests_reach_clippy_as_tests_paths() {
         .lines()
         .find(|l| l.contains("Running") && l.contains("--crate-name demo"))
         .unwrap_or_else(|| panic!("no clippy-driver line for demo:\n{err}"));
-    assert!(running.contains(" tests/demo.rs "), "{running}");
+    // Windows quotes the arguments of the shown command.
+    assert!(
+        running.contains(" tests/demo.rs ") || running.contains(" 'tests/demo.rs' "),
+        "{running}"
+    );
     if clippy_minor().is_some_and(|minor| minor >= 100) {
         assert!(!err.contains("should not be present"), "{err}");
     }
