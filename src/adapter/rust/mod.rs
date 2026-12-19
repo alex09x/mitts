@@ -103,6 +103,7 @@ pub mod single_flight;
 pub mod source_lookup;
 pub mod sparse_index;
 pub(crate) mod split_debuginfo;
+pub mod split_dwarf_dir;
 pub mod target_filter;
 mod target_validation;
 pub mod target_versions;

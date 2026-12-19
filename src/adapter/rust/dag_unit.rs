@@ -358,6 +358,7 @@ pub(crate) fn execute_unit(
         super::dag_unit_publish::publish_unit_artifacts(super::dag_unit_publish::PublishArgs {
             unit,
             action_key: final_key,
+            compile_key: &effective_action_key,
             ctx,
             staging_dir: &staging_dir,
             dest_binary: dest_binary.as_deref(),

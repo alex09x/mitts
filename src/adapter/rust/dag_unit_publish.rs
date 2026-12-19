@@ -68,6 +68,8 @@ pub(crate) fn unit_dest_binary(
 pub(crate) struct PublishArgs<'a> {
     pub unit: &'a PlannedCompilationUnit,
     pub action_key: &'a str,
+    /// The key rustc was started under: it names the unit's split-DWARF directory.
+    pub compile_key: &'a str,
     pub ctx: &'a ExecutionContext<'a>,
     pub staging_dir: &'a Path,
     pub dest_binary: Option<&'a Path>,
@@ -271,6 +273,10 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
         args.staging_dir,
         &super::split_debuginfo::deps_dir(ctx.target_dir, ctx.opt.release),
         args.dest_binary,
+        Some(&super::split_dwarf_dir::unit_dir(
+            &crate::core::cache_root::from_cas_root(ctx.cas.root()),
+            args.compile_key,
+        )),
     ) {
         Ok(extra) => {
             // Noted like the unit's other files: another compile's objects are old versions.

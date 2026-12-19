@@ -275,6 +275,12 @@ impl<'a> CacheGc<'a> {
                 .collect();
             let mut counted_inodes: HashSet<(u64, u64)> =
                 objects.iter().map(|o| o.ino_key).collect();
+            // Split-DWARF directories of units whose `.dwo` objects are gone.
+            crate::adapter::rust::split_dwarf_dir::prune(
+                &super::cache_root::from_cas_root(self.cas.root()),
+                &remaining_hashes,
+                now,
+            );
 
             for (artifacts_dir, path) in artifact_dirs
                 .iter()

@@ -455,14 +455,16 @@ pub(super) fn build_compiler_command_with_linker(
         .or_else(|| super::split_debuginfo::last_in(&target_rustflags))
         .or(profile_split);
     // Unpacked DWARF: the objects record where their `.dwo` files are. Point that at the
-    // deps directory they are placed in, as Cargo's paths do (the path is in the unit key).
-    if let (true, Some(target_dir)) = (
-        super::split_debuginfo::unpacked_dwarf(final_split.as_deref(), unit_triple),
-        inv.target_dir,
-    ) {
-        let deps = super::split_debuginfo::deps_dir(target_dir, inv.release);
-        if super::split_debuginfo::remappable(&deps) {
-            super::compiler_remap::append_aliases(&mut cmd, inv.out_dir, &deps.to_string_lossy());
+    // unit's directory in the shared cache, which no worktree owns (#321); the unit key
+    // names its root (`split_dwarf_dir`).
+    if super::split_debuginfo::unpacked_dwarf(final_split.as_deref(), unit_triple) {
+        let cache_root = inv
+            .cache_root
+            .map(Path::to_path_buf)
+            .unwrap_or_else(crate::core::cache_root::default_root);
+        let dir = super::split_dwarf_dir::unit_dir(&cache_root, inv.action_key);
+        if super::split_debuginfo::remappable(&dir) {
+            super::compiler_remap::append_aliases(&mut cmd, inv.out_dir, &dir.to_string_lossy());
         }
     }
     if incremental_dir.is_some() {
