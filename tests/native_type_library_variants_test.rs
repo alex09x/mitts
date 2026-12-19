@@ -136,5 +136,9 @@ fn host_and_target_builds_of_a_cdylib_dependency_keep_their_own_files() {
         .iter()
         .filter_map(|p| Path::new(p).file_name())
         .collect();
-    assert_eq!(names.len(), 2, "one file name per build of nat: {externs:?}");
+    assert_eq!(
+        names.len(),
+        2,
+        "one file name per build of nat: {externs:?}"
+    );
 }
