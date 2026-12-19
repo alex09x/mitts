@@ -41,11 +41,18 @@ pub(in crate::adapter::cmake) fn trusted(
         let deps = record
             .into_iter()
             .flat_map(|r| r.discovered.iter().map(|(p, _)| p));
+        // Every file a local clock proof read, too.
+        let clock = record
+            .and_then(|r| r.preprocessed.as_ref())
+            .and_then(|p| p.local_clock.as_ref())
+            .map(|c| c.parts().0)
+            .unwrap_or_default();
         let touched = edge
             .outputs
             .iter()
             .chain(&edge.inputs)
             .chain(deps)
+            .chain(clock.iter().map(|(p, _)| p))
             .any(|name| changed.contains(&absolute(name)));
         if touched || (record.is_none() && !edge.is_phony()) {
             dirty.insert(i);

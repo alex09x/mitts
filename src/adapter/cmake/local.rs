@@ -27,12 +27,10 @@ pub(super) struct SearchCover {
     pub missing: Vec<String>,
     pub headers: Vec<String>,
     pub tools: Vec<(String, Stamp)>,
-    /// Set when a searched directory was too recent to record.
-    pub racy: std::cell::Cell<bool>,
     /// Edges this build trusted from the previous snapshot without a check,
     /// and that snapshot's searched directories, which still cover them.
     pub trusted: HashSet<String>,
-    pub carried: Vec<PathBuf>,
+    pub carried: Vec<super::noop::SearchedDir>,
 }
 
 #[derive(Debug)]

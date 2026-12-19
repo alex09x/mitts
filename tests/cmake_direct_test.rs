@@ -367,6 +367,46 @@ fn edits_check_only_the_edges_they_reach() {
     assert!(run(12).contains("no input changed"));
 }
 
+// With --portable, a file saved through a rename moves its directory's
+// stamp; the snapshot checks the names that matter there and still checks
+// only the edges the edit reaches. A new shadowing header is still found.
+#[test]
+fn portable_rename_saves_keep_the_partial_check() {
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("renamed");
+    project(&root);
+    fs::write(root.join("extra.cpp"), "int extra(){return 1;}\n").unwrap();
+    fs::write(root.join("other.cpp"), "int other(){return 2;}\n").unwrap();
+    let script = root.join("CMakeLists.txt");
+    let text = fs::read_to_string(&script).unwrap();
+    fs::write(
+        script,
+        text + "add_library(extra STATIC extra.cpp other.cpp)\ntarget_link_libraries(app PRIVATE extra)\n",
+    )
+    .unwrap();
+    let main = root.join("main.cpp");
+    let source = fs::read_to_string(&main).unwrap();
+    fs::write(
+        &main,
+        source
+            .replace("return VALUE + EXTRA;", "return VALUE + EXTRA + extra();")
+            .replace("#include <value.h>", "#include <value.h>\nint extra();"),
+    )
+    .unwrap();
+    build(&root, 6);
+    assert!(build(&root, 6).contains("no input changed"));
+    let saved = root.join("extra.cpp.tmp");
+    fs::write(&saved, "int extra(){return 3;}\n").unwrap();
+    fs::rename(&saved, root.join("extra.cpp")).unwrap();
+    let edited = build(&root, 8);
+    assert!(edited.contains("edges unaffected"), "{edited}");
+    fs::write(root.join("first/value.h"), "#define VALUE 9\n").unwrap();
+    build(&root, 12);
+}
+
 // A static library built from relative object names has the same bytes in
 // any checkout, so a second checkout restores it instead of running ar.
 #[test]

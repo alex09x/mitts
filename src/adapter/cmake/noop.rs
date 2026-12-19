@@ -30,18 +30,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-const SCHEMA: u32 = 3;
+const SCHEMA: u32 = 4;
 
 mod partial;
+mod search;
 pub(super) use partial::trusted;
+pub(super) use search::SearchedDir;
 
 /// What the snapshot says about this build.
 pub(super) enum Verdict {
     Unchanged(usize),
-    /// Only these files of edges changed; the searched directories did not.
+    /// Only these files of edges changed; the searched directories still hold.
     Changed {
         paths: HashSet<PathBuf>,
-        searched: Vec<PathBuf>,
+        searched: Vec<SearchedDir>,
     },
     Unknown,
 }
@@ -63,10 +65,12 @@ struct Snapshot {
     globals: Vec<(PathBuf, Option<Stamp>, Option<String>)>,
     dirs: Vec<(PathBuf, Option<Stamp>)>,
     /// With --portable: the directories holding every path GCC searched,
-    /// by their own stamp. A new header that would shadow one in use has to
-    /// be created in one of them, which changes its stamp.
+    /// with the names in them that matter (see `search`).
     #[serde(default)]
-    searched: Vec<(PathBuf, Option<Stamp>)>,
+    searched: Vec<SearchedDir>,
+    /// Directories GCC opened in local clock proofs: they must still exist.
+    #[serde(default)]
+    listed: Vec<PathBuf>,
 }
 
 fn file(build: &Path) -> PathBuf {
@@ -133,10 +137,10 @@ fn verdict(build: &Path, options: &CmakeBuildOptions) -> Option<Verdict> {
         if !guard::roots_canonical(&roots) {
             return None;
         }
-        for (dir, stamp) in &snap.searched {
-            if Stamp::of_dir(dir).as_ref() != Some(stamp) {
-                return None;
-            }
+        if !snap.searched.iter().all(SearchedDir::holds)
+            || !snap.listed.iter().all(|dir| dir.is_dir())
+        {
+            return None;
         }
     }
     if snap.globals.iter().any(|(p, s, h)| moved(p, s, h)) {
@@ -153,7 +157,7 @@ fn verdict(build: &Path, options: &CmakeBuildOptions) -> Option<Verdict> {
     } else {
         Verdict::Changed {
             paths,
-            searched: snap.searched.into_iter().map(|(dir, _)| dir).collect(),
+            searched: snap.searched,
         }
     })
 }
@@ -194,12 +198,9 @@ pub(super) fn save(
         return;
     }
     let Some(snap) = collect(build, options, manifest, state, seen, &cover, count) else {
-        // Only a lasting reason (glob checks, symbolic targets, untraced
-        // compiles) should stop the next build from trying again; a
-        // directory changed in the last two seconds is not one.
-        if !cover.racy.get() {
-            let _ = std::fs::write(unavailable(build), b"");
-        }
+        // Glob checks, symbolic targets or untraced compiles: the local plan
+        // answers unchanged builds instead.
+        let _ = std::fs::write(unavailable(build), b"");
         return;
     };
     if let Ok(bytes) = serde_json::to_vec(&snap) {
@@ -230,7 +231,7 @@ fn collect(
     }
     let plan = graph::plan(manifest, &producers, &wanted, build).ok()?;
     let now = super::freshness::nanos(std::time::SystemTime::now());
-    let (searched, read) = if options.portable {
+    let (searched, listed, read) = if options.portable {
         searched(build, manifest, state, &plan.edges, cover, now)?
     } else {
         Default::default()
@@ -241,8 +242,9 @@ fn collect(
     for name in &manifest.files {
         files.insert(absolute(name), (false, None, true));
     }
+    // Files a local clock proof read belong to its edge (see `partial`).
     for path in read {
-        files.entry(path).or_insert((false, None, true));
+        files.entry(path).or_insert((false, None, false));
     }
     for &i in &plan.edges {
         let edge = &manifest.edges[i];
@@ -329,13 +331,14 @@ fn collect(
         globals,
         dirs,
         searched,
+        listed,
     })
 }
 
 // Every portable compile that carries a proof must have had its search
-// validated in this build; its directories are recorded once none of them
-// changed in the last two seconds. Compiles without a proof (their probe
-// fails) keep the depfile check here too.
+// validated in this build (or been trusted from the last snapshot, whose
+// directories carry over). Compiles without a proof (their probe fails)
+// keep the depfile check here too.
 fn searched(
     build: &Path,
     manifest: &Manifest,
@@ -363,30 +366,16 @@ fn searched(
         if let Some(clock) = &proof.local_clock {
             let (files, missing, directories) = clock.parts();
             read.extend(files.iter().map(|(path, _)| PathBuf::from(path)));
-            absent.extend(
-                missing
-                    .iter()
-                    .map(|m| Path::new(m).parent().map(Path::to_path_buf)),
-            );
+            absent.extend(missing.iter().cloned());
             listed.extend(directories.iter().map(PathBuf::from));
         } else if !cover.outputs.contains(output) && !cover.trusted.contains(output) {
             return None;
         }
     }
-    let mut dirs = guard::search_directories(&cover.missing, &cover.headers, &roots)?;
-    dirs.extend(cover.carried.iter().cloned());
-    dirs.extend(absent.into_iter().collect::<Option<Vec<_>>>()?);
-    dirs.extend(listed);
-    let mut stamps = Vec::with_capacity(dirs.len());
-    for dir in dirs {
-        let stamp = Stamp::of_dir(&dir)?;
-        if stamp.is_some_and(|s| now - s.mtime_ns < RACY_NS || now - s.ctime_ns < RACY_NS) {
-            cover.racy.set(true);
-            return None;
-        }
-        stamps.push((dir, stamp));
-    }
-    Some((stamps, read))
+    let dirs = search::collect(cover, &roots, &absent, now, RACY_NS)?;
+    listed.sort();
+    listed.dedup();
+    Some((dirs, listed, read))
 }
 
-type Searched = (Vec<(PathBuf, Option<Stamp>)>, Vec<PathBuf>);
+type Searched = (Vec<SearchedDir>, Vec<PathBuf>, Vec<PathBuf>);
