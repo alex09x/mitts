@@ -50,7 +50,10 @@ fn package_repo(root: &Path, name: &str) -> String {
     git(&work, &["add", "."]);
     git(&work, &["commit", "-q", "-m", "init"]);
     let bare = format!("{name}.git");
-    git(root, &["clone", "-q", "--bare", &format!("{name}_work"), &bare]);
+    git(
+        root,
+        &["clone", "-q", "--bare", &format!("{name}_work"), &bare],
+    );
     format!("file://{}", root.join(bare).display())
 }
 
@@ -128,5 +131,8 @@ fn update_names_each_git_repository_and_submodule_update() {
 
     fs::remove_file(app.join("Cargo.lock")).unwrap();
     let quiet = update(&app, &temp.path().join("cache2"), &["--quiet"]);
-    assert!(!quiet.contains("git repository"), "--quiet printed:\n{quiet}");
+    assert!(
+        !quiet.contains("git repository"),
+        "--quiet printed:\n{quiet}"
+    );
 }

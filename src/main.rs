@@ -27,9 +27,7 @@ fn main() -> ExitCode {
         return ExitCode::from(u8::try_from(code).unwrap_or(101));
     }
     // `mitts +nightly build`, like `cargo +nightly build`.
-    let args = match mitts::adapter::rust::toolchain_select::split_toolchain_arg(
-        argv,
-    ) {
+    let args = match mitts::adapter::rust::toolchain_select::split_toolchain_arg(argv) {
         Ok((toolchain, args)) => {
             if let Some(toolchain) = toolchain {
                 if let Err(error) = mitts::adapter::rust::toolchain_select::select(&toolchain) {

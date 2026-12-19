@@ -40,7 +40,9 @@ pub fn named_cargo(argv0: &OsStr) -> bool {
 /// Whether the command (`args` after the program name) goes to the real Cargo.
 pub fn for_real_cargo(args: &[OsString], shim_setting: Option<&str>) -> bool {
     if matches!(
-        shim_setting.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        shim_setting
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref(),
         Some("off" | "0" | "false" | "no")
     ) {
         return true;
@@ -96,13 +98,15 @@ pub fn run_if_for_real_cargo(argv: &[OsString]) -> Option<i32> {
         );
         return Some(101);
     };
-    Some(match std::process::Command::new(&cargo).args(&argv[1..]).status() {
-        Ok(status) => status.code().unwrap_or(101),
-        Err(error) => {
-            eprintln!("error: failed to run `{}`: {error}", cargo.display());
-            101
-        }
-    })
+    Some(
+        match std::process::Command::new(&cargo).args(&argv[1..]).status() {
+            Ok(status) => status.code().unwrap_or(101),
+            Err(error) => {
+                eprintln!("error: failed to run `{}`: {error}", cargo.display());
+                101
+            }
+        },
+    )
 }
 
 #[derive(clap::Args, Debug)]

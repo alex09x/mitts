@@ -70,6 +70,12 @@ mod tests {
         // A host package the crate does depend on (a proc macro) keeps its --extern.
         let derive = "serde_derive@1.0.0::proc-macro:serde_derive:host";
         let linked: HashSet<String> = ["serde_derive".to_string()].into();
-        assert!(!is_build_script_only(derive, false, false, "serde_derive", &linked));
+        assert!(!is_build_script_only(
+            derive,
+            false,
+            false,
+            "serde_derive",
+            &linked
+        ));
     }
 }

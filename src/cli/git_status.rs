@@ -72,10 +72,7 @@ fn status_line(step: &GitStep, seen: &mut HashSet<String>) -> Option<String> {
         GitStep::Repository(url) => seen
             .insert(url.clone())
             .then(|| format!("{:>12} git repository `{url}`", "Updating")),
-        GitStep::Submodules(url) => Some(format!(
-            "{:>12} git submodules of `{url}`",
-            "Updating"
-        )),
+        GitStep::Submodules(url) => Some(format!("{:>12} git submodules of `{url}`", "Updating")),
     }
 }
 

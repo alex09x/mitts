@@ -131,13 +131,6 @@ fn a_doc_link_to_a_build_dependency_builds_with_std_from_source() {
         tmp.path(),
         &demo,
         Some(&toolchain),
-        &[
-            "build",
-            "--release",
-            "-Z",
-            "build-std",
-            "--target",
-            host,
-        ],
+        &["build", "--release", "-Z", "build-std", "--target", host],
     );
 }

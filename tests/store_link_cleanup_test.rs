@@ -28,7 +28,10 @@ fn read_only_object(path: &Path) {
 
 fn assert_object_untouched(object: &Path) {
     let meta = fs::metadata(object).expect("the store object must survive");
-    assert!(meta.permissions().readonly(), "the store object became writable");
+    assert!(
+        meta.permissions().readonly(),
+        "the store object became writable"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

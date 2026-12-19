@@ -249,8 +249,8 @@ fn unpacked_split_debuginfo_matches_cargo_and_survives_a_cache_hit() {
     if !cfg!(target_os = "macos") {
         // The objects name their `.dwo` files in the shared cache, which no target owns
         // (#321); the files are in `deps` too, where Cargo has them.
-        let dwarf = std::path::absolute(cold.dir.parent().unwrap().join("cache/split-dwarf"))
-            .unwrap();
+        let dwarf =
+            std::path::absolute(cold.dir.parent().unwrap().join("cache/split-dwarf")).unwrap();
         for built in [&cold, &warm] {
             assert!(
                 contains(&built.binary, dwarf.to_string_lossy().as_bytes()),
@@ -286,11 +286,18 @@ fn unpacked_dwarf_units_are_shared_by_worktrees_and_outlive_the_first() {
         project(wt, Some("unpacked"));
     }
     let out = mitts(&first, &cache, &first.join("target"), &["build"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let out = mitts(&second, &cache, &second.join("target"), &["build", "-v"]);
     let log = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(out.status.success(), "{log}");
-    assert!(log.contains("compiled=0 cached=2"), "the second worktree reuses both units: {log}");
+    assert!(
+        log.contains("compiled=0 cached=2"),
+        "the second worktree reuses both units: {log}"
+    );
     fs::remove_dir_all(&first).unwrap();
 
     // gdb loads every `.dwo` the executable names: none missing with the first worktree
@@ -322,7 +329,11 @@ fn unpacked_dwarf_units_are_shared_by_worktrees_and_outlive_the_first() {
         .arg(&cache)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(
         fs::read_dir(&dwarf).map(|d| d.count()).unwrap_or(0),
         0,

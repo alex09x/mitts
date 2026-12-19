@@ -51,7 +51,10 @@ fn package_pair(pkg_dir: &Path, ws_root: &Path, name: &str, version: &str) -> (P
     if pkg_dir.starts_with(ws_root) {
         (ws_root.to_path_buf(), ".".to_string())
     } else {
-        (pkg_dir.to_path_buf(), format!("/cargo/deps/{name}-{version}"))
+        (
+            pkg_dir.to_path_buf(),
+            format!("/cargo/deps/{name}-{version}"),
+        )
     }
 }
 
@@ -65,22 +68,25 @@ fn registry_pair(pkg_dir: &Path) -> Option<(PathBuf, String)> {
     }
     let name = registry_dir.file_name()?.to_str()?;
     let hash = name.rsplit_once('-')?.1;
-    Some((registry_dir.to_path_buf(), format!("/cargo/registry/{hash}")))
+    Some((
+        registry_dir.to_path_buf(),
+        format!("/cargo/registry/{hash}"),
+    ))
 }
 
 /// `…/git/checkouts/<repo>-<hash>[-shallow]/<rev>/…`.
 fn git_pair(pkg_dir: &Path) -> Option<(PathBuf, String)> {
-    let checkout = pkg_dir
-        .ancestors()
-        .find(|dir| {
-            let repo = dir.parent();
-            let checkouts = repo.and_then(Path::parent);
-            checkouts.and_then(Path::file_name).is_some_and(|n| n == "checkouts")
-                && checkouts
-                    .and_then(Path::parent)
-                    .and_then(Path::file_name)
-                    .is_some_and(|n| n == "git")
-        })?;
+    let checkout = pkg_dir.ancestors().find(|dir| {
+        let repo = dir.parent();
+        let checkouts = repo.and_then(Path::parent);
+        checkouts
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "checkouts")
+            && checkouts
+                .and_then(Path::parent)
+                .and_then(Path::file_name)
+                .is_some_and(|n| n == "git")
+    })?;
     let rev = checkout.file_name()?.to_str()?;
     let repo = checkout.parent()?.file_name()?.to_str()?;
     let repo = repo.strip_suffix("-shallow").unwrap_or(repo);
@@ -93,7 +99,10 @@ fn sysroot_pair() -> Option<&'static (PathBuf, String)> {
     static PAIR: OnceLock<Option<(PathBuf, String)>> = OnceLock::new();
     PAIR.get_or_init(|| {
         let rustc = super::resolve_rustc();
-        let out = Command::new(&rustc).args(["--print", "sysroot"]).output().ok()?;
+        let out = Command::new(&rustc)
+            .args(["--print", "sysroot"])
+            .output()
+            .ok()?;
         let sysroot = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
         let toolchain = super::super::compiler_resolve::active_toolchain().ok()?;
         let vv = &toolchain.verbose_version;
@@ -121,9 +130,15 @@ mod tests {
         );
         let git = Path::new("/h/.cargo/git/checkouts/bon-0a1b2c3d4e5f6789/abcdef0123/bon");
         let (from, to) = package_pair(git, ws, "bon", "3.0.0");
-        assert_eq!(from, Path::new("/h/.cargo/git/checkouts/bon-0a1b2c3d4e5f6789/abcdef0123"));
+        assert_eq!(
+            from,
+            Path::new("/h/.cargo/git/checkouts/bon-0a1b2c3d4e5f6789/abcdef0123")
+        );
         assert_eq!(to, "/cargo/git/0a1b2c3d4e5f6789/abcdef0");
-        assert_eq!(package_pair(Path::new("/w/app/crates/x"), ws, "x", "1.0.0").1, ".");
+        assert_eq!(
+            package_pair(Path::new("/w/app/crates/x"), ws, "x", "1.0.0").1,
+            "."
+        );
         assert_eq!(
             package_pair(Path::new("/elsewhere/y"), ws, "y", "2.0.0").1,
             "/cargo/deps/y-2.0.0"

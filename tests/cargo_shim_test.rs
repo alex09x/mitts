@@ -107,18 +107,29 @@ fn the_shim_builds_with_mitts_and_hands_version_queries_to_the_real_cargo() {
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
     )
     .unwrap();
-    fs::write(app.join("src/main.rs"), "fn main() { println!(\"shimmed\"); }\n").unwrap();
+    fs::write(
+        app.join("src/main.rs"),
+        "fn main() { println!(\"shimmed\"); }\n",
+    )
+    .unwrap();
     let cache = temp.path().join("cache");
     let cache_env = [("MITTS_CACHE_DIR", cache.to_str().unwrap())];
 
     let out = run(Path::new("cargo"), &["build"], &app, &path, &cache_env);
-    assert!(out.status.success(), "cargo build via the shim failed:\n{}", text(&out));
+    assert!(
+        out.status.success(),
+        "cargo build via the shim failed:\n{}",
+        text(&out)
+    );
     assert!(app.join("target/debug/app").is_file(), "{}", text(&out));
     assert!(!log.exists(), "the real cargo ran for `cargo build`");
 
     let out = run(Path::new("cargo"), &["--version"], &app, &path, &[]);
     assert!(out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "real cargo --version");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "real cargo --version"
+    );
 
     let out = run(
         Path::new("cargo"),
@@ -173,5 +184,7 @@ fn the_shim_does_not_replace_a_file_that_is_not_mitts() {
         .unwrap();
     assert_eq!(out.status.code(), Some(101));
     assert!(String::from_utf8_lossy(&out.stderr).contains("is not Mitts"));
-    assert!(fs::read_to_string(dir.join("cargo")).unwrap().contains("real cargo"));
+    assert!(fs::read_to_string(dir.join("cargo"))
+        .unwrap()
+        .contains("real cargo"));
 }

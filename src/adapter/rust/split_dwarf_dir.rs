@@ -69,7 +69,10 @@ pub fn place(cas: &ContentAddressedStore, files: &[(PathBuf, CachedOutput)], dir
             return false;
         }
     }
-    let list: String = dwo.iter().map(|(_, o)| format!("{}\n", o.cas_hash)).collect();
+    let list: String = dwo
+        .iter()
+        .map(|(_, o)| format!("{}\n", o.cas_hash))
+        .collect();
     write_list(dir, &list)
 }
 
@@ -128,7 +131,10 @@ mod tests {
         assert_eq!(prune(cache.path(), &remaining, SystemTime::now()), 1);
         assert!(root.join("kept/x.dwo").is_file());
         assert!(!root.join("dropped").exists());
-        assert!(root.join("unfinished").is_dir(), "a build may still be filling it");
+        assert!(
+            root.join("unfinished").is_dir(),
+            "a build may still be filling it"
+        );
 
         let later = SystemTime::now() + UNFINISHED + Duration::from_secs(1);
         assert_eq!(prune(cache.path(), &remaining, later), 1);

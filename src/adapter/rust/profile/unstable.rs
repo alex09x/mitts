@@ -42,7 +42,10 @@ impl UnstableSettings {
             flags.push(format!("CODEGEN_BACKEND={backend}"));
         }
         if !self.rustflags.is_empty() {
-            flags.push(format!("PROFILE_RUSTFLAGS={}", self.rustflags.join("\u{1f}")));
+            flags.push(format!(
+                "PROFILE_RUSTFLAGS={}",
+                self.rustflags.join("\u{1f}")
+            ));
         }
         if let Some(scope) = &self.trim_paths {
             flags.push(format!("TRIM_PATHS={scope}"));
@@ -65,8 +68,9 @@ pub fn validate(key: &str, val: &toml::Value) -> Option<bool> {
 
 const SCOPES: &[&str] = &["macro", "diagnostics", "object", "all"];
 
-/// `trim-paths` as rustc's `--remap-path-scope` value; `Ok(None)` turns it off.
-pub fn trim_paths_scope(val: &toml::Value) -> Result<Option<String>, ()> {
+/// `trim-paths` as rustc's `--remap-path-scope` value; `Ok(None)` turns it off, `Err` is a
+/// value Cargo refuses.
+pub(crate) fn trim_paths_scope(val: &toml::Value) -> Result<Option<String>, ()> {
     let one = |s: &str| -> Result<Option<String>, ()> {
         match s {
             "none" | "false" => Ok(None),
@@ -129,7 +133,10 @@ mod tests {
         assert_eq!(trim_paths_scope(&v("true")), Ok(Some("all".into())));
         assert_eq!(trim_paths_scope(&v("false")), Ok(None));
         assert_eq!(trim_paths_scope(&v("\"none\"")), Ok(None));
-        assert_eq!(trim_paths_scope(&v("\"object\"")), Ok(Some("object".into())));
+        assert_eq!(
+            trim_paths_scope(&v("\"object\"")),
+            Ok(Some("object".into()))
+        );
         assert_eq!(
             trim_paths_scope(&v("[\"macro\", \"diagnostics\"]")),
             Ok(Some("macro,diagnostics".into()))
