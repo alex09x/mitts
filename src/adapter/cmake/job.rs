@@ -197,12 +197,19 @@ fn cached_edge(
     // once and preprocesses alongside, only to store the result by its text.
     // A previous build of this output, even with other include options, can
     // have stored the same text.
+    // With --portable, another checkout that built this command traced it and
+    // left a search manifest under its index; without one nothing can hit.
+    let manifest = |key: &str| {
+        shared
+            .store
+            .is_some_and(|s| s.ac.get_manifest(key).ok().flatten().is_some())
+    };
     let known = || {
-        portable.is_some()
-            || previous.is_some()
-            || shared
-                .store
-                .is_some_and(|s| s.ac.get_manifest(base).ok().flatten().is_some())
+        previous.is_some()
+            || manifest(base)
+            || portable.is_some_and(|_| {
+                super::direct::index(shared, edge).is_none_or(|index| manifest(&index))
+            })
     };
     let wants = plan.kind == Kind::Compile && shared.store.is_some();
     let alongside = wants && !known();
