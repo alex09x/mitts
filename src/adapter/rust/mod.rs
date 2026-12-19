@@ -223,12 +223,12 @@ impl RustAdapter {
             cargo_config_target_dir::load_build_target_dir(&config_start)?
                 .unwrap_or_else(|| workspace_dir.join("target"))
         };
-        // Under `-Z build-std` absolute, as Cargo resolves a relative `--target-dir` against
+        // Absolute, as Cargo resolves a relative `--target-dir` or `CARGO_TARGET_DIR` against
         // the current directory: rustc runs in each package's directory, so a relative
-        // `-L dependency=` named nothing there and `core` was taken from the sysroot (E0460).
-        if build_std::requested().is_some() || build_std::planning_std() {
-            target_dir = std::path::absolute(&target_dir).unwrap_or(target_dir);
-        }
+        // `-L dependency=` named nothing there. A dependency's own dependencies were then
+        // not found (E0463, a different crate on each run), and under `-Z build-std` `core`
+        // was taken from the sysroot (E0460).
+        target_dir = std::path::absolute(&target_dir).unwrap_or(target_dir);
 
         if let Some(target) = key_flags::resolve_explicit_target(opt) {
             target_dir.push(target);

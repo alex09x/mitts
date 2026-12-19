@@ -113,6 +113,9 @@ impl<'a> RustcInvocation<'a> {
         let link_time = link_report.as_deref().and_then(super::link_timing::collect);
 
         if success {
+            if let Some(cwd) = &working_dir {
+                super::dep_info::absolute::absolutize_dir(self.out_dir, cwd);
+            }
             let is_bin = self.unit.kind == "bin" || self.unit.kind == "example";
             let is_test = self.unit.kind == "test" || self.unit.kind == "custom-test";
             let is_check_or_clippy_ws = self.unit.is_workspace
