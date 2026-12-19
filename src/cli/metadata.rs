@@ -582,7 +582,7 @@ fn package_json(entry: &PackageEntry, registries: &RegistryConfig) -> Result<Val
 }
 
 fn target_json(target: &DiscoveredTarget) -> Value {
-    json!({
+    let mut value = json!({
         "kind": [target.kind],
         "crate_types": target.crate_types,
         "name": target.name,
@@ -592,8 +592,13 @@ fn target_json(target: &DiscoveredTarget) -> Value {
         "doctest": target.kind == "lib" || target.kind == "proc-macro",
         "test": target.kind != "example",
         "harness": target.harness,
-        "required-features": target.required_features,
-    })
+    });
+    // Cargo leaves the field out when the manifest does not set it; a `null` there made
+    // cargo-nextest reject the whole document (#344).
+    if let Some(features) = &target.required_features {
+        value["required-features"] = json!(features);
+    }
+    value
 }
 
 /// Whether a non-path declaration is the one a resolved package (`source`: its lock source,
@@ -871,7 +876,12 @@ fn collect_dependency_kinds(
     }
 }
 
-fn cargo_package_id(internal_id: &str, name: &str, version: &str, manifest: &Path) -> String {
+pub(crate) fn cargo_package_id(
+    internal_id: &str,
+    name: &str,
+    version: &str,
+    manifest: &Path,
+) -> String {
     let source = package_source(internal_id).unwrap_or_else(|| {
         let path = manifest
             .parent()
