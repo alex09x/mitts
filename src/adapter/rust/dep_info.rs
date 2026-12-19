@@ -12,6 +12,8 @@ use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod absolute;
+
 /// Discovers all matching dep-info (.d) files produced by rustc/cargo for the target.
 pub fn find_dep_info_files(target_dir: &Path, target_name: &str) -> Vec<PathBuf> {
     let mut d_files = Vec::new();
