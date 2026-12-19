@@ -24,6 +24,14 @@ pub(in crate::adapter::cmake) struct LocalClock {
     epoch: Option<String>,
 }
 
+impl LocalClock {
+    /// The files GCC read with their stamps, the paths it found absent and
+    /// the directories it listed: everything this proof's freshness rests on.
+    pub(in crate::adapter::cmake) fn parts(&self) -> (&[(String, Stamp)], &[String], &[String]) {
+        (&self.files, &self.missing, &self.directories)
+    }
+}
+
 pub(super) fn inspect(
     mut cmd: Command,
     portable: bool,

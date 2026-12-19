@@ -81,18 +81,27 @@ fn stamps(dirs: &BTreeSet<PathBuf>) -> Option<Guard> {
         .collect()
 }
 
-fn roots_canonical(roots: &Roots) -> bool {
+pub(in crate::adapter::cmake) fn roots_canonical(roots: &Roots) -> bool {
     roots.roots.iter().all(|(root, _)| {
         let root = Path::new(root.trim_end_matches('/'));
         root.canonicalize().is_ok_and(|real| real == root)
     })
 }
 
-// The parent of every missing path, and every directory between a checked
-// header and the checkout root that contains it.
 fn directories(snapshot: &Snapshot, roots: &Roots) -> Option<BTreeSet<PathBuf>> {
+    search_directories(&snapshot.search.missing, &snapshot.canonical, roots)
+}
+
+/// The parent of every missing path, and every directory between a checked
+/// header and the checkout root that contains it. Names are search names
+/// (`/mitts/src/...`, `external:...`); external headers need no ancestors.
+pub(in crate::adapter::cmake) fn search_directories<'a>(
+    missing: impl IntoIterator<Item = &'a String>,
+    headers: impl IntoIterator<Item = &'a String>,
+    roots: &Roots,
+) -> Option<BTreeSet<PathBuf>> {
     let mut dirs = BTreeSet::new();
-    for name in &snapshot.search.missing {
+    for name in missing {
         let real = direct::expand(roots, name)?;
         dirs.insert(Path::new(&real).parent()?.to_path_buf());
     }
@@ -101,7 +110,10 @@ fn directories(snapshot: &Snapshot, roots: &Roots) -> Option<BTreeSet<PathBuf>> 
         .iter()
         .map(|(root, _)| PathBuf::from(root.trim_end_matches('/')))
         .collect();
-    for header in &snapshot.canonical {
+    for header in headers {
+        if header.starts_with("external:") {
+            continue;
+        }
         let real = PathBuf::from(direct::expand(roots, header)?);
         let top = tops
             .iter()

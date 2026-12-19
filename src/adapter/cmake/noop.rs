@@ -19,16 +19,18 @@
 //! two seconds before the snapshot is checked by content, since a second
 //! write in the same clock tick can keep its stamp.
 
+use super::classify::{self, Kind};
 use super::hasher::{Memo, Stamp};
+use super::local::{guard, SearchCover};
 use super::ninja::{canonicalize, Manifest};
 use super::state::{self, State};
-use super::{graph, toolchain, CmakeBuildOptions};
+use super::{graph, portable, toolchain, CmakeBuildOptions};
 use crate::core::hash::Sha256;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-const SCHEMA: u32 = 1;
+const SCHEMA: u32 = 2;
 const RACY_NS: i128 = 2_000_000_000;
 
 #[derive(Serialize, Deserialize)]
@@ -41,6 +43,11 @@ struct Snapshot {
     /// Path, stamp (`None`: absent or not a file) and, for a racy non-output, its hash.
     files: Vec<(PathBuf, Option<Stamp>, Option<String>)>,
     dirs: Vec<(PathBuf, Option<Stamp>)>,
+    /// With --portable: the directories holding every path GCC searched,
+    /// by their own stamp. A new header that would shadow one in use has to
+    /// be created in one of them, which changes its stamp.
+    #[serde(default)]
+    searched: Vec<(PathBuf, Option<Stamp>)>,
 }
 
 fn file(build: &Path) -> PathBuf {
@@ -53,19 +60,24 @@ fn exe() -> Option<Stamp> {
 
 fn context(build: &Path, options: &CmakeBuildOptions) -> String {
     let text = format!(
-        "{}\n{}\n{:?}\n{}\n{}\n{}",
+        "{}\n{}\n{:?}\n{}\n{}\n{}\n{}\n{:?}",
         env!("CARGO_PKG_VERSION"),
         build.display(),
         options.targets,
         options.mitts_link,
         options.no_cache,
-        toolchain::environment()
+        options.portable,
+        toolchain::environment(),
+        (
+            std::env::var_os("MITTS_CMAKE_SOURCE_ROOT"),
+            std::env::var_os("MITTS_CMAKE_TRACE")
+        ),
     );
     Sha256::digest(text.as_bytes())
 }
 
-fn eligible(options: &CmakeBuildOptions) -> bool {
-    cfg!(target_os = "linux") && !options.portable
+fn eligible(_options: &CmakeBuildOptions) -> bool {
+    cfg!(target_os = "linux")
 }
 
 /// `Some(count)` when nothing could have changed since the snapshot.
@@ -87,6 +99,17 @@ pub(super) fn check(build: &Path, options: &CmakeBuildOptions) -> Option<usize> 
             return None;
         }
     }
+    if options.portable {
+        let roots = portable::Roots::load(build).ok()?;
+        if !guard::roots_canonical(&roots) {
+            return None;
+        }
+        for (dir, stamp) in &snap.searched {
+            if Stamp::of_dir(dir).as_ref() != Some(stamp) {
+                return None;
+            }
+        }
+    }
     for (path, stamp, hash) in &snap.files {
         if Stamp::of(path) != *stamp {
             return None;
@@ -100,8 +123,24 @@ pub(super) fn check(build: &Path, options: &CmakeBuildOptions) -> Option<usize> 
     Some(snap.count)
 }
 
+fn unavailable(build: &Path) -> PathBuf {
+    build.join(".mitts").join("cmake-noop.none")
+}
+
 pub(super) fn discard(build: &Path) {
     let _ = std::fs::remove_file(file(build));
+    let _ = std::fs::remove_file(unavailable(build));
+}
+
+/// A snapshot that did not match is stale; this build records a new one.
+pub(super) fn forget_stale(build: &Path) {
+    let _ = std::fs::remove_file(file(build));
+}
+
+/// Whether the last build left a snapshot, or found that it could not. When
+/// neither, the next unchanged build takes the full path once to record it.
+pub(super) fn settled(build: &Path) -> bool {
+    file(build).is_file() || unavailable(build).is_file()
 }
 
 /// Record the snapshot after a successful build, or remove a stale one.
@@ -111,6 +150,7 @@ pub(super) fn save(
     manifest: &Manifest,
     state: &State,
     seen: HashMap<PathBuf, Memo>,
+    cover: SearchCover,
     count: usize,
 ) {
     discard(build);
@@ -118,12 +158,19 @@ pub(super) fn save(
     if !eligible(options) {
         return;
     }
-    if let Some(snap) = collect(build, options, manifest, state, seen, count) {
-        if let Ok(bytes) = serde_json::to_vec(&snap) {
-            let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-            if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, &path).is_err() {
-                let _ = std::fs::remove_file(tmp);
-            }
+    let Some(snap) = collect(build, options, manifest, state, seen, &cover, count) else {
+        // Only a lasting reason (glob checks, symbolic targets, untraced
+        // compiles) should stop the next build from trying again; a
+        // directory changed in the last two seconds is not one.
+        if !cover.racy.get() {
+            let _ = std::fs::write(unavailable(build), b"");
+        }
+        return;
+    };
+    if let Ok(bytes) = serde_json::to_vec(&snap) {
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(tmp);
         }
     }
 }
@@ -134,6 +181,7 @@ fn collect(
     manifest: &Manifest,
     state: &State,
     seen: HashMap<PathBuf, Memo>,
+    cover: &SearchCover,
     count: usize,
 ) -> Option<Snapshot> {
     // Glob verification runs on every build, as in Ninja.
@@ -147,11 +195,19 @@ fn collect(
     }
     let plan = graph::plan(manifest, &producers, &wanted, build).ok()?;
     let now = super::freshness::nanos(std::time::SystemTime::now());
+    let (searched, read) = if options.portable {
+        searched(build, manifest, state, &plan.edges, cover, now)?
+    } else {
+        Default::default()
+    };
     // Path -> (is an output of this build, hash when known).
     let mut files: BTreeMap<PathBuf, (bool, Option<String>)> = BTreeMap::new();
     let absolute = |name: &str| build.join(canonicalize(name));
     for name in &manifest.files {
         files.insert(absolute(name), (false, None));
+    }
+    for path in read {
+        files.entry(path).or_insert((false, None));
     }
     for &i in &plan.edges {
         let edge = &manifest.edges[i];
@@ -164,10 +220,11 @@ fn collect(
         // An edge that never ran (CMake's regeneration after configure) has
         // no record; its inputs and outputs still decide.
         let record = state.edges.get(edge.outputs.first()?);
+        // With --portable a local clock proof's inputs are in `searched`.
         let clocked = record
             .and_then(|r| r.preprocessed.as_ref())
             .is_some_and(|p| p.local_clock.is_some());
-        if clocked {
+        if clocked && !options.portable {
             return None;
         }
         for output in &edge.outputs {
@@ -184,6 +241,9 @@ fn collect(
     }
     for (path, memo) in seen {
         files.entry(path).or_insert((false, Some(memo.hash)));
+    }
+    for (tool, _) in &cover.tools {
+        files.entry(PathBuf::from(tool)).or_insert((false, None));
     }
     let mut entries = Vec::with_capacity(files.len());
     for (path, (output, known)) in files {
@@ -223,5 +283,64 @@ fn collect(
         count,
         files: entries,
         dirs,
+        searched,
     })
 }
+
+// Every portable compile that carries a proof must have had its search
+// validated in this build; its directories are recorded once none of them
+// changed in the last two seconds. Compiles without a proof (their probe
+// fails) keep the depfile check here too.
+fn searched(
+    build: &Path,
+    manifest: &Manifest,
+    state: &State,
+    edges: &[usize],
+    cover: &SearchCover,
+    now: i128,
+) -> Option<Searched> {
+    let roots = portable::Roots::load(build).ok()?;
+    // Local clock proofs list raw paths; keep them apart from search names.
+    let (mut absent, mut listed, mut read) = (Vec::new(), Vec::new(), Vec::new());
+    for &i in edges {
+        let edge = &manifest.edges[i];
+        if classify::edge_kind(edge) != Kind::Compile || roots.apply(edge).is_none() {
+            continue;
+        }
+        let output = edge.outputs.first()?;
+        let Some(proof) = state
+            .edges
+            .get(output)
+            .and_then(|r| r.preprocessed.as_ref())
+        else {
+            continue;
+        };
+        if let Some(clock) = &proof.local_clock {
+            let (files, missing, directories) = clock.parts();
+            read.extend(files.iter().map(|(path, _)| PathBuf::from(path)));
+            absent.extend(
+                missing
+                    .iter()
+                    .map(|m| Path::new(m).parent().map(Path::to_path_buf)),
+            );
+            listed.extend(directories.iter().map(PathBuf::from));
+        } else if !cover.outputs.contains(output) {
+            return None;
+        }
+    }
+    let mut dirs = guard::search_directories(&cover.missing, &cover.headers, &roots)?;
+    dirs.extend(absent.into_iter().collect::<Option<Vec<_>>>()?);
+    dirs.extend(listed);
+    let mut stamps = Vec::with_capacity(dirs.len());
+    for dir in dirs {
+        let stamp = Stamp::of_dir(&dir)?;
+        if stamp.is_some_and(|s| now - s.mtime_ns < RACY_NS || now - s.ctime_ns < RACY_NS) {
+            cover.racy.set(true);
+            return None;
+        }
+        stamps.push((dir, stamp));
+    }
+    Some((stamps, read))
+}
+
+type Searched = (Vec<(PathBuf, Option<Stamp>)>, Vec<PathBuf>);

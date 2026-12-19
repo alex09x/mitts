@@ -17,8 +17,19 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-mod guard;
+pub(super) mod guard;
 mod storage;
+
+/// What the validated searches of one build cover, for the no-op snapshot.
+#[derive(Default)]
+pub(super) struct SearchCover {
+    pub outputs: HashSet<String>,
+    pub missing: Vec<String>,
+    pub headers: Vec<String>,
+    pub tools: Vec<(String, Stamp)>,
+    /// Set when a searched directory was too recent to record.
+    pub racy: std::cell::Cell<bool>,
+}
 
 #[derive(Debug)]
 struct Observation {
@@ -50,6 +61,26 @@ impl Collector {
                 },
             );
         }
+    }
+
+    pub fn cover(&self) -> SearchCover {
+        let mut cover = SearchCover::default();
+        let Ok(found) = self.found.lock() else {
+            return cover;
+        };
+        for (output, obs) in found.iter() {
+            cover.outputs.insert(output.clone());
+            cover.missing.extend(obs.search.missing.iter().cloned());
+            cover.headers.extend(obs.search.headers.iter().cloned());
+            cover
+                .tools
+                .extend(obs.search.tools.iter().map(|(p, s)| (p.clone(), *s)));
+        }
+        cover.missing.sort_unstable();
+        cover.missing.dedup();
+        cover.headers.sort_unstable();
+        cover.headers.dedup();
+        cover
     }
 }
 

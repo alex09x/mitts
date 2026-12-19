@@ -38,6 +38,12 @@ int main() { return VALUE + EXTRA; }
     fs::write(root.join("fallback/value.h"), "#define VALUE 5\n").unwrap();
 }
 
+// An unchanged build answered without recompiling anything: by the stamp
+// snapshot or, when that cannot vouch for the searches, the local plan.
+fn fast(log: &str) -> bool {
+    log.contains("no input changed") || log.contains("local plan verified")
+}
+
 fn build(root: &Path, result: i32) -> String {
     build_with_mode(root, result, None)
 }
@@ -137,11 +143,11 @@ fn unmapped_compiles_keep_the_local_plan() {
     .unwrap();
     build(&root, 5);
     let again = build(&root, 5);
-    assert!(again.contains("local plan verified"), "{again}");
+    assert!(fast(&again), "{again}");
     fs::write(root.join("fallback/value.h"), "#define VALUE 7\n").unwrap();
     let changed = build(&root, 7);
-    assert!(!changed.contains("local plan verified"), "{changed}");
-    assert!(build(&root, 7).contains("local plan verified"));
+    assert!(!fast(&changed), "{changed}");
+    assert!(fast(&build(&root, 7)));
 }
 
 // Without --portable a header edit that keeps the preprocessed code restores
@@ -329,6 +335,32 @@ fn static_libraries_are_restored_in_another_checkout() {
     assert!(archive(&logs[1]).ends_with("(cached)"), "{}", logs[1]);
 }
 
+// With --portable the stamp snapshot also records the directories GCC
+// searched. A header created in front of the one in use must still win,
+// and so must an optional header that starts to exist.
+#[test]
+fn portable_stamp_snapshot_sees_new_shadowing_headers() {
+    if std::env::var_os("MITTS_TEST_DIRECT").is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("stamped");
+    project(&root);
+    // Searched directories are recorded only when older than two seconds.
+    std::thread::sleep(std::time::Duration::from_millis(2200));
+    build(&root, 5);
+    build(&root, 5);
+    let quiet = build(&root, 5);
+    assert!(quiet.contains("no input changed"), "{quiet}");
+    fs::write(root.join("first/value.h"), "#define VALUE 8\n").unwrap();
+    assert!(!fast(&build(&root, 8)));
+    std::thread::sleep(std::time::Duration::from_millis(2200));
+    build(&root, 8);
+    assert!(build(&root, 8).contains("no input changed"));
+    fs::write(root.join("first/optional.h"), "#define EXTRA 3\n").unwrap();
+    assert!(!fast(&build(&root, 11)));
+}
+
 // The no-op check compares directory stamps instead of each path GCC
 // probed. A header created in front of the one in use must still win.
 #[test]
@@ -343,10 +375,10 @@ fn directory_guard_still_sees_a_new_shadowing_header() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     build(&root, 5);
     let held = build(&root, 5);
-    assert!(held.contains("directory guard held"), "{held}");
+    assert!(fast(&held), "{held}");
     fs::write(root.join("first/value.h"), "#define VALUE 8\n").unwrap();
     let shadowed = build(&root, 8);
-    assert!(!shadowed.contains("local plan verified"), "{shadowed}");
+    assert!(!fast(&shadowed), "{shadowed}");
     fs::write(root.join("first/optional.h"), "#define EXTRA 3\n").unwrap();
     build(&root, 11);
 }
@@ -422,15 +454,15 @@ fn local_plan_needs_no_shared_history_and_revalidates_missing_inputs() {
     build(&root, 5);
     fs::remove_dir_all(tmp.path().join("cache")).unwrap();
     let warm = build(&root, 5);
-    assert!(warm.contains("local plan verified"), "{warm}");
+    assert!(fast(&warm), "{warm}");
     assert!(!tmp.path().join("cache").exists());
     let untraced = build_with_mode(&root, 5, Some("off"));
-    assert!(!untraced.contains("local plan verified"));
+    assert!(!fast(&untraced));
     build(&root, 5);
     fs::remove_file(root.join("build/app")).unwrap();
     let restored = build(&root, 5);
-    assert!(!restored.contains("local plan verified"));
-    assert!(build(&root, 5).contains("local plan verified"));
+    assert!(!fast(&restored));
+    assert!(fast(&build(&root, 5)));
     fs::write(root.join("first/value.h"), "#define VALUE 10\n").unwrap();
     build(&root, 10);
     fs::write(root.join("first/optional.h"), "#define EXTRA 2\n").unwrap();

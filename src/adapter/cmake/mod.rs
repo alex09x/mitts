@@ -97,8 +97,12 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
         );
         return Ok(0);
     }
+    noop::forget_stale(&build);
     let mut manifest = ninja::load(&build, "build.ninja")?;
-    if let Some(count) = local::check(&build, options, &manifest, jobs) {
+    let local = noop::settled(&build)
+        .then(|| local::check(&build, options, &manifest, jobs))
+        .flatten();
+    if let Some(count) = local {
         if options.verbose > 0 {
             eprintln!("      local plan verified");
         }
@@ -179,6 +183,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     state.edges.extend(report.records);
     add(&mut counts, report.counts);
     let collector = std::mem::take(&mut hasher.local);
+    let cover = collector.cover();
     let seen = hasher.seen();
     if counts.ran > 0 || counts.restored > 0 || counts.failed > 0 || hasher.changed() {
         finish(&mut state, hasher, &build)?;
@@ -194,7 +199,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     }
     let total = counts.ran + counts.restored + counts.up_to_date;
     if counts.failed == 0 {
-        noop::save(&build, options, &manifest, &state, seen, total);
+        noop::save(&build, options, &manifest, &state, seen, cover, total);
     } else {
         noop::discard(&build);
     }
