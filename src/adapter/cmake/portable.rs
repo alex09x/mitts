@@ -34,6 +34,20 @@ pub struct Candidate {
 }
 
 impl Roots {
+    // Model the GCC paths in a recorded Linux diagnostic, regardless of
+    // the test host's path syntax. No real checkout or compiler is involved.
+    #[cfg(test)]
+    pub(super) fn test_roots(source: &str) -> Self {
+        Self {
+            roots: [
+                (format!("{source}/build/"), "/mitts/build/"),
+                (format!("{source}/"), "/mitts/src/"),
+            ],
+            suffix: String::new(),
+            absent: Default::default(),
+        }
+    }
+
     pub fn load(build: &Path) -> Result<Self> {
         let cache = std::fs::read_to_string(build.join("CMakeCache.txt"))?;
         let source = cache

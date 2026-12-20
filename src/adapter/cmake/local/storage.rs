@@ -41,7 +41,11 @@ mod tests {
         };
         write(build, &plan).unwrap();
         assert_eq!(load(build).unwrap().generator, plan.generator);
-        state::State::default().save(build).unwrap();
+        // Two writes of identical bytes can have the same length and
+        // timestamp. Write a different state even on coarse clocks.
+        let mut changed = state::State::default();
+        changed.edges.insert("new.o".into(), Default::default());
+        changed.save(build).unwrap();
         assert!(load(build).is_none());
     }
 }

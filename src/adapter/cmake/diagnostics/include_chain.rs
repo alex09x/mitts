@@ -103,13 +103,7 @@ mod tests {
                    In function 'void f()':\n\
                    inlined from 'void g()' at /old/a.cpp:4:5:\n\
                    /usr/include/x.h:8:2: warning: test\n";
-        let tmp = tempfile::tempdir().unwrap();
         let case = |dir: &str| {
-            std::fs::write(
-                tmp.path().join("CMakeCache.txt"),
-                format!("CMAKE_HOME_DIRECTORY:INTERNAL={dir}\n"),
-            )
-            .unwrap();
             let edge = Edge {
                 inputs: vec![format!("{dir}/a.cpp")],
                 ..Default::default()
@@ -118,7 +112,7 @@ mod tests {
                 (edge.inputs[0].clone(), "a".into()),
                 ("/usr/include/x.h".into(), "b".into()),
             ];
-            (Roots::load(tmp.path()).unwrap(), edge, inputs)
+            (Roots::test_roots(dir), edge, inputs)
         };
         let (old, edge, inputs) = case("/old");
         let encoded = encode(&old, &edge, log, &inputs).unwrap();
