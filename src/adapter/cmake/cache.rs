@@ -102,6 +102,9 @@ fn base_payload(
         }
     }
     payload.push_str(&toolchain::environment());
+    if inputs && plan.kind == Kind::Compile {
+        super::header_search::Search::new(build_dir, edge)?.append_optional(&mut payload)?;
+    }
     if !inputs {
         payload.push_str("inputs by text\n");
     }

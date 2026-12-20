@@ -23,6 +23,7 @@ pub mod exec;
 pub mod freshness;
 pub mod graph;
 pub mod hasher;
+mod header_search;
 pub mod job;
 mod linker;
 mod local;
@@ -72,6 +73,9 @@ pub fn build(options: &CmakeBuildOptions) -> Result<i32> {
     let cwd = std::env::current_dir()?;
     let source = cwd.join(options.source_dir.clone().unwrap_or_else(|| ".".into()));
     let build = cwd.join(options.build_dir.clone().unwrap_or_else(|| "build".into()));
+    // Two first builds must not both run configure or replace the Ninja stub.
+    // CMake's try_compile children have their own scratch build directories.
+    let _lock = lock_directory(&build)?;
     let mut args = options.configure_args.clone();
     if options.mitts_link && !build.join("build.ninja").is_file() {
         // CMake 4 and Wefti can request GNU ld depfiles. Mitts Link cannot emit
@@ -79,19 +83,27 @@ pub fn build(options: &CmakeBuildOptions) -> Result<i32> {
         args.insert(0, "-DCMAKE_LINK_DEPENDS_USE_LINKER=FALSE".into());
     }
     configure::ensure_configured(&source, &build, &args, options.verbose)?;
-    build_directory(&build.canonicalize()?, options)
+    build_locked(&build.canonicalize()?, options)
+}
+
+fn lock_directory(build: &std::path::Path) -> Result<FileLock> {
+    FileLock::acquire_exclusive(&build.join(".mitts").join("build.lock"))
+        .context("failed to lock the build directory")
 }
 
 /// Builds an already configured directory (`options.source_dir` and the configure
 /// arguments are not used).
 pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> Result<i32> {
+    let _lock = lock_directory(build)?;
+    build_locked(build, options)
+}
+
+fn build_locked(build: &std::path::Path, options: &CmakeBuildOptions) -> Result<i32> {
     if options.single_pass && (options.portable || options.no_cache) {
         bail!("--single-pass requires caching and cannot be combined with --portable");
     }
     let started = Instant::now();
     let build = build.to_path_buf();
-    let _lock = FileLock::acquire_exclusive(&build.join(".mitts").join("build.lock"))
-        .context("failed to lock the build directory")?;
 
     let jobs = crate::core::jobs::limit()?;
     let mut partial = match noop::check(&build, options) {

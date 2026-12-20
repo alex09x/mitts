@@ -138,6 +138,7 @@ fn cached_edge(
         .as_ref()
         .filter(|roots| plan.kind == Kind::Compile && roots.arguments(edge).is_some());
     let direct = portable.and_then(|_| super::direct::lookup(shared, edge));
+    let search = || super::header_search::Search::new(dir, edge);
     // A depfile alone cannot prove that a higher-priority header is still absent.
     // A portable compile whose probe failed has no proof and will fail again:
     // it keeps the depfile check, as without --portable, instead of rerunning.
@@ -157,8 +158,9 @@ fn cached_edge(
         let key_now = if direct.is_some() {
             Some(cache::key_from_refs(base, record.discovered.iter()))
         } else if plan.kind == Kind::Compile {
-            cache::still_matches(record.discovered.iter(), dir, shared.hasher)
-                .then(|| cache::key_from_refs(base, record.discovered.iter()))
+            (cache::still_matches(record.discovered.iter(), dir, shared.hasher)
+                && search().is_some_and(|s| s.clear(record.discovered.iter())))
+            .then(|| cache::key_from_refs(base, record.discovered.iter()))
         } else {
             Some(base.to_string())
         };
@@ -171,7 +173,9 @@ fn cached_edge(
         if let Some((key, entry, discovered)) =
             cache::lookup(store, plan.kind, base, dir, shared.hasher)
         {
-            if cache::restore(store, &entry, dir, shared.hasher).is_ok() {
+            if (plan.kind != Kind::Compile || search().is_some_and(|s| s.clear(&discovered)))
+                && cache::restore(store, &entry, dir, shared.hasher).is_ok()
+            {
                 let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
                     preprocessed: None,
                     compile_us: previous.and_then(|r| r.compile_us),

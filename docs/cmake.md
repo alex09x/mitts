@@ -32,9 +32,16 @@ Mitts never restores objects by preprocessed text when source columns can
 affect the result through `std::source_location`.
 
 `--single-pass` cannot be combined with `--portable` or `--no-cache`.
-Depfiles list the headers the compiler read. If a new header could shadow
-an existing one earlier in the include path, use `--portable` to check
-the search or start with a clean build directory and cache.
+Depfiles list only the headers the compiler read. If a depfile lists
+`fallback/api/value.h` and a new `first/api/value.h` takes precedence,
+Mitts checks that path before reusing the object.
+
+For literal `__has_include` tests in the source file, Mitts checks
+whether the named file exists beside the source or in an explicit
+include directory. This cannot reconstruct every compiler search.
+For macro-generated paths or nested optional includes inside headers,
+use `--portable` with GCC search tracing or start with an empty build
+directory and cache.
 
 ## How it works
 
@@ -47,6 +54,9 @@ the search or start with a clean build directory and cache.
    up its key in the cache and restores the outputs, or runs the command and stores them.
 4. When a `CMakeLists.txt` changes, CMake's own rule configures again before the build.
 
+Two Mitts builds in the same directory take turns, including the first
+configure. Use separate build directories for different configurations.
+
 You can also point `MITTS_CMAKE` at Wefti's `bin/cmake` compatibility command.
 Use a fresh build directory when switching generators or enabling Mitts Link.
 See [Comparing CMake and Wefti](cmake-diff.md) for the offline test procedure.
@@ -55,7 +65,7 @@ See [Comparing CMake and Wefti](cmake-diff.md) for the offline test procedure.
 
 | Edge | Key |
 |---|---|
-| Compile | command, source, compiler (driver, `cc1`/`cc1plus`, `--version`), environment such as `CPATH`, and every header the compiler reported with `-MD` |
+| Compile | command, source, compiler (driver, `cc1`/`cc1plus`, `--version`), environment such as `CPATH`, literal optional header checks, and every header the compiler reported with `-MD` |
 | Static library | command, every object, the archiver |
 | Link | command, every object and library on the line (`-l` resolved as the linker would), the C runtime files and the linker |
 

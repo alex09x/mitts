@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-const SCHEMA: u32 = 4;
+const SCHEMA: u32 = 5;
 
 mod partial;
 mod search;
@@ -243,6 +243,7 @@ fn collect(
         files.entry(path).or_insert((false, None, false));
     }
     let mut deps: HashSet<&str> = HashSet::new();
+    let mut include_dirs = HashSet::new();
     for &i in &plan.edges {
         let edge = &manifest.edges[i];
         if edge.is_phony() {
@@ -254,6 +255,13 @@ fn collect(
         // An edge that never ran (CMake's regeneration after configure) has
         // no record; its inputs and outputs still decide.
         let record = state.edges.get(edge.outputs.first()?);
+        if classify::edge_kind(edge) == Kind::Compile
+            && !options.portable
+            && record.is_some_and(|r| r.key.is_some())
+        {
+            super::header_search::Search::new(build, edge)?
+                .watch(record?.discovered.iter(), &mut include_dirs)?;
+        }
         // With --portable a local clock proof's inputs are in `searched`.
         let clocked = record
             .and_then(|r| r.preprocessed.as_ref())
@@ -320,6 +328,7 @@ fn collect(
             dirs.extend(plan.search_dirs);
         }
     }
+    dirs.extend(include_dirs);
     dirs.sort();
     dirs.dedup();
     let dirs = dirs

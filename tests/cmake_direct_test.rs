@@ -238,10 +238,7 @@ fn unchanged_builds_skip_the_graph_and_edits_are_seen() {
     assert!(!run(6));
     assert!(run(6));
     fs::write(root.join("first/value.h"), "#define VALUE 8\n").unwrap();
-    // A new header in an include directory is not tracked by Ninja either;
-    // the depfile still names the old one. Touching the source picks it up.
-    let source = root.join("main.cpp");
-    fs::write(&source, fs::read_to_string(&source).unwrap() + "\n").unwrap();
+    // The search order changed without touching the source or the old header.
     assert!(!run(8));
 }
 
