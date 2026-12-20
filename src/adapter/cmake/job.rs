@@ -22,7 +22,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 mod command;
+pub(super) mod indexing;
 use command::{read_depfile, run};
+use indexing::{Indexing, ProbeTiming};
 
 /// What happened to an edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +91,7 @@ pub(super) fn classify_plan(shared: &Shared<'_>, index: usize) -> Result<Cacheab
     Ok(plan)
 }
 
-pub fn process(shared: &Shared<'_>, index: usize) -> Done {
+pub(super) fn process(shared: &Shared<'_>, index: usize, indexing: Indexing) -> Done {
     if shared
         .trusted
         .contains(&shared.manifest.edges[index].outputs[0])
@@ -111,7 +113,7 @@ pub fn process(shared: &Shared<'_>, index: usize) -> Done {
         _ => None,
     };
     let mut done = match &base {
-        Some((plan, base)) => cached_edge(shared, edge, plan, base, previous),
+        Some((plan, base)) => cached_edge(shared, edge, plan, base, previous, indexing),
         None => plain_edge(shared, edge, previous),
     };
     done.uncached = reason;
@@ -124,6 +126,7 @@ fn cached_edge(
     plan: &Cacheable,
     base: &str,
     previous: Option<&EdgeRecord>,
+    indexing: Indexing,
 ) -> Done {
     let dir = shared.build_dir;
     let command = command_digest(edge);
@@ -194,23 +197,13 @@ fn cached_edge(
         }
     }
     let matching = previous.filter(|r| r.command == command);
-    // Probe before compiling when an earlier build or a portable search
-    // could supply the object. On a cold miss the probe can run alongside.
-    let manifest = |key: &str| {
-        shared
-            .store
-            .is_some_and(|s| s.ac.get_manifest(key).ok().flatten().is_some())
+    let timing = if plan.kind == Kind::Compile {
+        indexing.probe(shared, edge, base, previous, portable)
+    } else {
+        ProbeTiming::Skip
     };
-    let known = || {
-        previous.is_some()
-            || manifest(base)
-            || portable.is_some_and(|_| {
-                super::direct::index(shared, edge).is_none_or(|index| manifest(&index))
-            })
-    };
-    let wants = plan.kind == Kind::Compile && shared.store.is_some_and(|s| !s.single_pass);
-    let alongside = wants && !known();
-    let probe = if wants && !alongside {
+    let alongside = timing == ProbeTiming::Alongside;
+    let probe = if timing == ProbeTiming::Before {
         super::preprocess::probe(edge, shared, matching)
     } else {
         None

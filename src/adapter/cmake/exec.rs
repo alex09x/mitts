@@ -12,6 +12,7 @@
 //! within the job limit and the depth of its pool, and the first failure stops new starts.
 
 use super::graph::Plan;
+use super::job::indexing::Indexing;
 use super::job::{self, Done, Outcome, Shared};
 use super::state::EdgeRecord;
 use std::cmp::Reverse;
@@ -95,6 +96,10 @@ fn critical_paths(shared: &Shared<'_>, plan: &Plan) -> HashMap<usize, u64> {
 }
 
 pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report {
+    let indexing = Indexing::choose(shared, plan);
+    if verbose > 0 && indexing == Indexing::OnDemand {
+        eprintln!("      large cold batch: defer text index for new objects");
+    }
     let manifest = shared.manifest;
     let paths = if jobs > 1 {
         critical_paths(shared, plan)
@@ -181,7 +186,7 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
                 running += 1;
                 let tx = tx.clone();
                 scope.spawn(move || {
-                    let done = job::process(shared, edge_index);
+                    let done = job::process(shared, edge_index, indexing);
                     let _ = tx.send((edge_index, done));
                 });
             }

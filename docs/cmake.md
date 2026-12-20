@@ -9,23 +9,27 @@ the command may change. The design and the plan are in
 mitts cmake build                                   # source ., build directory ./build
 mitts cmake build -S . -B build -- -DCMAKE_BUILD_TYPE=Release
 mitts cmake build -B build --target fmt -j 16
-mitts cmake build -B build --single-pass -j 32
+mitts cmake build -B build -j 32
 mitts cmake build -B build --linker=mitts -v
 mitts cmake build -v                                # commands, and why an edge ran uncached
 ```
 
-## Choosing a preprocessing mode
+## How Mitts chooses when to preprocess
 
-For a clean build, try `--single-pass`. Mitts runs the original compile
-command and uses the compiler's `-MD` dependency file to cache the result.
-It skips the separate `-E` pass. An exact match can still restore an object
-after you delete it or revert an edit.
+Run `mitts cmake build` for both clean builds and edits. When the selected
+targets have at least 32 compile steps without local records, Mitts defers
+the extra GCC `-E` pass for new objects with no cache history. The compiler
+still runs the original command and writes dependencies with `-MD`. Exact
+cache hits and reverts work immediately.
 
-The default mode also indexes preprocessed code. Keep it when switching
-commits or editing shared headers: a change to an unused macro can leave
-the compiled code unchanged. A build made with `--single-pass` does not
-populate that index. Neither mode restores objects by preprocessed text
-when source columns can affect the result through `std::source_location`.
+The first edit can require recompilation even if the change only affects
+an unused macro. On that miss Mitts indexes the new preprocessed code.
+Later edits can reuse it. Smaller builds and `--portable` builds start
+indexing on the first compile. Use `-v` to see when indexing is deferred.
+
+The optional `--single-pass` override skips text indexing even on edits.
+Mitts never restores objects by preprocessed text when source columns can
+affect the result through `std::source_location`.
 
 `--single-pass` cannot be combined with `--portable` or `--no-cache`.
 Depfiles list the headers the compiler read. If a new header could shadow
