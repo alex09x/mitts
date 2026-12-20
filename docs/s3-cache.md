@@ -60,7 +60,9 @@ Readers and writers can use different cache directories, including with unpacked
 
 Each object uses the first six hex digits of its own hash in three pairs. For example, a blob whose SHA-256 starts with `0012ef` goes under `cas/00/12/ef/`. The filename keeps all 64 digits. Mitts computes the key directly without listing directories or creating empty prefixes.
 
-Use the same layout on readers and writers. The v2 client leaves flat v1 objects untouched and skips them on lookup. After upgrading, a writer needs to populate v2 on a local cache miss. Keep any v1 expiration rules until you retire the old data.
+Since 0.6 the [local shared cache](architecture.md#4-store-layout) uses the same partition and shard names. The S3 layout stays at v2. You can keep your bucket, prefix and existing v2 objects. Local action records and remote records use different formats. Let Mitts transfer them.
+
+If an earlier client wrote under `<prefix>/v1/`, retire that prefix only after all clients have upgraded. A bucket administrator can expire it separately. The local `mitts gc --legacy` command never contacts S3.
 
 The writer uploads blobs before the action record and uses conditional PUT. The reader checks lengths and hashes before publishing a local action. A missing blob or an unavailable bucket causes local compilation. A corrupt existing object may require the bucket owner to remove it. Conditional writes cannot repair an existing object under the same key.
 

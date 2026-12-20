@@ -13,6 +13,9 @@
 //! queue on the shared single-flight lock: their results cannot be shared anyway, and a
 //! swarm of 12 worktrees otherwise compiles the unit twelve times in a row.
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -76,7 +79,7 @@ fn a_path_embedding_artifact_leaves_a_leak_marker_and_per_checkout_locks() {
     write_workspace(first.path());
     mitts_build(first.path(), cache.path());
 
-    let markers = cache.path().join("ac").join("ws_leak");
+    let markers = rust_cache(cache.path()).join("actions").join("ws_leak");
     let count = mitts::core::cache_layout::entries(&markers)
         .map(|d| d.count())
         .unwrap_or(0);
@@ -101,13 +104,14 @@ fn a_path_embedding_artifact_leaves_a_leak_marker_and_per_checkout_locks() {
     let second = TempDir::new().unwrap();
     write_workspace(second.path());
     mitts_build(second.path(), cache.path());
-    let entries: Vec<String> = mitts::core::cache_layout::entries(cache.path().join("ac"))
-        .unwrap()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| fs::read_to_string(e.path()).ok())
-        .filter(|body| body.contains(":ws_leak:"))
-        .collect();
+    let entries: Vec<String> =
+        mitts::core::cache_layout::entries(rust_cache(cache.path()).join("actions"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_none())
+            .filter_map(|e| fs::read_to_string(e.path()).ok())
+            .filter(|body| body.contains(":ws_leak:"))
+            .collect();
     assert!(
         entries.len() >= 2,
         "each checkout publishes its own :ws_leak: entry, found {}",

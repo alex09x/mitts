@@ -123,6 +123,7 @@ mod tests {
             producers: &producers,
             build_dir: path,
             store: None,
+            pool: None,
             hasher: &Default::default(),
             previous: &HashMap::new(),
             console: false,

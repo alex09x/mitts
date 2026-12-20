@@ -55,15 +55,10 @@ pub fn superseded_executables(
         .flatten()
     {
         let path = dir_entry.path();
-        let Some(key) = path
-            .extension()
-            .is_some_and(|e| e == "json")
-            .then(|| path.file_stem().and_then(|s| s.to_str()))
-            .flatten()
-        else {
+        let Some(key) = ac.file_id(&path) else {
             continue;
         };
-        if let Ok(Some(e)) = ac.get(key) {
+        if let Some(e) = ac.read_id(key) {
             if e.target_scopes.is_empty() || e.action_id.is_empty() {
                 unscoped.extend(e.outputs.iter().map(|o| o.cas_hash.clone()));
             } else {

@@ -12,6 +12,9 @@
 //! `error[E0463]: can't find crate` on unit-test and integration-test targets in multi-crate
 //! workspaces (such as `rust-analyzer`).
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -175,7 +178,7 @@ fn workspace_all_targets_check_resolves_unit_test_deps_across_rebuilds() {
 
     // Pure binary crates (`ra_cli`) must never publish bogus `libra_cli-*.rmeta` entries into CAS
     // named artifact directories during `check --all-targets`.
-    let meta_dir = cache.join("cas").join("artifacts-meta");
+    let meta_dir = rust_cache(&cache).join("cas/artifacts-meta");
     if meta_dir.is_dir() {
         for entry in fs::read_dir(&meta_dir).unwrap().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();

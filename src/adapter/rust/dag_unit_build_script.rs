@@ -52,7 +52,7 @@ pub(crate) fn create_unit_staging_dir(
 
 pub(crate) fn create_staging_dir(cas_root: &Path, clean_crate: &str) -> Result<PathBuf> {
     static STAGE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let tmp_root = cas_root.join("tmp");
+    let tmp_root = crate::core::cache_namespace::compiler_tmp(cas_root);
     fs::create_dir_all(&tmp_root)?;
     let mut rng = super::dag_scheduler::FastPrng::from_env();
     for _ in 0..64 {
@@ -149,7 +149,7 @@ pub(crate) fn run_build_script_if_needed<'a>(
     // its writes are present; elsewhere (another project, after `clean`) it runs again.
     let script_cache_dir = build_key_opt.as_deref().map(|key| {
         (
-            ctx.cas.root().join("build_scripts").join(key),
+            super::build_script_cas::ScriptPaths::new(ctx.cas.root(), key).dir,
             key.to_string(),
         )
     });
@@ -353,7 +353,7 @@ pub(crate) fn run_build_script_if_needed<'a>(
                     jobserver_auth: ctx.jobserver.and_then(|j| j.auth()),
                     deps_dir: active_bdeps.as_deref().or(Some(&artifacts_dir)),
                     target_dir: Some(ctx.target_dir),
-                    cache_root: ctx.cas.root().parent(),
+                    cache_root: Some(ctx.cas.cache_root()),
                 };
                 let out_res = inv.execute();
                 drop(_clippy_job);

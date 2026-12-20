@@ -7,6 +7,9 @@
  * Project: https://github.com/alex09x/mitts
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use mitts::adapter::{RustAdapter, RustBuildOptions};
 use std::{
     fs,
@@ -52,7 +55,7 @@ fn cold_warm_and_cross_worktree_builds_reuse_artifacts() {
         ..Default::default()
     };
     assert!(RustAdapter::build_native(&other).unwrap().1.success);
-    let count = fs::read_dir(cache.join("cas/artifacts"))
+    let count = fs::read_dir(rust_cache(&cache).join("cas/artifacts"))
         .unwrap()
         .flatten()
         .filter(|entry| {

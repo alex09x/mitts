@@ -94,15 +94,15 @@ can be configured via `settings set target.source-map "" <workspace_root>`.
 
 ```
 --cache-dir | $MITTS_CACHE_DIR | $XDG_CACHE_HOME/mitts | ~/.cache/mitts
-├── cas/
-│   ├── objects/aa/bb/cc/<sha256> immutable objects, mode 0444
-│   ├── metadata/aa/bb/cc/        build directives by action
-│   ├── artifacts/                named views of objects for rustc -L / --extern
-│   ├── build_scripts/<base>/<exec>/{meta.toml, out/}
-│   └── tmp/                      staging for atomic publish
-├── ac/aa/bb/cc/                  action cache entries
-├── ac/manifests/aa/bb/cc/        action manifests
-├── locks/aa/bb/cc/               single-flight locks per action key
+├── v2/<target>/<toolchain-hash>/
+│   ├── cas/aa/bb/cc/<sha256>     immutable objects
+│   ├── cas/artifacts/            named views for rustc
+│   ├── cas/metadata/             build directives by action
+│   ├── cas/build_scripts/<base>/<exec>/
+│   ├── cas/tmp/                  staging for atomic publication
+│   ├── actions/aa/bb/cc/<id>     action records
+│   ├── actions/manifests/        extra input manifests
+│   └── locks/aa/bb/cc/           single-flight locks
 ├── jobserver/                    managed token pool
 ├── sources/<crate>-<version>/    unpacked registry sources
 └── index/                        cached sparse-index entries
@@ -111,13 +111,16 @@ can be configured via `settings set target.source-map "" <workspace_root>`.
 Local and [S3](s3-cache.md) keys use the first three bytes of each SHA-256
 digest as directory names. A digest starting with `0012ef` goes under
 `00/12/ef/` and keeps its full name. Mitts creates directories on demand.
-Existing flat files keep their paths until eviction. Short, non-hash names
-stay at the top level. The named library directories stay flat for rustc.
+The Rust adapter hashes the compiler version and uses the target triple.
+For cross-builds the host compiler runs proc macros and build scripts, so
+their shared artifacts go under the host triple. The CMake adapter uses
+`cmake-v1-<target>` and the tools for each action. The C adapter uses
+`c-v1-<target>`. The named library directories stay flat for rustc.
 
 Each action lists all its outputs. Several actions can share an object when
-their output bytes match. Local GC scans both layouts. After removing an
-object, it drops inactive action records that reference that object. It
-considers each remaining object separately for eviction.
+their bytes match within a partition. [GC](cache-limits.md) scans all
+partitions and the previous layout under one size limit. Removing an object
+invalidates the actions that reference it only in its own partition.
 
 One resolver (`core::cache_root`) picks that root for every store, so an explicit
 `--cache-dir` (or `RustBuildOptions::cache_dir`) relocates all of them together;
@@ -143,7 +146,7 @@ For every unit whose dependencies are ready:
    locking: another process may have finished it while we waited). If it is
    still missing, compile.
 4. **Publish:** copy each output into `cas/tmp/`, mark it read-only, then
-   `rename` it into `objects/`. An interrupted build never leaves a partial
+   `rename` it into its shard under `cas/`. An interrupted build never leaves a partial
    object. The action cache entry is written only after all outputs are stored.
 
 ### Scheduling and concurrency

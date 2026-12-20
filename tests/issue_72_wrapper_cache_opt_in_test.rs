@@ -15,6 +15,9 @@
 
 #![cfg(unix)]
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -183,7 +186,7 @@ fn issue_72_default_without_opt_in_stays_uncached_and_warns() {
         assert_eq!(ws.take_logged_lines().len(), 2, "run {run}");
     }
 
-    let shared_objects = mitts::core::cache_layout::entries(ws.cache.join("cas/objects"))
+    let shared_objects = mitts::core::cache_layout::entries(rust_cache(&ws.cache).join("cas"))
         .map(|entries| entries.flatten().count())
         .unwrap_or(0);
     assert_eq!(shared_objects, 0);

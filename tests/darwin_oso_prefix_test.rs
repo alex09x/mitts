@@ -19,6 +19,9 @@
 
 #![cfg(target_os = "macos")]
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -115,7 +118,7 @@ fn a_linked_binary_names_no_checkout_path_and_is_shared_across_checkouts() {
 
     // No leak marker, and a second checkout of the same source is a full cache hit.
     assert!(
-        fs::read_dir(cache.path().join("ac/ws_leak"))
+        fs::read_dir(rust_cache(cache.path()).join("actions/ws_leak"))
             .map(|d| d.count() == 0)
             .unwrap_or(true),
         "no :ws_leak: marker for a binary without checkout paths"

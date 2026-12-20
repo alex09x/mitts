@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
 
-const STORES: [&str; 6] = ["cas", "ac", "locks", "jobserver", "sources", "index"];
+const STORES: [&str; 7] = ["cas", "ac", "locks", "jobserver", "sources", "index", "v2"];
 
 fn copy_dir(src: &Path, dst: &Path) {
     fs::create_dir_all(dst).unwrap();
@@ -111,7 +111,14 @@ fn assert_build_ok(output: std::process::Output) {
 
 fn assert_every_store_under(root: &Path) {
     let present = stores_under(root);
-    for name in ["cas", "ac", "sources", "index"] {
+    let partitions = mitts::core::cache_namespace::list(root).unwrap();
+    assert!(!partitions.is_empty());
+    for ns in partitions {
+        for name in ["cas", "actions", "locks"] {
+            assert!(ns.path(root).join(name).is_dir());
+        }
+    }
+    for name in ["v2", "sources", "index"] {
         assert!(
             present.contains(&name),
             "{name} missing under {}: found {present:?}",

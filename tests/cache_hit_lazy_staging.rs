@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use mitts::adapter::rust::build_script::execute_build_script;
 use mitts::adapter::{RustAdapter, RustBuildOptions};
 use std::fs;
@@ -114,7 +117,7 @@ fn main() {
     // Lazy staging avoids creating any staging path on cache hit, so warm build succeeds.
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
-    let cas_tmp = cache_dir.path().join("cas/tmp");
+    let cas_tmp = rust_cache(cache_dir.path()).join("cas/tmp");
     #[cfg(unix)]
     if cas_tmp.is_dir() {
         let _ = fs::set_permissions(&cas_tmp, fs::Permissions::from_mode(0o555));
@@ -157,7 +160,7 @@ fn main() {
         .unwrap();
 
     let empty_staging = TempDir::new().unwrap();
-    let artifacts_dir = cache_dir.path().join("cas/artifacts");
+    let artifacts_dir = rust_cache(cache_dir.path()).join("cas/artifacts");
     let d_hit = execute_build_script(
         lib_unit,
         empty_staging.path(),

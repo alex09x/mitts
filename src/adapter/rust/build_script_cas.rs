@@ -8,8 +8,11 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use crate::adapter::rust::manifest::CargoToml;
+mod paths;
+mod restore;
 use crate::core::reflink::reflink_or_copy_dir_recursive;
+pub(crate) use paths::ScriptPaths;
+pub use restore::try_restore_build_script_cas;
 use std::fs;
 use std::path::Path;
 
@@ -58,83 +61,6 @@ pub fn remap_out_dir(directives: &mut BuildScriptDirectives, from: &str, to: &st
     super::build_script_directives::rebase_out_dir(directives, Path::new(from), Path::new(to));
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn try_restore_build_script_cas(
-    cas_artifacts_dir: Option<&Path>,
-    build_key: &str,
-    pkg_dir: &Path,
-    env_dir: &Path,
-    pkg_toml: &CargoToml,
-    profile_name: &str,
-    clean_crate: &str,
-    out_dir: Option<&Path>,
-) -> Option<BuildScriptDirectives> {
-    let artifacts_dir = cas_artifacts_dir?;
-    let cas_root = artifacts_dir.parent().unwrap_or(artifacts_dir);
-    let script_cas_dir = cas_root.join("build_scripts").join(build_key);
-
-    if !script_cas_dir.is_dir() {
-        return None;
-    }
-
-    let entries = fs::read_dir(&script_cas_dir).ok()?;
-    for entry in entries.flatten() {
-        let entry_dir = entry.path();
-        let file_name = entry_dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if file_name.starts_with('.') || !entry_dir.is_dir() {
-            continue;
-        }
-        let meta_file = entry_dir.join("meta.toml");
-        let mut cached_out_dir = entry_dir
-            .join(profile_name)
-            .join("build")
-            .join(clean_crate)
-            .join("out");
-        if !cached_out_dir.is_dir() {
-            cached_out_dir = entry_dir.join("out");
-        }
-        if !meta_file.is_file() {
-            continue;
-        }
-        if let Ok(content) = fs::read_to_string(&meta_file) {
-            if let Ok(mut directives) = toml::from_str::<BuildScriptDirectives>(&content) {
-                if directives.is_fresh(pkg_dir, env_dir) {
-                    touch_last_used_throttled(&entry_dir);
-                    // An entry saved under another profile directory (`release` for a
-                    // `--profile ci` that inherits it with the same settings) keeps OUT_DIR
-                    // where it was saved: meta.toml records it inside the entry.
-                    let recorded = directives
-                        .out_dir
-                        .clone()
-                        .filter(|p| p.starts_with(&entry_dir) && p.is_dir());
-                    let persistent_out = if cached_out_dir.is_dir() {
-                        cached_out_dir
-                    } else if let Some(recorded) = recorded {
-                        recorded
-                    } else if let Some(od) = out_dir {
-                        od.to_path_buf()
-                    } else {
-                        cached_out_dir
-                    };
-                    let persistent_str = persistent_out.to_string_lossy().to_string();
-                    if let Some(prev) = directives
-                        .out_dir
-                        .as_ref()
-                        .map(|p| p.to_string_lossy().to_string())
-                    {
-                        remap_out_dir(&mut directives, &prev, &persistent_str);
-                    }
-                    directives.out_dir = Some(persistent_out);
-                    directives.links = pkg_toml.package.as_ref().and_then(|p| p.links.clone());
-                    return Some(directives);
-                }
-            }
-        }
-    }
-
-    None
-}
-
 pub fn save_build_script_cas(
     cas_artifacts_dir: Option<&Path>,
     build_key: &str,
@@ -149,7 +75,8 @@ pub fn save_build_script_cas(
     };
 
     let cas_root = artifacts_dir.parent().unwrap_or(artifacts_dir);
-    let script_cas_dir = cas_root.join("build_scripts").join(build_key);
+    let paths = ScriptPaths::new(cas_root, build_key);
+    let script_cas_dir = &paths.dir;
     let exec_base = format!("{}:{}", build_key, directives.freshness_digest());
     let mut exec_key = compute_execution_key(
         &exec_base,
@@ -175,7 +102,7 @@ pub fn save_build_script_cas(
             NONCE.fetch_add(1, Ordering::Relaxed)
         );
     }
-    let entry_dir = script_cas_dir.join(&exec_key);
+    let entry_dir = paths.entry(&exec_key);
     let cas_out = entry_dir
         .join(profile_name)
         .join("build")
@@ -187,18 +114,21 @@ pub fn save_build_script_cas(
     // An entry without its directives can never be restored: an interrupted writer or a
     // cleanup that could not delete the read-only output tree leaves one behind, and every
     // later build would re-run the script while believing the entry exists. Replace it.
+    if entry_dir.exists() && !paths.matches(&entry_dir, Some(&exec_key)) {
+        return;
+    }
     if entry_dir.exists() && !entry_dir.join("meta.toml").is_file() {
         let _ = remove_dir_all_readonly_safe(&entry_dir);
     }
 
     if !entry_dir.exists() {
-        let _ = fs::create_dir_all(&script_cas_dir);
+        let _ = fs::create_dir_all(script_cas_dir);
         let pid = std::process::id();
         let tmp_entry_dir = script_cas_dir.join(format!(".tmp.{}.{}", exec_key, pid));
         let _ = remove_dir_all_readonly_safe(&tmp_entry_dir);
 
         if fs::create_dir_all(&tmp_entry_dir).is_ok() {
-            let mut ok = true;
+            let mut ok = paths.record(&tmp_entry_dir, &exec_key).is_ok();
             if out_dir.is_dir() {
                 let tmp_out = tmp_entry_dir
                     .join(profile_name)
@@ -242,7 +172,7 @@ pub fn save_build_script_cas(
         }
     }
 
-    if cas_out.is_dir() {
+    if cas_out.is_dir() && paths.matches(&entry_dir, Some(&exec_key)) {
         directives.out_dir = Some(cas_out.clone());
         remap_out_dir(directives, &out_str, &cas_out_str);
     }

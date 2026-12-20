@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use mitts::adapter::{BuildMode, RustAdapter, RustBuildOptions};
 use mitts::cli::{
     fmt::handle_fmt,
@@ -15,11 +18,7 @@ use mitts::cli::{
     test::{handle_test, TestArgs},
     CleanArgs, FmtArgs,
 };
-use mitts::core::{
-    action_cache::ActionCache,
-    cas::ContentAddressedStore,
-    gc::{CacheGc, CacheLease, GcOptions},
-};
+use mitts::core::gc::{prune_root, CacheLease, GcOptions};
 use std::{collections::HashSet, fs, path::Path};
 use tempfile::TempDir;
 
@@ -89,10 +88,8 @@ fn test_b1_gc_prunes_cas_artifacts_and_preserves_during_active_locks() {
         ),
     );
 
-    let cas_root = cache_dir.join("cas");
-    let ac_root = cache_dir.join("ac");
-    let cas_bg = ContentAddressedStore::new(cas_root.clone()).unwrap();
-    let ac_bg = ActionCache::new(ac_root.clone()).unwrap();
+    let cas_root = rust_cache(&cache_dir).join("cas");
+    let cache_bg = cache_dir.clone();
     let zero_gc = GcOptions {
         max_bytes: Some(0),
         max_age: None,
@@ -103,7 +100,7 @@ fn test_b1_gc_prunes_cas_artifacts_and_preserves_during_active_locks() {
             std::thread::sleep(std::time::Duration::from_millis(5));
             false
         }));
-        let rep = CacheGc::new(&cas_bg, &ac_bg).prune(&zero_gc_bg).unwrap();
+        let rep = prune_root(&cache_bg, &zero_gc_bg, false).unwrap();
         fs::write(&dt_done, "1").unwrap();
         rep
     });
@@ -118,19 +115,18 @@ fn test_b1_gc_prunes_cas_artifacts_and_preserves_during_active_locks() {
     );
     let report_doctest = waiter.join().unwrap();
     assert!(report_doctest.build_held_cache && report_doctest.objects_pruned == 0);
-    let cas = ContentAddressedStore::new(cas_root.clone()).unwrap();
-    let ac = ActionCache::new(ac_root).unwrap();
-    let gc = CacheGc::new(&cas, &ac);
+    let prune = |opts| prune_root(&cache_dir, opts, false);
     let lease_guard = CacheLease::acquire(Some(&cache_dir));
-    let report_lease = gc.prune(&zero_gc).unwrap();
+    let report_lease = prune(&zero_gc).unwrap();
     assert!(report_lease.build_held_cache && report_lease.objects_pruned == 0);
     let mut seen_during_lease = HashSet::new();
     assert!(unique_inode_bytes(&cas_root.join("artifacts"), &mut seen_during_lease) > 0);
     drop(lease_guard);
-    let retained_hash = mitts::core::cache_layout::entries(cas_root.join("objects"))
+    let retained_hash = mitts::core::cache_layout::entries(&cas_root)
         .unwrap()
         .flatten()
-        .find_map(|e| e.file_name().into_string().ok())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .find(|s| s.len() == 64)
         .unwrap();
     let fallback_dir = cas_root.join("artifacts");
     let live_fb = fallback_dir.join("liblive_fb-11111111.rlib");
@@ -141,15 +137,22 @@ fn test_b1_gc_prunes_cas_artifacts_and_preserves_during_active_locks() {
     let dead_sc = fallback_dir.join(".libfallback-deadbeef.rlib.cas_hash");
     fs::write(&dead_fb, b"fallback-bytes").unwrap();
     fs::write(&dead_sc, "0".repeat(64)).unwrap();
-    gc.prune(&GcOptions {
+    prune(&GcOptions {
         max_bytes: Some(1_000_000_000),
         max_age: None,
     })
     .unwrap();
     assert!(live_fb.exists() && live_sc.exists() && !dead_fb.exists() && !dead_sc.exists());
-    assert!(!gc.prune(&zero_gc).unwrap().build_held_cache);
+    assert!(!prune(&zero_gc).unwrap().build_held_cache);
     let mut seen_after = HashSet::new();
-    let bytes_after = unique_inode_bytes(&cas_root.join("objects"), &mut seen_after)
+    // The in-process doctest still holds its staging directory under cas/tmp.
+    // Count only content objects and their published aliases.
+    let bytes_after = mitts::core::cache_layout::entries(&cas_root)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().len() == 64)
+        .map(|e| e.metadata().unwrap().len())
+        .sum::<u64>()
         + unique_inode_bytes(&cas_root.join("artifacts"), &mut seen_after);
     assert_eq!(bytes_after, 0);
     assert!(!live_fb.exists() && !live_sc.exists());
@@ -360,11 +363,13 @@ fn test_nb1_nb2_check_metadata_only_and_build_upgrade_plus_all_targets() {
     })
     .unwrap();
     assert!(build_res.success && deps_dir.join("libnb_proj.rlib").exists());
-    assert!(fs::read_dir(cache_dir.join("cas/artifacts-meta"))
-        .unwrap()
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .any(|n| n.starts_with("libnb_proj-") && n.ends_with(".rmeta")));
+    assert!(
+        fs::read_dir(rust_cache(&cache_dir).join("cas/artifacts-meta"))
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .any(|n| n.starts_with("libnb_proj-") && n.ends_with(".rmeta"))
+    );
 }
 
 #[test]

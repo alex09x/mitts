@@ -12,6 +12,9 @@
 //! works with the cache, Mitts checks its size, at most once per interval, and prunes the oldest
 //! objects when it is over `MITTS_CACHE_MAX_BYTES` (default 100 GiB).
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -63,7 +66,7 @@ impl Project {
     }
 
     fn objects(&self) -> usize {
-        mitts::core::cache_layout::entries(self.cache().join("cas/objects"))
+        mitts::core::cache_layout::entries(rust_cache(self.cache()).join("cas"))
             .map(|entries| entries.flatten().count())
             .unwrap_or(0)
     }

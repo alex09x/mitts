@@ -1,11 +1,33 @@
 # Cache size, cleanup and compiler wrappers
 
+## Upgrading to 0.6
+
+Mitts now stores shared build artifacts under `v2/<target>/<toolchain-hash>/`
+inside the [cache root](architecture.md#4-store-layout). All targets and
+toolchains share one size limit for their content objects. A compiler upgrade
+can leave two useful partitions on the same machine.
+
+The first build after upgrading can recompile dependencies. Mitts leaves
+the old local store in place so an older version can still use it. When the
+cache exceeds the limit, GC evicts eligible objects from the old store first.
+If you no longer use older versions, you can reclaim that space immediately
+while the cache is idle.
+
+```sh
+mitts gc --legacy
+```
+
+This removes pre-v2 local build artifacts and their action records. It
+refuses to run while a build holds the cache. It leaves v2 partitions,
+project output directories, downloaded sources and the [S3 bucket](s3-cache.md)
+alone. Empty directories and lock files can remain.
+
 ## A size limit that needs no `mitts gc`
 
-The shared cache (`~/.cache/mitts`, or `--cache-dir`) is bounded. After a command that works
-with the cache (`build`, `check`, `clippy`, `test`, `bench`, `coverage`, `llvm-cov`, `run`,
-`rustc`), Mitts looks at the size of the content-addressed store and, when it is over the limit,
-prunes it until it is under it:
+After a build, including `mitts cmake build` with caching enabled, Mitts checks
+the size of the shared content store when the interval has elapsed. If the
+store exceeds the limit, Mitts starts with old layouts and then works through
+the current partitions in this order.
 
 1. Old versions of tests and binaries first. Every change under a test target relinks it, and
    with debug info a test binary can be hundreds of MB, so a busy workspace leaves many copies

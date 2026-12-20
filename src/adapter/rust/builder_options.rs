@@ -68,7 +68,7 @@ pub fn compute_options_hash(
         payload.push_str("|s3_source_remap_v2");
     }
     payload.push_str(&format!(
-        "|build_script_protocol={}",
+        "|artifact_layout=v2|build_script_protocol={}",
         super::super::build_script_keys::PROTOCOL
     ));
     // A build that skipped the rust-version check must not answer for one that does not.

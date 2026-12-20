@@ -78,7 +78,7 @@ fn main() {
         let _ = fs::remove_dir_all(&js_dir);
     }
 
-    let bs_root = cache_dir.path().join("cas/build_scripts");
+    let bs_root = rust_cache(cache_dir.path()).join("cas/build_scripts");
     let mut last_used_files = Vec::new();
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
@@ -177,13 +177,14 @@ fn main() {
             ".last_used must refresh when older than throttle interval"
         );
 
-        let cas = mitts::core::ContentAddressedStore::new(cache_dir.path().join("cas")).unwrap();
-        let ac = mitts::core::ActionCache::new(cache_dir.path().join("ac")).unwrap();
-        let gc = mitts::core::CacheGc::new(&cas, &ac);
-        gc.prune(&mitts::core::GcOptions {
-            max_bytes: None,
-            max_age: Some(std::time::Duration::from_secs(90)),
-        })
+        mitts::core::gc::prune_root(
+            cache_dir.path(),
+            &mitts::core::GcOptions {
+                max_bytes: None,
+                max_age: Some(std::time::Duration::from_secs(90)),
+            },
+            false,
+        )
         .unwrap();
 
         assert!(

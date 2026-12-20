@@ -101,9 +101,13 @@ pub(super) fn record_state_and_trace(
             }
         }
         if opt.native && !plan.artifacts.is_empty() {
-            let cas_artifacts = crate::core::cache_root::resolve(opt.cache_dir.as_deref())
-                .join("cas")
-                .join("artifacts");
+            let root = crate::core::cache_root::resolve(opt.cache_dir.as_deref());
+            let target = super::super::key_flags::resolve_effective_target_triple(opt, toolchain);
+            let cas_artifacts =
+                crate::core::cache_namespace::Namespace::for_version(&target, &toolchain.version)
+                    .path(&root)
+                    .join("cas")
+                    .join("artifacts");
             root_binary_link_args.push(format!("-L{}", cas_artifacts.display()));
         }
 

@@ -10,7 +10,7 @@
 
 use crate::core::action::{Action, ActionKind, ActionResult, BuildPlan, ToolchainInfo};
 use crate::core::action_cache::{ActionCache, ActionCacheEntry, CachedOutput};
-use crate::core::cas::ContentAddressedStore;
+use crate::core::cache_namespace::{ActionNames, Namespace, Stores};
 use crate::core::hash::Sha256;
 use crate::core::lock::FileLock;
 use anyhow::{bail, Context, Result};
@@ -68,7 +68,13 @@ impl CAdapter {
         Ok(ToolchainInfo {
             name: "cc".to_string(),
             version,
-            target_triple: None,
+            target_triple: Command::new("cc")
+                .arg("-dumpmachine")
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty()),
         })
     }
 
@@ -183,14 +189,15 @@ impl CAdapter {
             std::env::consts::EXE_SUFFIX
         ));
 
-        let cas = match opt.cache_dir {
-            Some(ref cd) => ContentAddressedStore::new(cd.join("cas"))?,
-            None => ContentAddressedStore::default_store()?,
-        };
-        let ac = match opt.cache_dir {
-            Some(ref cd) => ActionCache::new(cd.join("ac"))?,
-            None => ActionCache::default_cache()?,
-        };
+        let root = crate::core::cache_root::resolve(opt.cache_dir.as_deref());
+        let _lease = crate::core::gc::CacheLease::acquire(Some(&root));
+        let target = toolchain
+            .target_triple
+            .clone()
+            .unwrap_or_else(|| format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS));
+        let Stores { cas, ac } =
+            Namespace::for_version(&format!("c-v1-{target}"), &toolchain.version)
+                .open(&root, ActionNames::Digest)?;
 
         // Derive Action Key. The package name is part of it: the binary is named after it,
         // and two packages must not share one entry (GC groups versions by target).
@@ -278,10 +285,8 @@ impl CAdapter {
             );
         }
 
-        // Store output into CAS
-        let (cas_hash, file_size) = cas.store_file(&dest_bin)?;
-
         if !opt.no_cache {
+            let (cas_hash, file_size) = cas.store_file(&dest_bin)?;
             let rel_path = PathBuf::from(format!(
                 "{}/{}",
                 if opt.release { "release" } else { "debug" },

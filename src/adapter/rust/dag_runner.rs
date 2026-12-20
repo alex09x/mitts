@@ -9,13 +9,13 @@
  */
 
 mod report;
+mod stores;
 use super::dag::CompilationDag;
 use super::dag_cache::ExecutionContext;
 use super::dag_scheduler::WaveWorkQueue;
 use super::types::{BuildProgressEvent, EffectivePlanExplanation, RustBuildOptions};
 use crate::core::action::{Action, ActionResult, BuildPlan};
-use crate::core::action_cache::ActionCache;
-use crate::core::cas::ContentAddressedStore;
+use crate::core::cache_namespace::Stores;
 use anyhow::Result;
 use report::snapshot_map;
 use std::collections::HashMap;
@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 /// Executes the compilation DAG natively using direct `rustc` invocations in parallel.
-/// Intermediates live exclusively in the Global CAS (zero workspace target pollution).
+/// Shared artifacts and private workspace outputs use separate stores.
 pub fn run_native_dag_build(
     opt: &RustBuildOptions,
     explanation: &EffectivePlanExplanation,
@@ -36,21 +36,8 @@ pub fn run_native_dag_build(
     let unit_keys = &deriver.initial_base_keys;
     let cache_root = crate::core::cache_root::resolve(opt.cache_dir.as_deref());
     crate::core::ephemeral_store::sweep_dead(&cache_root);
-    let cas = if opt.no_cache {
-        // Nothing of an uncached build is read again: its outputs go to a store of its own
-        // that is removed after the process (see `ephemeral_store`).
-        ContentAddressedStore::new(crate::core::ephemeral_store::create(&cache_root)?)?
-    } else {
-        match opt.cache_dir {
-            Some(ref cd) => ContentAddressedStore::new(cd.join("cas"))?,
-            None => ContentAddressedStore::default_store()?,
-        }
-    };
-    let ac = match opt.cache_dir {
-        Some(ref cd) => ActionCache::new(cd.join("ac"))?,
-        None => ActionCache::default_cache()?,
-    };
-    let _gc_lease = crate::core::gc::CacheLease::acquire_for_cas_root(cas.root());
+    let _gc_lease = crate::core::gc::CacheLease::acquire(Some(&cache_root));
+    let (Stores { cas, ac }, host_store) = stores::open(opt, explanation, &cache_root)?;
 
     // Whole seconds, rounded down, like `ActionCacheEntry::created_at_secs`.
     let build_started_secs = std::time::SystemTime::now()
@@ -134,13 +121,12 @@ pub fn run_native_dag_build(
     let mut compile_errors: Vec<String> = Vec::new();
     let concurrency = max_concurrency.min(total_units.max(1));
 
-    let cache_root = cas.root().parent().unwrap_or_else(|| cas.root());
     let build_deps_dir = opt
         .native
         .then(|| super::build_deps::create_session_dir(cas.root(), opt.no_cache))
         .transpose()?;
     let jobserver = Some(Arc::new(
-        crate::core::JobserverPool::acquire_or_create_lazy(cache_root, max_concurrency),
+        crate::core::JobserverPool::acquire_or_create_lazy(&cache_root, max_concurrency),
     ));
     let is_first_job = Arc::new(std::sync::atomic::AtomicBool::new(true));
 
@@ -190,6 +176,7 @@ pub fn run_native_dag_build(
         deriver,
         failed_units: &failed_units,
         member_store: member_store.as_ref(),
+        host_store: host_store.as_ref(),
     };
 
     // The lock's presence is only a scheduling hint, never proof of freshness.
@@ -289,6 +276,7 @@ pub fn run_native_dag_build(
         metadata_signaled: &metadata_signaled.lock().unwrap(),
         resolved_keys: &resolved_keys.lock().unwrap(),
         ac: &ac,
+        host_ac: host_store.as_ref().map(|s| &s.ac),
         member_ac: member_store.as_ref().map(|s| &s.ac),
         build_started_secs,
     });

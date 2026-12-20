@@ -134,7 +134,7 @@ fn acquire_stable_staging(
     if unit.lto_bitcode_only {
         identity.push_str("\nlto-bitcode-only");
     }
-    let tmp_root = cas_root.join("tmp");
+    let tmp_root = crate::core::cache_namespace::compiler_tmp(cas_root);
     std::fs::create_dir_all(&tmp_root).ok()?;
     let dir = tmp_root.join(format!(
         "stage-incr_{clean_crate}_{}",
