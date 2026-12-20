@@ -47,6 +47,55 @@ pub fn unit_dir(cache_root: &Path, key: &str) -> PathBuf {
     root(cache_root).join(crate::core::action_cache::safe_key_file_name(key))
 }
 
+/// Bytes a unit that may travel through S3 spends on the root its objects name: the root,
+/// then slashes up to this length (`a////b` is `a/b`). Text of one length can be swapped
+/// without moving anything in an object or archive, so the bucket holds [`PORTABLE`] there
+/// and each cache puts back its own root; the unit's key names neither.
+const RECORDED: usize = 200;
+/// The root published objects name in place of the writer's.
+const PORTABLE: &str = "/mitts-split-dwarf";
+
+fn padded(root: &str) -> Option<String> {
+    (root.len() < RECORDED && !root.contains('='))
+        .then(|| format!("{root}{}", "/".repeat(RECORDED - root.len())))
+}
+
+/// This cache's root as a portable unit's objects record it; `None` when it does not fit
+/// (such a unit keys and records its root as any other and stays local).
+pub fn padded_root(cache_root: &Path) -> Option<String> {
+    padded(root(cache_root).to_str()?)
+}
+
+/// What published objects hold where they named the writer's [`padded_root`].
+pub fn placeholder() -> String {
+    padded(PORTABLE).unwrap_or_default()
+}
+
+/// The `.dwo` directory a portable unit compiled under `key` records: [`unit_dir`], spelled
+/// through [`padded_root`].
+pub fn recorded_dir(cache_root: &Path, key: &str) -> Option<String> {
+    let name = crate::core::action_cache::safe_key_file_name(key);
+    Some(format!("{}{name}", padded_root(cache_root)?))
+}
+
+/// What a portable unit's key says about its `.dwo` root: the placeholder, so every cache
+/// computes the same key; `None` when this cache's root does not fit.
+pub fn portable_key_root(cache_root: &Path) -> Option<String> {
+    padded_root(cache_root).map(|_| format!("{PORTABLE}+{RECORDED}"))
+}
+
+/// Replaces every `from` in `data` with `to`, of the same length; returns how many.
+pub fn swap(data: &mut [u8], from: &[u8], to: &[u8]) -> usize {
+    if from.is_empty() || from.len() != to.len() {
+        return 0;
+    }
+    let at: Vec<usize> = memchr::memmem::find_iter(data, from).collect();
+    for &i in &at {
+        data[i..i + to.len()].copy_from_slice(to);
+    }
+    at.len()
+}
+
 /// Places the unit's `.dwo` files (`files`, as an entry names them) in `dir` and records
 /// their store objects. Files already there with the right size are kept.
 pub fn place(cas: &ContentAddressedStore, files: &[(PathBuf, CachedOutput)], dir: &Path) -> bool {
@@ -139,6 +188,39 @@ mod tests {
         let later = SystemTime::now() + UNFINISHED + Duration::from_secs(1);
         assert_eq!(prune(cache.path(), &remaining, later), 1);
         assert!(!root.join("unfinished").exists());
+    }
+
+    #[test]
+    fn a_portable_root_swaps_with_the_placeholder_at_one_length_and_names_the_same_directory() {
+        let (a, b) = (Path::new("/home/writer/.cache/mitts"), Path::new("/r"));
+        let (pa, pb, ph) = (
+            padded_root(a).unwrap(),
+            padded_root(b).unwrap(),
+            placeholder(),
+        );
+        assert_eq!(
+            (pa.len(), pb.len(), ph.len()),
+            (RECORDED, RECORDED, RECORDED)
+        );
+        let dir = recorded_dir(a, "k1").unwrap();
+        assert_eq!(Path::new(&dir), unit_dir(a, "k1"), "slashes only pad");
+        let mut object = format!("x\0{dir}/u.dwo\0y\0{dir}/v.dwo\0").into_bytes();
+        let len = object.len();
+        assert_eq!(swap(&mut object, pa.as_bytes(), ph.as_bytes()), 2);
+        assert!(!String::from_utf8_lossy(&object).contains("/home/writer"));
+        assert_eq!(swap(&mut object, ph.as_bytes(), pb.as_bytes()), 2);
+        assert_eq!(object.len(), len);
+        let text = String::from_utf8_lossy(&object).into_owned();
+        assert!(text.contains(&format!("{}/u.dwo", recorded_dir(b, "k1").unwrap())));
+        assert_eq!(swap(&mut object, b"ab", b"abc"), 0, "lengths must agree");
+
+        let long = PathBuf::from(format!("/{}", "d".repeat(RECORDED)));
+        assert!(padded_root(&long).is_none() && portable_key_root(&long).is_none());
+        assert!(
+            padded_root(Path::new("/a=b")).is_none(),
+            "--remap-path-prefix splits at ="
+        );
+        assert_eq!(portable_key_root(a), portable_key_root(b));
     }
 
     #[test]

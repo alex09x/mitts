@@ -180,9 +180,11 @@ pub fn configure_build_script_run_cmd(
     if !is_msvc && !has_spaces {
         let clean_crate = unit.package_name.replace('-', "_");
         let stable_out = format!("/mitts/out/{}", clean_crate);
+        // GCC does not pass `-ffile-prefix-map` on to the assembler for `.S` sources (ring,
+        // zstd), but it does pass `-fdebug-prefix-map`; clang accepts both.
         let prefix_map = format!(
-            "-ffile-prefix-map={}={} -ffile-prefix-map={}=.",
-            out_dir_str, stable_out, pkg_dir_str
+            "-ffile-prefix-map={out_dir_str}={stable_out} -ffile-prefix-map={pkg_dir_str}=. \
+             -fdebug-prefix-map={out_dir_str}={stable_out} -fdebug-prefix-map={pkg_dir_str}=."
         );
 
         let get_val = |key: &str| -> Option<String> {
