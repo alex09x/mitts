@@ -206,6 +206,44 @@ fn the_standard_library_is_built_from_source_and_shared_through_the_cache() {
     assert!(!no_std.iter().any(|x| x == "std"), "{no_std:?}");
 }
 
+/// Issue 354: cargo-nextest reads `cargo metadata` and failed on an edge from the package to
+/// `alloc` that no declaration names. Cargo leaves the standard library out of the metadata.
+#[test]
+fn metadata_leaves_the_standard_library_out() {
+    if nightly_host().is_none() {
+        eprintln!("skipped: needs a nightly toolchain with rust-src");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let a = project(root, "a");
+    let out = Command::new(env!("CARGO_BIN_EXE_mitts"))
+        .args(["metadata", "--format-version", "1"])
+        .current_dir(&a)
+        .env("CARGO_UNSTABLE_BUILD_STD", "std")
+        .env("RUSTUP_TOOLCHAIN", toolchain())
+        .env("MITTS_CACHE_DIR", root.join("cache"))
+        .env("CARGO_HOME", root.join("cargo-home"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let names: Vec<&str> = doc["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert_eq!(names, ["a"]);
+    let nodes = doc["resolve"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["deps"], serde_json::json!([]), "{}", nodes[0]);
+}
+
 #[test]
 fn an_unsupported_unstable_flag_names_what_is_supported() {
     let tmp = tempfile::tempdir().unwrap();
