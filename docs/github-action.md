@@ -39,9 +39,12 @@ The cache key is `mitts-v1`, the runner OS and architecture, the installed Mitts
 
 Runs `mitts gc` to bound the store, then saves it. Nothing is saved after an exact cache hit, because the cache already holds this key.
 
+Only trusted runs write the cache: a push, a manual or a scheduled run on the default branch or on a protected branch. Pull requests and merge queue runs restore the cache and save nothing, and the job log says why. A pull request therefore cannot plant an entry that a later build on the default branch would restore, and its caches do not push the default branch's out of the repository budget. The cache of the default branch is visible to every pull request, so pull requests still start warm.
+
 | Input | Default | Meaning |
 |---|---|---|
 | `max-bytes` | 2 GiB | Prune the store to at most this size before saving, oldest objects first. |
+| `save-on-pull-request` | `false` | Also save from `pull_request` runs whose branch is in this repository. Forks never save. GitHub scopes such a cache to the pull request. |
 
 Use `if: always()` to keep the work of a failed build, which still speeds up the retry. The save action must run after the setup action in the same job.
 
