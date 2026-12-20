@@ -7,20 +7,14 @@ inside the [cache root](architecture.md#4-store-layout). All targets and
 toolchains share one size limit for their content objects. A compiler upgrade
 can leave two useful partitions on the same machine.
 
-The first build after upgrading can recompile dependencies. Mitts leaves
-the old local store in place so an older version can still use it. When the
-cache exceeds the limit, GC evicts eligible objects from the old store first.
-If you no longer use older versions, you can reclaim that space immediately
-while the cache is idle.
+Starting with 0.6.1, the first build that finds the shared cache idle removes
+old 0.5 build artifacts and action records automatically. If another build
+is using the cache, Mitts tries again on the next build. This works even
+when the size limit is off. You may see dependencies compile once after
+upgrading.
 
-```sh
-mitts gc --legacy
-```
-
-This removes pre-v2 local build artifacts and their action records. It
-refuses to run while a build holds the cache. It leaves v2 partitions,
-project output directories, downloaded sources and the [S3 bucket](s3-cache.md)
-alone. Empty directories and lock files can remain.
+The upgrade leaves all v2 partitions, private project stores, downloaded
+sources and the [S3 bucket](s3-cache.md) alone.
 
 ## A size limit that needs no `mitts gc`
 

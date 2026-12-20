@@ -120,6 +120,10 @@ fn main() -> ExitCode {
             }
         }
     }
+    let cache = cli.command.cache_use();
+    if let Some(dir) = &cache {
+        mitts::core::cache_retire::before_build(dir.as_deref());
+    }
     let code = match cli.command {
         Commands::Build(ref args) => handle_build(args),
         Commands::Rustc(ref args) => handle_rustc(args),
@@ -136,13 +140,7 @@ fn main() -> ExitCode {
         Commands::Fetch(ref args) => handle_fetch(args),
         Commands::Package(ref args) => handle_package(args),
         Commands::Publish(ref args) => handle_publish(args),
-        Commands::Gc { ref args, legacy } => {
-            if legacy {
-                mitts::cli::handlers::handle_legacy_gc(args)
-            } else {
-                handle_gc(args)
-            }
-        }
+        Commands::Gc(ref args) => handle_gc(args),
         Commands::Clean(ref args) => handle_clean(args),
         Commands::Cmake(ref args) => mitts::cli::cmake::handle_cmake(args),
         Commands::New(ref args) => mitts::cli::project_new::handle_new(args),
@@ -188,7 +186,7 @@ fn main() -> ExitCode {
     }
 
     // After the command has released the cache: keep the cache under its size limit.
-    if let Some(cache_dir) = cli.command.cache_use() {
+    if let Some(cache_dir) = cache {
         mitts::core::auto_gc::run_if_due(cache_dir.as_deref());
     }
 

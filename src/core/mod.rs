@@ -20,6 +20,7 @@ pub mod build_report;
 pub mod cache_layout;
 pub mod cache_namespace;
 pub(crate) mod cache_phase;
+pub mod cache_retire;
 pub mod cache_root;
 pub mod cargo_registry_copy;
 pub mod cargo_registry_verify;
