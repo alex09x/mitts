@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::time::{Duration, SystemTime};
 
-fn named_artifact(name: &str) -> bool {
+pub(crate) fn named_artifact(name: &str) -> bool {
     let Some((stem, _)) = name.rsplit_once('.') else {
         return false;
     };

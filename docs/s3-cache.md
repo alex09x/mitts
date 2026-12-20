@@ -62,7 +62,7 @@ Each object uses the first six hex digits of its own hash in three pairs. For ex
 
 Since 0.6 the [local shared cache](architecture.md#4-store-layout) uses the same partition and shard names. The S3 layout stays at v2. You can keep your bucket, prefix and existing v2 objects. Local action records and remote records use different formats. Let Mitts transfer them.
 
-If an earlier client wrote under `<prefix>/v1/`, retire that prefix only after all clients have upgraded. A bucket administrator can expire it separately. The local `mitts gc --legacy` command never contacts S3.
+If an earlier client wrote under `<prefix>/v1/`, retire that prefix only after all clients have upgraded. A bucket administrator can expire it separately. The automatic cleanup of old local artifacts never contacts S3.
 
 The writer uploads blobs before the action record and uses conditional PUT. The reader checks lengths and hashes before publishing a local action. A missing blob or an unavailable bucket causes local compilation. A corrupt existing object may require the bucket owner to remove it. Conditional writes cannot repair an existing object under the same key.
 

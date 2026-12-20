@@ -121,7 +121,7 @@ fn gc_uses_one_limit_and_evicts_only_the_matching_namespace() {
 }
 
 #[test]
-fn old_layout_is_reclaimed_first_and_explicit_removal_requires_an_idle_cache() {
+fn first_idle_build_removes_pre_v2_artifacts_even_without_quota_gc() {
     use mitts::core::{cache_namespace::*, gc::CacheLease, ContentAddressedStore};
     let tmp = tempfile::tempdir().unwrap();
     let cache = tmp.path().join("cache");
@@ -130,19 +130,16 @@ fn old_layout_is_reclaimed_first_and_explicit_removal_requires_an_idle_cache() {
     let active = scope.open(&cache, ActionNames::HashKey).unwrap();
     let (hash, _) = active.cas.store_bytes(b"good").unwrap();
     let (old, _) = legacy.store_bytes(b"old!").unwrap();
-    run(tmp.path(), &["gc", "--max-bytes", "4"]);
-    assert!(!legacy.has_object(&old));
-    assert!(active.cas.has_object(&hash));
-    legacy.store_bytes(b"old!").unwrap();
-    let lease = CacheLease::acquire_for_cas_root(active.cas.root());
-    let result = Command::new(env!("CARGO_BIN_EXE_mitts"))
-        .args(["gc", "--legacy"])
-        .env("MITTS_CACHE_DIR", &cache)
-        .output()
-        .unwrap();
-    assert!(!result.status.success());
-    assert!(legacy.has_object(&old));
-    drop(lease);
+    fs::create_dir(tmp.path().join("src")).unwrap();
+    fs::write(
+        tmp.path().join("Cargo.toml"),
+        "[package]\nname='upgrade'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    fs::write(tmp.path().join("src/lib.rs"), "pub fn x() {}").unwrap();
+    let source = cache.join("sources/keep");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, "keep").unwrap();
     let unrelated = cache.join("cas/objects/README");
     fs::write(&unrelated, "not a cache entry").unwrap();
     let unrelated_alias = cache.join("cas/artifacts/keep");
@@ -165,12 +162,88 @@ fn old_layout_is_reclaimed_first_and_explicit_removal_requires_an_idle_cache() {
     let directives = leaf(&cache.join("cas/metadata"), &key).with_extension("toml");
     fs::create_dir_all(directives.parent().unwrap()).unwrap();
     fs::write(&directives, "cfgs = []").unwrap();
-    run(tmp.path(), &["gc", "--legacy"]);
+    let build = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
+            .current_dir(tmp.path())
+            .args(["build", "--offline"])
+            .env("MITTS_CACHE_DIR", &cache)
+            .env("MITTS_CACHE_MAX_BYTES", "off")
+            .env("MITTS_S3_MODE", "off")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let lease = CacheLease::acquire_for_cas_root(active.cas.root());
+    build();
+    assert!(legacy.has_object(&old) && record.is_file());
+    drop(lease);
+    let lock = mitts::core::FileLock::acquire_exclusive(&ac.lock_path(&key)).unwrap();
+    build();
+    assert!(legacy.has_object(&old) && record.is_file());
+    drop(lock);
+    build();
     assert!(!legacy.has_object(&old));
     assert!(!directives.exists());
     assert!(!record.exists() && !ac.manifest_path(&key).exists());
     assert!(unrelated.exists() && unrelated_alias.exists());
     assert!(active.cas.has_object(&hash));
+    assert_eq!(fs::read_to_string(source).unwrap(), "keep");
+    assert!(!run(tmp.path(), &["gc", "--help"]).contains("--legacy"));
+}
+
+#[test]
+fn automatic_retirement_preserves_private_and_unrecognized_data() {
+    use mitts::core::{cache_retire, ActionCache, ContentAddressedStore};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for name in ["cache", "target/debug/.mitts-store"] {
+        let base = root.join(name);
+        let cas = ContentAddressedStore::new(base.join("cas")).unwrap();
+        let ac = ActionCache::new(base.join("ac")).unwrap();
+        let (digest, _) = cas.store_bytes(b"artifact").unwrap();
+        let alias = cas.named_artifact_path("test", &digest, "rlib").unwrap();
+        let checkout = base.join("published");
+        fs::hard_link(&alias, &checkout).unwrap();
+        let old = ac.lock_path(&digest);
+        drop(mitts::core::FileLock::acquire_exclusive(&old).unwrap());
+        fs::write(base.join(".gc.lock"), "").unwrap();
+        let run = base.join("cas/build_scripts").join(&digest).join(&digest);
+        fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("meta.toml"), "").unwrap();
+        let unrelated = base.join("notes");
+        fs::write(&unrelated, "untouched").unwrap();
+        cache_retire::before_build(Some(&base));
+        let private = name != "cache";
+        for dir in ["cas", "ac", "locks"] {
+            assert_eq!(base.join(dir).exists(), private, "{dir}");
+        }
+        assert_eq!(fs::read(checkout).unwrap(), b"artifact");
+        assert_eq!(fs::read(unrelated).unwrap(), b"untouched");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn automatic_retirement_never_traverses_links() {
+    use mitts::core::{cache_retire, ActionCache, ContentAddressedStore};
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    let cas = ContentAddressedStore::new(base.join("cas")).unwrap();
+    let _ac = ActionCache::new(base.join("ac")).unwrap();
+    fs::write(base.join(".gc.lock"), "").unwrap();
+    let keep = base.join("keep");
+    fs::create_dir_all(&keep).unwrap();
+    fs::write(keep.join(".owner.lock"), "").unwrap();
+    let file = keep.join(Sha256::digest(b"safe"));
+    fs::write(&file, "safe").unwrap();
+    std::os::unix::fs::symlink(&keep, cas.root().join("tmp/deps-42")).unwrap();
+    std::os::unix::fs::symlink(&keep, base.join("ac/ws_leak")).unwrap();
+    cache_retire::before_build(Some(base));
+    assert_eq!(fs::read(file).unwrap(), b"safe");
 }
 
 #[test]

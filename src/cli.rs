@@ -111,13 +111,7 @@ pub enum Commands {
     Publish(PublishArgs),
 
     /// Prune old or unreferenced CAS objects according to storage quotas
-    Gc {
-        #[command(flatten)]
-        args: GcArgs,
-        /// Prune only pre-v2 local build artifacts while the cache is idle
-        #[arg(long, conflicts_with_all = ["max_bytes", "max_age_secs"])]
-        legacy: bool,
-    },
+    Gc(GcArgs),
 
     /// Remove generated artifacts and fast build lock for the workspace
     Clean(CleanArgs),

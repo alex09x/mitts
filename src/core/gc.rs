@@ -9,7 +9,7 @@
  */
 
 pub mod eviction;
-mod sweep;
+pub(crate) mod sweep;
 use super::cache_namespace::{self, ActionNames, Stores};
 use std::path::Path;
 
