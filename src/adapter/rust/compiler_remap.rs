@@ -164,7 +164,7 @@ pub(crate) fn append_path_remaps(
     cmd: &mut Command,
     pkg_dir: &Path,
 ) {
-    if let Some(root) = super::remote::portable_root(inv.unit)
+    if let Some(root) = super::remote::stable_source(inv.unit)
         .filter(|_| inv.unit.for_host || !is_coverage_build(inv.extra_compiler_args))
     {
         append_aliases(cmd, pkg_dir, &root);
