@@ -7,6 +7,7 @@
 
 mod bound;
 mod eligibility;
+mod metadata_section;
 
 pub(super) use bound::bound_hash;
 
