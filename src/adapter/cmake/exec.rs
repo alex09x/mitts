@@ -19,6 +19,8 @@ use std::collections::{BinaryHeap, HashMap};
 use std::sync::mpsc;
 use std::time::Instant;
 
+mod generated;
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Counts {
     pub ran: usize,
@@ -104,6 +106,13 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
         .iter()
         .map(|&e| (e, plan.waits_for.get(&e).map_or(0, Vec::len)))
         .collect();
+    let generated = jobs > 1
+        && plan.edges.iter().any(|i| {
+            manifest.edges[*i]
+                .outputs
+                .iter()
+                .any(|out| out.ends_with(".inc"))
+        });
     let mut sequence = 0;
     let mut enqueue = |ready: &mut Ready, index: usize| {
         let edge = &manifest.edges[index];
@@ -112,7 +121,12 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
         } else if edge.is_phony() {
             u64::MAX
         } else {
-            paths.get(&index).copied().unwrap_or(0)
+            let tail = paths.get(&index).copied().unwrap_or(0);
+            if generated {
+                tail.saturating_add(generated::bonus(shared, index))
+            } else {
+                tail
+            }
         };
         ready.push((score, Reverse(sequence), index));
         sequence += 1;
@@ -283,6 +297,57 @@ fn complete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_source_can_have_a_large_generated_body() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        std::fs::write(path.join("tiny.cc"), "#include \"table.inc\"\n").unwrap();
+        std::fs::write(path.join("normal.cc"), vec![b' '; 4096]).unwrap();
+        let manifest = super::super::ninja::parse_str(
+            "rule CXX_COMPILER__demo\n  command = c++ -c $in -o $out\n\
+             rule gen\n  command = gen $out\n\
+             build table.inc: gen\n\
+             build tiny.o: CXX_COMPILER__demo tiny.cc || table.inc\n\
+             build normal.o: CXX_COMPILER__demo normal.cc\n\
+             build all: phony tiny.o normal.o\n",
+        )
+        .unwrap();
+        let producers = super::super::graph::producers(&manifest).unwrap();
+        let plan = super::super::graph::plan(&manifest, &producers, &["all".into()], path).unwrap();
+        let shared = Shared {
+            roots: None,
+            linker: None,
+            manifest: &manifest,
+            producers: &producers,
+            build_dir: path,
+            store: None,
+            hasher: &Default::default(),
+            previous: &HashMap::new(),
+            console: false,
+            trusted: &Default::default(),
+        };
+        let paths = critical_paths(&shared, &plan);
+        let tiny = producers["tiny.o"];
+        let normal = producers["normal.o"];
+        assert!(paths[&tiny] < paths[&normal]);
+        assert_eq!(generated::bonus(&shared, tiny), 0);
+        std::fs::write(path.join("table.inc"), vec![b' '; 150_000]).unwrap();
+        assert!(paths[&tiny] + generated::bonus(&shared, tiny) > paths[&normal]);
+        let measured = HashMap::from([(
+            "tiny.o".to_string(),
+            EdgeRecord {
+                compile_us: Some(123),
+                ..Default::default()
+            },
+        )]);
+        let known = Shared {
+            previous: &measured,
+            ..shared
+        };
+        assert_eq!(generated::bonus(&known, tiny), 0);
+        assert_eq!(cost(&known, tiny), 123);
+    }
 
     #[test]
     fn a_generator_that_unblocks_compiles_goes_before_a_free_compile() {
