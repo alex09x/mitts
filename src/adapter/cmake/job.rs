@@ -1,0 +1,348 @@
+/*
+ * Mitts Build — Rust-first build and package tooling with shared artifact cache
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/mitts
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+//! One edge of the build: skip it when nothing it depends on changed, restore it from the
+//! cache when the store has its key, otherwise run its command and publish the result.
+
+use super::cache::{self, Store};
+use super::classify::{self, Cacheable, Kind};
+use super::freshness;
+use super::hasher::Hasher;
+use super::ninja::{Edge, Manifest};
+use super::state::{output_stamps, outputs_intact, EdgeRecord};
+use crate::core::hash::Sha256;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+mod command;
+pub(super) mod indexing;
+mod reuse;
+use command::{read_depfile, run};
+use indexing::{Indexing, ProbeTiming};
+
+/// What happened to an edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    UpToDate,
+    Preprocessed,
+    Portable,
+    Direct,
+    Restored,
+    Ran,
+    Failed,
+}
+
+pub struct Done {
+    pub outcome: Outcome,
+    pub record: Option<EdgeRecord>,
+    /// Compiler output (warnings) or the failure report.
+    pub log: String,
+    /// Why a compile, archive or link ran uncached, with `-v`.
+    pub uncached: Option<String>,
+}
+
+pub struct Shared<'a> {
+    pub roots: Option<super::portable::Roots>,
+    pub linker: Option<&'a super::linker::Selection>,
+    pub manifest: &'a Manifest,
+    pub producers: &'a HashMap<String, usize>,
+    pub build_dir: &'a Path,
+    pub store: Option<&'a Store>,
+    pub hasher: &'a Hasher,
+    pub previous: &'a HashMap<String, EdgeRecord>,
+    pub console: bool,
+    /// First outputs of edges the stamp snapshot shows cannot have changed:
+    /// none of their files, nor any file upstream of them, moved.
+    pub trusted: &'a HashSet<String>,
+}
+
+impl Shared<'_> {
+    pub fn effective_edge(&self, index: usize) -> &Edge {
+        self.linker
+            .and_then(|s| s.commands.get(&index))
+            .unwrap_or(&self.manifest.edges[index])
+    }
+}
+
+pub fn command_digest(edge: &Edge) -> String {
+    Sha256::digest(format!("{}\n{}", edge.command, edge.rspfile_content).as_bytes())
+}
+
+pub(super) fn classify_plan(shared: &Shared<'_>, index: usize) -> Result<Cacheable, String> {
+    let mut plan = classify::classify(&shared.manifest.edges[index], shared.build_dir)?;
+    // Exclude undeclared outputs of other edges, such as a soname symlink
+    // created after the first link.
+    plan.named_files.retain(|f| {
+        !shared
+            .producers
+            .contains_key(&super::ninja::canonicalize(f))
+    });
+    plan.portable = plan.kind == Kind::Archive
+        && shared
+            .roots
+            .as_ref()
+            .is_some_and(|roots| roots.archive_is_portable(&shared.manifest.edges[index]));
+    Ok(plan)
+}
+
+pub(super) fn process(shared: &Shared<'_>, index: usize, indexing: Indexing) -> Done {
+    if shared
+        .trusted
+        .contains(&shared.manifest.edges[index].outputs[0])
+    {
+        return done(Outcome::UpToDate, None, String::new());
+    }
+    let plan = classify_plan(shared, index);
+    let edge = shared.effective_edge(index);
+    let previous = shared.previous.get(&edge.outputs[0]);
+    let mapped = shared.roots.as_ref().and_then(|roots| roots.apply(edge));
+    let edge = mapped.as_ref().unwrap_or(edge);
+    let base = plan
+        .as_ref()
+        .ok()
+        .and_then(|p| cache::base_key(edge, p, shared.build_dir, shared.hasher).map(|b| (p, b)));
+    let reason = match (&plan, &base) {
+        (Err(why), _) if classify::edge_kind(edge) != Kind::Other => Some(why.clone()),
+        (Ok(_), None) => Some("an input cannot be hashed".to_string()),
+        _ => None,
+    };
+    let mut done = match &base {
+        Some((plan, base)) => cached_edge(shared, edge, plan, base, previous, indexing),
+        None => plain_edge(shared, edge, previous),
+    };
+    done.uncached = reason;
+    done
+}
+
+fn cached_edge(
+    shared: &Shared<'_>,
+    edge: &Edge,
+    plan: &Cacheable,
+    base: &str,
+    previous: Option<&EdgeRecord>,
+    indexing: Indexing,
+) -> Done {
+    let dir = shared.build_dir;
+    let command = command_digest(edge);
+    let portable = shared
+        .roots
+        .as_ref()
+        .filter(|roots| plan.kind == Kind::Compile && roots.arguments(edge).is_some());
+    if let Some(hit) = reuse::lookup(
+        shared,
+        edge,
+        plan,
+        base,
+        previous,
+        portable,
+        command.clone(),
+    ) {
+        return hit;
+    }
+    let matching = previous.filter(|r| r.command == command);
+    let timing = if plan.kind == Kind::Compile {
+        indexing.probe(shared, edge, base, previous, portable)
+    } else {
+        ProbeTiming::Skip
+    };
+    let alongside = timing == ProbeTiming::Alongside;
+    let probe = if timing == ProbeTiming::Before {
+        super::preprocess::probe(edge, shared, matching)
+    } else {
+        None
+    };
+    if let (Some(probe), Some(record)) = (&probe, matching) {
+        if let Some((updated, log)) = probe.reuse(record, edge, base, shared) {
+            // Remember the new header content for a future clean build. The
+            // previous depfile is valid because the input paths are identical.
+            if portable.is_some() {
+                if let Some(proof) = &updated.preprocessed {
+                    super::portable::publish(
+                        shared,
+                        edge,
+                        probe,
+                        Some(proof),
+                        &log,
+                        &updated.discovered,
+                    );
+                }
+            } else if let (Some(store), Some(key)) = (shared.store, updated.key.as_deref()) {
+                if let Err(error) =
+                    cache::publish(store, edge, base, key, &updated.discovered, "", shared)
+                {
+                    eprintln!("warning: not cached: {error:#}");
+                }
+            }
+            return done(Outcome::Preprocessed, Some(updated), log);
+        }
+    }
+    if portable.is_none() || probe.as_ref().is_none_or(|p| p.portable.is_none()) {
+        if let Some((record, log)) =
+            super::remote::restore_exact(shared, edge, plan.kind, base, probe.as_ref())
+        {
+            return done(Outcome::Restored, Some(record), log);
+        }
+    }
+    let bases = || {
+        Some(super::textkey::Bases {
+            full: base,
+            text: cache::text_base(edge, plan, dir, shared.hasher)?,
+        })
+    };
+    if let (Some(probe), Some(bases)) = (&probe, probe.as_ref().and_then(|_| bases())) {
+        let compile_us = previous.and_then(|r| r.compile_us);
+        let hit = super::textkey::restore(shared, edge, &bases, probe, command.clone(), compile_us);
+        if let Some(mut hit) = hit {
+            if portable.is_some() {
+                // The trace that found it also keeps it fresh locally.
+                hit.record.preprocessed = super::preprocess::clock::remember(
+                    shared,
+                    edge,
+                    probe,
+                    &hit.log,
+                    &hit.record.discovered,
+                );
+            }
+            return done(Outcome::Restored, Some(hit.record), hit.log);
+        }
+    }
+    if let Some(probe) = &probe {
+        if let Some((record, log)) = super::portable::restore(shared, edge, probe, base, None) {
+            if let Some(roots) = &shared.roots {
+                if let Some(key) = roots.key(shared, probe, &record.discovered, edge) {
+                    super::direct::record(shared, edge, probe, &record.discovered, &key);
+                }
+            }
+            return done(Outcome::Portable, Some(record), log);
+        }
+    }
+    let started = std::time::Instant::now();
+    let (ok, log, probe) = if alongside {
+        let before = freshness::nanos(std::time::SystemTime::now());
+        std::thread::scope(|scope| {
+            let early = scope.spawn(|| super::preprocess::probe(edge, shared, None));
+            let (ok, log) = run(shared, edge);
+            let mut probe = early.join().ok().flatten();
+            if let Some(p) = &mut probe {
+                p.started = p.started.min(before);
+            }
+            (ok, log, probe)
+        })
+    } else {
+        let (ok, log) = run(shared, edge);
+        (ok, log, probe)
+    };
+    let compile_us = (plan.kind == Kind::Compile).then(|| started.elapsed().as_micros() as u64);
+    if !ok {
+        return done(Outcome::Failed, None, log);
+    }
+    let discovered = match read_depfile(dir, edge) {
+        Ok(found) => found,
+        Err(message) => return done(Outcome::Ran, None, format!("{log}{message}\n")),
+    };
+    let keyed = if plan.kind == Kind::Compile {
+        cache::result_key(base, &discovered, dir, shared.hasher)
+    } else {
+        Some((base.to_string(), Vec::new()))
+    };
+    let Some((key, hashed)) = keyed else {
+        return done(Outcome::Ran, None, log);
+    };
+    let mut preprocessed = None;
+    if let Some(store) = shared.store {
+        match cache::publish(store, edge, base, &key, &hashed, &log, shared) {
+            Ok(entry) => {
+                if let (Some(probe), Some(bases)) = (&probe, bases()) {
+                    let indexed =
+                        super::textkey::publish(shared, &entry, &bases, probe, edge, &hashed);
+                    preprocessed = indexed.filter(|_| portable.is_none() && log.is_empty());
+                }
+            }
+            Err(error) => eprintln!("warning: not cached: {error:#}"),
+        }
+    }
+    let mut preprocessed = preprocessed.or_else(|| {
+        probe
+            .as_ref()
+            .filter(|p| log.is_empty() || p.portable.is_some())
+            .and_then(|p| super::preprocess::clock::remember(shared, edge, p, &log, &hashed))
+    });
+    if let Some(proof) = &mut preprocessed {
+        proof.diagnostics = !log.is_empty();
+    }
+    let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
+        preprocessed,
+        compile_us,
+        command,
+        key: Some(key),
+        discovered: hashed.into(),
+        outputs,
+        input_time: None,
+    });
+    done(Outcome::Ran, record, log)
+}
+
+fn plain_edge(shared: &Shared<'_>, edge: &Edge, previous: Option<&EdgeRecord>) -> Done {
+    let dir = shared.build_dir;
+    let command = command_digest(edge);
+    if !freshness::dirty(
+        shared.manifest,
+        shared.producers,
+        dir,
+        edge,
+        previous,
+        &command,
+    ) {
+        return done(Outcome::UpToDate, None, String::new());
+    }
+    // A launcher reports its headers only after compilation. Comparing their
+    // timestamps with the source alone reruns every compile with a newer header.
+    // Bound the cutoff by the start so edits made during the command stay dirty.
+    let started = std::time::SystemTime::now();
+    let input_time = if edge.depfile.is_empty() {
+        freshness::newest_input(shared.manifest, shared.producers, dir, edge, None)
+            .map(freshness::nanos)
+    } else {
+        Some(freshness::nanos(started))
+    };
+    let (ok, log) = run(shared, edge);
+    if !ok {
+        return done(Outcome::Failed, None, log);
+    }
+    let discovered = match read_depfile(dir, edge) {
+        Ok(paths) => paths,
+        Err(message) => return done(Outcome::Ran, None, format!("{log}{message}\n")),
+    };
+    // Outputs a command did not write (restat-style generators) keep no stamp.
+    let outputs = edge
+        .outputs
+        .iter()
+        .filter_map(|o| super::hasher::Stamp::of(&dir.join(o)).map(|s| (o.clone(), s)))
+        .collect();
+    let record = EdgeRecord {
+        preprocessed: None,
+        compile_us: None,
+        command,
+        key: None,
+        discovered: discovered.into_iter().map(|p| (p, String::new())).collect(),
+        outputs,
+        input_time,
+    };
+    done(Outcome::Ran, Some(record), log)
+}
+
+fn done(outcome: Outcome, record: Option<EdgeRecord>, log: String) -> Done {
+    Done {
+        outcome,
+        record,
+        log,
+        uncached: None,
+    }
+}

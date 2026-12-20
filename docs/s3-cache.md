@@ -1,4 +1,4 @@
-# Share Rust dependencies through S3
+# Share build results through S3
 
 Mitts talks directly to one private bucket. Remote access is off by default. Only trusted builds should write to the bucket. A writer can supply both a file and its checksum. See [what can move between machines](s3-portability.md) before enabling the cache on a shared runner.
 
@@ -32,7 +32,22 @@ Omit `MITTS_S3_ENDPOINT` for the standard regional AWS endpoint. Custom endpoint
 
 Use `read-only` on a consumer and `write-only` on a producer, or `read-write` for both. The bucket policy controls access. Grant GetObject to readers and PutObject to writers on the chosen prefix. Normal builds need neither ListBucket nor DeleteObject. Use `off` to disable remote access while retaining the local cache.
 
-## What travels
+## CMake projects
+
+The experimental Linux [CMake adapter](cmake.md#share-the-cmake-cache-through-s3)
+uses the same modes and credentials. A writer publishes every locally cached
+CMake output, including final binaries and depfiles. Give write access only
+to trusted builders. Use distinct prefixes for projects with different access
+rules.
+
+The CMake namespace is `<prefix>/v2/cmake-v1-<target>/<tool-fingerprint>/`.
+Actions and CAS objects use the same three directory levels shown below.
+Small files use their full content digest. Files over 8 MiB use ordered
+8 MiB parts with individual digests and a digest for the reassembled file.
+The writer publishes the action last. Expire both kinds of objects together.
+The 64 MiB Rust limit does not apply to CMake outputs.
+
+## Which Rust dependencies travel
 
 Libraries from immutable registry and git sources travel, with their dependencies, build-script results and Rust flags in the key. An entry holds the rlib, its metadata and, with unpacked DWARF on Linux, its `.dwo` files. Workspace packages, binaries, proc macros and outputs that name a path of the writing machine stay local. Each file is limited to 64 MiB. For a cache miss, the client looks up an action under the configured prefix (default `mitts`).
 
