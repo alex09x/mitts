@@ -52,7 +52,7 @@ pub(crate) fn create_unit_staging_dir(
 
 pub(crate) fn create_staging_dir(cas_root: &Path, clean_crate: &str) -> Result<PathBuf> {
     static STAGE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let tmp_root = cas_root.join("tmp");
+    let tmp_root = crate::core::cache_namespace::compiler_tmp(cas_root);
     fs::create_dir_all(&tmp_root)?;
     let mut rng = super::dag_scheduler::FastPrng::from_env();
     for _ in 0..64 {

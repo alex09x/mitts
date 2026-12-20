@@ -154,6 +154,9 @@ pub fn assess_build_script_purity_with_dep_info(
 
     if let Some(cas) = cas_root {
         add_needle(&cas.join("tmp"));
+        if cfg!(windows) {
+            add_needle(&crate::core::cache_namespace::compiler_tmp(cas));
+        }
         let cache_root = crate::core::cache_root::from_cas_root(cas);
         let root_bytes = cache_root.to_string_lossy().as_bytes().to_vec();
         if !root_bytes.is_empty() {

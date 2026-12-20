@@ -165,3 +165,44 @@ pub fn list(root: &Path) -> std::io::Result<Vec<Namespace>> {
     }
     Ok(result)
 }
+
+/// MSVC's assembler rejects long -Fo paths even when Rust can open them.
+/// Use a short working directory on the same volume for shared compiler
+/// staging. Keep the CAS's atomic publication paths and the S3 keys intact.
+pub(crate) fn compiler_tmp(cas: &Path) -> PathBuf {
+    scratch_path(cas, cfg!(windows))
+}
+
+fn scratch_path(cas: &Path, short: bool) -> PathBuf {
+    if short {
+        if let Some(base) = owner(cas) {
+            let scope = Sha256::digest(cas.as_os_str().as_encoded_bytes());
+            return base.join(".stage").join(&scope[..16]);
+        }
+    }
+    cas.join("tmp")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn msvc_staging_shortens_the_blake3_object_path_only_for_shared_stores() {
+        let root = Path::new(r"C:\Users\RUNNER~1\AppData\Local\Temp\.tmp123456\cache");
+        let store = |version| {
+            Namespace::for_version("x86_64-pc-windows-msvc", version)
+                .path(root)
+                .join("cas")
+        };
+        let cas = store("rustc");
+        let obj = "stage_blake3_6776_95d2bcd435a75cb2/release/build/blake3/out/aaf99da1167dd115-blake3_sse2_x86-64_windows_msvc.o";
+        let short = scratch_path(&cas, true);
+        assert!(cas.join("tmp").join(obj).as_os_str().len() >= 256);
+        assert!(short.join(obj).as_os_str().len() < 200);
+        assert_ne!(short, scratch_path(&store("other"), true));
+        assert_eq!(scratch_path(&cas, false), cas.join("tmp"));
+        let private = root.join("target/.mitts-store/cas");
+        assert_eq!(scratch_path(&private, true), private.join("tmp"));
+    }
+}
