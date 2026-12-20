@@ -248,7 +248,7 @@ pub fn derive_unit_action_key_context(
         // Canonical path remapping changes generated artifacts, including host
         // macros. Keep its protocol in every unit key so old outputs miss once.
         u_flags.push(super::compiler_remap::KEY_FLAG.to_string());
-        if let Some(root) = super::remote::portable_root(unit) {
+        if let Some(root) = super::remote::stable_source(unit) {
             u_flags.push(format!("S3_SOURCE_REMAP_V2={root}"));
         }
 
@@ -303,9 +303,19 @@ pub fn derive_unit_action_key_context(
         if names_dwo_dir {
             // Unpacked DWARF objects name their `.dwo` directory in the shared cache: the
             // root here, the unit's subdirectory below it comes from this key (#321).
+            // A unit that may travel through S3, or that such a unit depends on, records a
+            // padded root its cache swaps for its own on import
+            // (`split_dwarf_dir::padded_root`), so the key names none.
             let cache_root = crate::core::cache_root::resolve(opt.cache_dir.as_deref());
-            let root = super::split_dwarf_dir::root(&cache_root);
-            u_flags.push(format!("SPLIT_DEBUGINFO_DIR={}", root.display()));
+            let portable = super::remote::portable_dwarf(unit)
+                .then(|| super::split_dwarf_dir::portable_key_root(&cache_root))
+                .flatten();
+            let root = portable.unwrap_or_else(|| {
+                super::split_dwarf_dir::root(&cache_root)
+                    .display()
+                    .to_string()
+            });
+            u_flags.push(format!("SPLIT_DEBUGINFO_DIR={root}"));
         }
         // `-Z build-std` (see `build_std`): the library's crates get their own flags, the
         // project's units link against it through `noprelude` externs.

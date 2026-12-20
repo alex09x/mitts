@@ -97,6 +97,8 @@ fn test_m8_cflags_user_override_preserved_without_shadowing() {
         "prefix-map must be appended, got: {}",
         cflags
     );
+    // GCC passes only this one on to the assembler for `.S` sources.
+    assert!(cflags.contains("-fdebug-prefix-map="), "{cflags}");
 
     // 2. TARGET_CFLAGS and CFLAGS_<target> must NOT be created, preventing shadowing in cc-rs
     assert!(

@@ -234,9 +234,16 @@ jobs:
         env:
           REPO: ${{ matrix.project.repo }}
           REF: ${{ matrix.project.ref }}
+        # GitHub sometimes drops a clone ("expected flush after ref listing"): try three times.
         run: |
-          git -c core.autocrlf=false -c core.longpaths=true clone --quiet --depth 1 --branch $env:REF "https://github.com/$env:REPO" (Join-Path $env:RUNNER_TEMP 'project')
-          if ($LASTEXITCODE -ne 0) { throw 'clone failed' }
+          $dest = Join-Path $env:RUNNER_TEMP 'project'
+          foreach ($attempt in 1..3) {
+            git -c core.autocrlf=false -c core.longpaths=true clone --quiet --depth 1 --branch $env:REF "https://github.com/$env:REPO" $dest
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { throw 'clone failed' }
+            Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds (10 * $attempt)
+          }
       - name: Mitts against Cargo
         shell: pwsh
         env:

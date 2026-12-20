@@ -244,11 +244,15 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
     super::target_versions::note(ctx.target_dir, ctx.opt.release, &cached_outputs);
     // Dependents key on the bytes they compile against, not on the result key alone.
     if let Some(rk_map) = ctx.resolved_keys {
+        let hashes: Vec<_> = cached_outputs
+            .iter()
+            .map(|o| (o, super::remote::bound_hash(ctx, unit, o)))
+            .collect();
         let bound = bind_interface_digest(
             &result_key,
-            cached_outputs
+            hashes
                 .iter()
-                .map(|o| (o.relative_path.as_path(), o.cas_hash.as_str())),
+                .map(|(o, h)| (o.relative_path.as_path(), h.as_ref())),
         );
         rk_map.lock().unwrap().insert(unit.unit_id(), bound);
     }

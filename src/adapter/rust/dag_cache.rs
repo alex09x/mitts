@@ -297,12 +297,16 @@ pub(super) fn restore(
         }
 
         if let Some(rk_map) = ctx.resolved_keys {
+            let hashes: Vec<_> = entry
+                .outputs
+                .iter()
+                .map(|o| (o, super::remote::bound_hash(ctx, unit, o)))
+                .collect();
             let bound = super::dag_unit_publish::bind_interface_digest(
                 &res_key,
-                entry
-                    .outputs
+                hashes
                     .iter()
-                    .map(|o| (o.relative_path.as_path(), o.cas_hash.as_str())),
+                    .map(|(o, h)| (o.relative_path.as_path(), h.as_ref())),
             );
             rk_map.lock().unwrap().insert(unit.unit_id(), bound);
         }

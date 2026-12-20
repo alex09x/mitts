@@ -187,7 +187,11 @@ pub(crate) fn metadata_for(
     let mut opt = opt.clone();
     opt.inspect_only = true;
     let opt = &opt;
-    let plan = RustAdapter::explain_plan(opt)?;
+    let mut plan = RustAdapter::explain_plan(opt)?;
+    // Under `-Z build-std` the plan also builds the standard library from `rust-src`. Cargo
+    // resolves that apart from the workspace and leaves it out of the metadata; edges from
+    // the workspace to `alloc` or `core` there break tools such as cargo-nextest (#354).
+    plan.units.retain(|unit| !unit.is_std);
     let mut packages = BTreeMap::<String, PackageEntry>::new();
     let mut unit_packages = HashMap::<String, String>::new();
 

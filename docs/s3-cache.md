@@ -34,9 +34,9 @@ Use `read-only` on a consumer and `write-only` on a producer, or `read-write` fo
 
 ## What travels
 
-The first implementation shares small leaf Rust libraries with immutable sources. It skips workspace packages, build scripts, extra Rust flags and outputs outside its supported rlib and metadata set. Each file is limited to 64 MiB. For a cache miss, the client looks up an action under the configured prefix (default `mitts`).
+Libraries from immutable registry and git sources travel, with their dependencies, build-script results and Rust flags in the key. An entry holds the rlib, its metadata and, with unpacked DWARF on Linux, its `.dwo` files. Workspace packages, binaries, proc macros and outputs that name a path of the writing machine stay local. Each file is limited to 64 MiB. For a cache miss, the client looks up an action under the configured prefix (default `mitts`).
 
-The default macOS dev profile can produce separate debug objects. Those builds stay local. For a portable test, set `CARGO_PROFILE_DEV_DEBUG=0` on both machines, as the exchange tests do. Leave debug information enabled when you need it.
+Readers and writers can use different cache directories, including with unpacked DWARF: [what can move between machines](s3-portability.md#unpacked-dwarf) explains how the `.dwo` paths follow the reader's cache. The default macOS dev profile produces separate debug objects, and those builds stay local. For a portable test on macOS, set `CARGO_PROFILE_DEV_DEBUG=0` on both machines.
 
 ```text
 <prefix>/v2/<target>/<compiler-version-hash>/actions/aa/bb/cc/<action-key-hash>
@@ -113,7 +113,8 @@ For a single-host test with two distinct identities set `MITTS_TEST_WRITER_PROFI
 
 ## Troubleshooting
 
-- **Nothing uploads.** Check for a warm local hit, configured Rust flags (including user-wide linker paths), compiler wrappers or a dependency with a build script. Set `MITTS_LOG_KEYS=1` on a trusted test build to check imports. Treat verbose logs as private.
+- **Nothing uploads.** Check for a warm local hit, `target-cpu=native` in the Rust flags, compiler wrappers or a coverage build. Set `MITTS_LOG_KEYS=1` on a trusted test build: it prints `[mitts::s3] imported <package>` for each import and `kept <package> local: <file> names <path>` for an output that names a path of the writer. Treat verbose logs as private.
+- **A reader misses what a writer uploaded.** Both must use the same toolchain, target, profile, features and Rust flags in the same order. A different `.cargo/config.toml` or `RUSTFLAGS` changes every key.
 - **HTTP 403.** Check the selected profile, its session token, bucket region and allowed prefix. A reader without listing rights can also receive 403 for a missing key. On SeaweedFS 4.57, a legacy Write grant allowed deletion in our test. Explicitly deny DeleteObject and DeleteObjectVersion and test the policy.
 - **Slow or unavailable bucket.** Use `mitts build --locked --offline` with prefetched sources. To disable S3 persistently, set `MITTS_S3_MODE=off`. Keep the local store. If the bucket is lost, configure a new private bucket or prefix and populate it with a trusted build using an empty local store.
 - **Disk growth.** Set `MITTS_CACHE_MAX_BYTES` for [local eviction](cache-limits.md). On the server, use quotas where available. Check expiration on a disposable prefix before relying on it. Verify delete markers and noncurrent versions separately. Mitts does not perform multipart uploads or remote garbage collection.
