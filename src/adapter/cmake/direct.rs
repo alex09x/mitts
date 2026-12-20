@@ -77,7 +77,7 @@ pub(super) fn index(shared: &Shared<'_>, edge: &Edge) -> Option<String> {
         return None;
     }
     bytes.extend_from_slice(driver.as_bytes());
-    bytes.extend_from_slice(b"gcc-search-v3");
+    bytes.extend_from_slice(b"gcc-search-v4");
     Some(Sha256::digest(&bytes))
 }
 

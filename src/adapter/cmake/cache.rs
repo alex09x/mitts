@@ -23,9 +23,11 @@ use crate::core::hash::Sha256;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-const SCHEMA: &str = "mitts-cmake-v1";
+// Older result keys could alias two expansions with different source columns.
+const SCHEMA: &str = "mitts-cmake-v2";
 
 pub struct Store {
+    pub single_pass: bool,
     pub cas: ContentAddressedStore,
     pub ac: ActionCache,
 }

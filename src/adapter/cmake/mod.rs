@@ -56,6 +56,8 @@ pub struct CmakeBuildOptions {
     pub cache_dir: Option<PathBuf>,
     pub no_cache: bool,
     pub portable: bool,
+    /// Skip the text index but keep the ordinary compile and depfile cache.
+    pub single_pass: bool,
     pub mitts_link: bool,
     pub verbose: u8,
     /// Arguments for the first configure (`-DCMAKE_BUILD_TYPE=Release`, ...).
@@ -83,6 +85,9 @@ pub fn build(options: &CmakeBuildOptions) -> Result<i32> {
 /// Builds an already configured directory (`options.source_dir` and the configure
 /// arguments are not used).
 pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> Result<i32> {
+    if options.single_pass && (options.portable || options.no_cache) {
+        bail!("--single-pass requires caching and cannot be combined with --portable");
+    }
     let started = Instant::now();
     let build = build.to_path_buf();
     let _lock = FileLock::acquire_exclusive(&build.join(".mitts").join("build.lock"))
@@ -123,6 +128,7 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     } else {
         let root = cache_root::resolve(options.cache_dir.as_deref());
         Some(cache::Store {
+            single_pass: options.single_pass,
             cas: ContentAddressedStore::new(root.join(cache_root::CAS_DIR))?,
             ac: ActionCache::new(root.join(cache_root::ACTION_CACHE_DIR))?,
         })

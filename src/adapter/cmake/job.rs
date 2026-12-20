@@ -208,7 +208,7 @@ fn cached_edge(
                 super::direct::index(shared, edge).is_none_or(|index| manifest(&index))
             })
     };
-    let wants = plan.kind == Kind::Compile && shared.store.is_some();
+    let wants = plan.kind == Kind::Compile && shared.store.is_some_and(|s| !s.single_pass);
     let alongside = wants && !known();
     let probe = if wants && !alongside {
         super::preprocess::probe(edge, shared, matching)

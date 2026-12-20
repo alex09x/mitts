@@ -66,6 +66,10 @@ pub struct CmakeBuildArgs {
     #[arg(long)]
     pub portable: bool,
 
+    /// Use compiler depfiles and exact cache hits without a separate preprocessing pass
+    #[arg(long, conflicts_with_all = ["portable", "no_cache"])]
+    pub single_pass: bool,
+
     /// Link C and C++ targets with Mitts Link on Linux
     #[arg(long, value_enum)]
     pub linker: Option<super::build_flags::Linker>,
@@ -96,6 +100,7 @@ pub fn handle_cmake(args: &CmakeArgs) -> i32 {
                 cache_dir: build_args.cache_dir.clone(),
                 no_cache: build_args.no_cache,
                 portable: build_args.portable,
+                single_pass: build_args.single_pass,
                 mitts_link: build_args.linker.is_some(),
                 verbose: build_args.verbose,
                 configure_args: build_args.configure_args.clone(),

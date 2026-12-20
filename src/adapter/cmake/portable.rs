@@ -247,7 +247,7 @@ impl Roots {
         let mut headers: Vec<_> = inputs.iter().map(|(p, _)| self.name(p)).collect();
         headers.sort();
         let data = (
-            "cmake-portable-v2",
+            "cmake-portable-v3",
             driver,
             &probe.portable.as_ref()?.digest,
             headers,

@@ -9,9 +9,28 @@ the command may change. The design and the plan are in
 mitts cmake build                                   # source ., build directory ./build
 mitts cmake build -S . -B build -- -DCMAKE_BUILD_TYPE=Release
 mitts cmake build -B build --target fmt -j 16
+mitts cmake build -B build --single-pass -j 32
 mitts cmake build -B build --linker=mitts -v
 mitts cmake build -v                                # commands, and why an edge ran uncached
 ```
+
+## Choosing a preprocessing mode
+
+For a clean build, try `--single-pass`. Mitts runs the original compile
+command and uses the compiler's `-MD` dependency file to cache the result.
+It skips the separate `-E` pass. An exact match can still restore an object
+after you delete it or revert an edit.
+
+The default mode also indexes preprocessed code. Keep it when switching
+commits or editing shared headers: a change to an unused macro can leave
+the compiled code unchanged. A build made with `--single-pass` does not
+populate that index. Neither mode restores objects by preprocessed text
+when source columns can affect the result through `std::source_location`.
+
+`--single-pass` cannot be combined with `--portable` or `--no-cache`.
+Depfiles list the headers the compiler read. If a new header could shadow
+an existing one earlier in the include path, use `--portable` to check
+the search or start with a clean build directory and cache.
 
 ## How it works
 

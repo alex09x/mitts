@@ -236,6 +236,12 @@ pub(super) fn probe(
     {
         return None;
     }
+    // Identical -E bytes can hide a change to a macro's spelling and
+    // hence the column observed by std::source_location. Just as for clock
+    // macros, never publish or restore by text in this case.
+    let clock_only = clock_only
+        || memchr::memmem::find(&output.stdout, b"__builtin_source_location").is_some()
+        || memchr::memmem::find(&output.stdout, b"__builtin_COLUMN").is_some();
     let deps = std::str::from_utf8(&output.stderr).ok()?;
     if !deps.starts_with("mitts_probe:") || deps.trim_end().replace("\\\n", "").contains('\n') {
         return None;
