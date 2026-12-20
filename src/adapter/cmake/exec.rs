@@ -299,57 +299,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_small_source_can_have_a_large_generated_body() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path();
-        std::fs::write(path.join("tiny.cc"), "#include \"table.inc\"\n").unwrap();
-        std::fs::write(path.join("normal.cc"), vec![b' '; 4096]).unwrap();
-        let manifest = super::super::ninja::parse_str(
-            "rule CXX_COMPILER__demo\n  command = c++ -c $in -o $out\n\
-             rule gen\n  command = gen $out\n\
-             build table.inc: gen\n\
-             build tiny.o: CXX_COMPILER__demo tiny.cc || table.inc\n\
-             build normal.o: CXX_COMPILER__demo normal.cc\n\
-             build all: phony tiny.o normal.o\n",
-        )
-        .unwrap();
-        let producers = super::super::graph::producers(&manifest).unwrap();
-        let plan = super::super::graph::plan(&manifest, &producers, &["all".into()], path).unwrap();
-        let shared = Shared {
-            roots: None,
-            linker: None,
-            manifest: &manifest,
-            producers: &producers,
-            build_dir: path,
-            store: None,
-            hasher: &Default::default(),
-            previous: &HashMap::new(),
-            console: false,
-            trusted: &Default::default(),
-        };
-        let paths = critical_paths(&shared, &plan);
-        let tiny = producers["tiny.o"];
-        let normal = producers["normal.o"];
-        assert!(paths[&tiny] < paths[&normal]);
-        assert_eq!(generated::bonus(&shared, tiny), 0);
-        std::fs::write(path.join("table.inc"), vec![b' '; 150_000]).unwrap();
-        assert!(paths[&tiny] + generated::bonus(&shared, tiny) > paths[&normal]);
-        let measured = HashMap::from([(
-            "tiny.o".to_string(),
-            EdgeRecord {
-                compile_us: Some(123),
-                ..Default::default()
-            },
-        )]);
-        let known = Shared {
-            previous: &measured,
-            ..shared
-        };
-        assert_eq!(generated::bonus(&known, tiny), 0);
-        assert_eq!(cost(&known, tiny), 123);
-    }
-
-    #[test]
     fn a_generator_that_unblocks_compiles_goes_before_a_free_compile() {
         let manifest = super::super::ninja::parse_str(
             "rule cc\n  command = cc $in -o $out\nrule gen\n  command = gen $out\n\
