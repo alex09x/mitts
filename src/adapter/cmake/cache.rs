@@ -265,8 +265,9 @@ pub fn publish(
     key: &str,
     discovered: &[(String, String)],
     log: &str,
-    build_dir: &Path,
+    shared: &super::job::Shared<'_>,
 ) -> Result<ActionCacheEntry> {
+    let build_dir = shared.build_dir;
     let mut paths: Vec<&str> = edge.outputs.iter().map(String::as_str).collect();
     if !edge.depfile.is_empty() && build_dir.join(&edge.depfile).is_file() {
         paths.push(&edge.depfile);
@@ -274,10 +275,14 @@ pub fn publish(
     let mut outputs = Vec::new();
     for rel in paths {
         let file = build_dir.join(rel);
+        let before = shared.hasher.published.begin(&file);
         let (cas_hash, file_size) = store
             .cas
             .store_file(&file)
             .with_context(|| format!("failed to store {}", file.display()))?;
+        if let Some(stamp) = before {
+            shared.hasher.published.record(&file, stamp, &cas_hash);
+        }
         outputs.push(CachedOutput {
             relative_path: PathBuf::from(rel),
             cas_hash,

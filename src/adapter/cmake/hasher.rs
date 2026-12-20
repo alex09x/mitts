@@ -18,6 +18,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod published;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stamp {
     pub len: u64,
@@ -87,6 +89,7 @@ pub struct Memo {
 /// Thread-safe file hasher keyed by absolute path.
 #[derive(Debug, Default)]
 pub struct Hasher {
+    pub(super) published: published::Published,
     pub(super) local: super::local::Collector,
     memo: Mutex<HashMap<PathBuf, Memo>>,
     pub(super) probes: super::probes::Probes,
@@ -128,7 +131,7 @@ impl Hasher {
     }
 
     fn hash_unmemoized(&self, path: &Path, stamp: Stamp, known: Option<String>) -> Option<String> {
-        if let Some(hash) = known {
+        if let Some(hash) = known.or_else(|| self.published.get(path, stamp)) {
             return Some(hash);
         }
         let hash = Sha256::digest_file(path).ok()?;
@@ -149,6 +152,7 @@ impl Hasher {
 
     /// Forgets `path` (its content is about to change).
     pub fn forget(&self, path: &Path) {
+        self.published.forget(path);
         if let Ok(mut memo) = self.memo.lock() {
             memo.remove(path);
         }

@@ -16,11 +16,13 @@ use super::job::indexing::Indexing;
 use super::job::{self, Done, Outcome, Shared};
 use super::state::EdgeRecord;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::Instant;
 
 mod generated;
+mod ready;
+use ready::Ready;
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Counts {
@@ -35,7 +37,14 @@ pub struct Report {
     pub records: HashMap<String, EdgeRecord>,
 }
 
-type Ready = BinaryHeap<(u64, Reverse<usize>, usize)>;
+const US_PER_BYTE: u64 = 40;
+const LARGE_COMPILE: u64 = 32 * 1024 * US_PER_BYTE;
+
+#[derive(Default, Clone, Copy)]
+struct Cost {
+    path: u64,
+    own: u64,
+}
 
 // Estimated time of one edge, in microseconds: a measured compile, else
 // its source length as a stand-in; fixed guesses for the other kinds.
@@ -53,7 +62,7 @@ fn cost(shared: &Shared<'_>, index: usize) -> u64 {
                     .first()
                     .and_then(|s| shared.build_dir.join(s).metadata().ok())
                     .map_or(0, |m| m.len());
-                size.saturating_mul(40)
+                size.saturating_mul(US_PER_BYTE)
             })
         }
         super::classify::Kind::Link => 2_000_000,
@@ -66,8 +75,8 @@ fn cost(shared: &Shared<'_>, index: usize) -> u64 {
 // the edges with the longest remaining chain first keeps the workers busy
 // to the end; ordering by own size alone left code generators and the links
 // they unblock behind hundreds of ready compiles.
-fn critical_paths(shared: &Shared<'_>, plan: &Plan) -> HashMap<usize, u64> {
-    let mut paths: HashMap<usize, u64> = HashMap::with_capacity(plan.edges.len());
+fn critical_paths(shared: &Shared<'_>, plan: &Plan) -> HashMap<usize, Cost> {
+    let mut paths: HashMap<usize, Cost> = HashMap::with_capacity(plan.edges.len());
     for &start in &plan.edges {
         let mut stack = vec![(start, false)];
         while let Some((edge, expanded)) = stack.pop() {
@@ -80,8 +89,13 @@ fn critical_paths(shared: &Shared<'_>, plan: &Plan) -> HashMap<usize, u64> {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             if expanded {
-                let tail = next.iter().filter_map(|n| paths.get(n)).max().copied();
-                paths.insert(edge, cost(shared, edge).saturating_add(tail.unwrap_or(0)));
+                let tail = next
+                    .iter()
+                    .filter_map(|n| paths.get(n).map(|c| c.path))
+                    .max();
+                let own = cost(shared, edge);
+                let path = own.saturating_add(tail.unwrap_or(0));
+                paths.insert(edge, Cost { path, own });
             } else {
                 stack.push((edge, true));
                 stack.extend(
@@ -121,22 +135,27 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
     let mut sequence = 0;
     let mut enqueue = |ready: &mut Ready, index: usize| {
         let edge = &manifest.edges[index];
-        let score = if jobs <= 1 {
+        let cost = paths.get(&index).copied().unwrap_or_default();
+        let bonus = if generated {
+            generated::bonus(shared, index)
+        } else {
             0
-        } else if edge.is_phony() {
+        };
+        let score = if jobs > 1 && edge.is_phony() {
             u64::MAX
         } else {
-            let tail = paths.get(&index).copied().unwrap_or(0);
-            if generated {
-                tail.saturating_add(generated::bonus(shared, index))
-            } else {
-                tail
-            }
+            cost.path.saturating_add(bonus)
         };
-        ready.push((score, Reverse(sequence), index));
+        // Use only the source's own weight. A small generator may have
+        // hundreds of expensive followers without being expensive itself.
+        let large = jobs >= 8
+            && cost.own.saturating_add(bonus) >= LARGE_COMPILE
+            && !shared.previous.contains_key(&edge.outputs[0])
+            && super::classify::edge_kind(edge) == super::classify::Kind::Compile;
+        ready.push((score, Reverse(sequence), index, large));
         sequence += 1;
     };
-    let mut ready = Ready::new();
+    let mut ready = Ready::new(jobs);
     for &index in &plan.edges {
         if waiting[&index] == 0 {
             enqueue(&mut ready, index);
@@ -149,6 +168,7 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
         .count();
     let mut in_pool: HashMap<String, usize> = HashMap::new();
     let mut running = 0usize;
+    let mut running_large = 0usize;
     let mut finished = 0usize;
     let mut stop = false;
     let mut report = Report {
@@ -156,13 +176,13 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
         records: HashMap::new(),
     };
     let started = Instant::now();
-    let (tx, rx) = mpsc::channel::<(usize, Done)>();
+    let (tx, rx) = mpsc::channel::<(usize, bool, Done)>();
     std::thread::scope(|scope| {
         loop {
             // Start what may start.
             let mut deferred = Vec::new();
             while !stop && running < jobs.max(1) {
-                let Some(item @ (_, _, edge_index)) = ready.pop() else {
+                let Some(item @ (_, _, edge_index, large)) = ready.pop(running_large) else {
                     break;
                 };
                 let edge = &manifest.edges[edge_index];
@@ -184,20 +204,24 @@ pub fn run(shared: &Shared<'_>, plan: &Plan, jobs: usize, verbose: u8) -> Report
                 }
                 *used += 1;
                 running += 1;
+                running_large += usize::from(large);
                 let tx = tx.clone();
                 scope.spawn(move || {
                     let done = job::process(shared, edge_index, indexing);
-                    let _ = tx.send((edge_index, done));
+                    let _ = tx.send((edge_index, large, done));
                 });
             }
-            ready.extend(deferred);
+            for item in deferred {
+                ready.push(item);
+            }
             if running == 0 {
                 break;
             }
-            let Ok((edge_index, done)) = rx.recv() else {
+            let Ok((edge_index, large, done)) = rx.recv() else {
                 break;
             };
             running -= 1;
+            running_large -= usize::from(large);
             let edge = &manifest.edges[edge_index];
             if let Some(used) = in_pool.get_mut(&edge.pool) {
                 *used = used.saturating_sub(1);
@@ -332,7 +356,7 @@ mod tests {
             trusted: &none,
         };
         let paths = critical_paths(&shared, &plan);
-        let at = |out: &str| paths[&producers[out]];
+        let at = |out: &str| paths[&producers[out]].path;
         assert!(at("gen.inc") > at("b.o"));
         assert!(at("a.o") >= at("b.o"));
         assert!(at("app") <= at("a.o"));

@@ -131,10 +131,10 @@ mod tests {
         let paths = critical_paths(&shared, &plan);
         let tiny = producers["tiny.o"];
         let normal = producers["normal.o"];
-        assert!(paths[&tiny] < paths[&normal]);
+        assert!(paths[&tiny].path < paths[&normal].path);
         assert_eq!(bonus(&shared, tiny), 0);
         std::fs::write(path.join("table.inc"), vec![b' '; 150_000]).unwrap();
-        assert!(paths[&tiny] + bonus(&shared, tiny) > paths[&normal]);
+        assert!(paths[&tiny].path + bonus(&shared, tiny) > paths[&normal].path);
         let mut aliases = producers.clone();
         let absolute = path.join("table.inc").display().to_string();
         aliases.insert(absolute, producers["table.inc"]);

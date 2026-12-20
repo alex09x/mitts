@@ -62,7 +62,9 @@ def io_counts(handle):
 
 def tree_rss(pid):
     # A worker thread can spawn its own compiler. Look at every task's children.
-    pending, visited, resident = [pid], set(), 0
+    pending, visited = [str(pid)], set()
+    rss, counts = {}, {}
+    page_size = os.sysconf("SC_PAGE_SIZE")
     while pending:
         child = pending.pop()
         if child in visited:
@@ -70,8 +72,12 @@ def tree_rss(pid):
         visited.add(child)
         base = f"/proc/{child}"
         try:
-            with open(base + "/statm") as f:
-                resident += int(f.read().split()[1])
+            with open(base + "/stat", errors="replace") as f:
+                name, fields = f.read().rsplit(") ", 1)
+            group = "driver" if child == str(pid) else name.split("(", 1)[1]
+            # After pid and (comm), rss (field 24) is at index 21.
+            rss[group] = rss.get(group, 0) + int(fields.split()[21]) * page_size
+            counts[group] = counts.get(group, 0) + 1
             for thread in os.listdir(base + "/task"):
                 try:
                     with open(f"{base}/task/{thread}/children") as f:
@@ -80,7 +86,17 @@ def tree_rss(pid):
                     continue
         except (OSError, IndexError, ValueError):
             continue
-    return resident * os.sysconf("SC_PAGE_SIZE")
+    return rss, counts
+
+
+def driver_cpu(pid):
+    # Read utime and stime before reaping. Exclude cutime and cstime.
+    try:
+        with open(f"/proc/{pid}/stat", errors="replace") as f:
+            fields = f.read().rsplit(") ", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def measure(cmd, *, cwd=None, env=None, build=None, caches=(), interval=0.01):
@@ -93,16 +109,22 @@ def measure(cmd, *, cwd=None, env=None, build=None, caches=(), interval=0.01):
 
     output = bytearray()
     stop = threading.Event()
-    peak = samples = 0
+    peak = samples = driver_peak = 0
+    peak_detail = {}
 
     def read_output():
         while chunk := process.stdout.read(65536):
             output.extend(chunk)
 
     def sample():
-        nonlocal peak, samples
+        nonlocal peak, samples, driver_peak, peak_detail
         while not stop.is_set():
-            peak = max(peak, tree_rss(process.pid))
+            groups, counts = tree_rss(process.pid)
+            driver_peak = max(driver_peak, groups.get("driver", 0))
+            total = sum(groups.values())
+            if total > peak:
+                peak = total
+                peak_detail = dict(t=round(time.perf_counter() - start, 3), counts=counts, bytes=groups)
             samples += 1
             stop.wait(interval)
 
@@ -123,6 +145,7 @@ def measure(cmd, *, cwd=None, env=None, build=None, caches=(), interval=0.01):
             wall = time.perf_counter() - start
             stop.set()
             io = io_counts(handle)
+            own_cpu = driver_cpu(process.pid)
             _, status, usage = os.wait4(process.pid, 0)
             process.returncode = os.waitstatus_to_exitcode(status)
         finally:
@@ -137,6 +160,7 @@ def measure(cmd, *, cwd=None, env=None, build=None, caches=(), interval=0.01):
                    user_s=round(usage.ru_utime, 6), system_s=round(usage.ru_stime, 6),
                    cpu_s=round(cpu, 6), avg_cores=round(cpu / wall, 3),
                    peak_process_rss_bytes=single, peak_tree_rss_bytes=max(single, peak),
+                   sampled_peak=peak_detail, peak_driver_rss_bytes=driver_peak, driver_cpu_s=own_cpu,
                    rss_samples=samples, sample_interval_ms=interval * 1000,
                    major_faults=usage.ru_majflt, minor_faults=usage.ru_minflt,
                    input_blocks=usage.ru_inblock, output_blocks=usage.ru_oublock, **io)

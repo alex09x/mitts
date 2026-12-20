@@ -225,7 +225,7 @@ fn cached_edge(
                 }
             } else if let (Some(store), Some(key)) = (shared.store, updated.key.as_deref()) {
                 if let Err(error) =
-                    cache::publish(store, edge, base, key, &updated.discovered, "", dir)
+                    cache::publish(store, edge, base, key, &updated.discovered, "", shared)
                 {
                     eprintln!("warning: not cached: {error:#}");
                 }
@@ -300,7 +300,7 @@ fn cached_edge(
     };
     let mut preprocessed = None;
     if let Some(store) = shared.store {
-        match cache::publish(store, edge, base, &key, &hashed, &log, dir) {
+        match cache::publish(store, edge, base, &key, &hashed, &log, shared) {
             Ok(entry) => {
                 if let (Some(probe), Some(bases)) = (&probe, bases()) {
                     let indexed =
