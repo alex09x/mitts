@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 
 pub use super::compiler_resolve::*;
 
+#[cfg(any(windows, test))]
+mod response;
+
 /// Direct `rustc` or `clippy-driver` command invocation builder.
 pub struct RustcInvocation<'a> {
     pub unit: &'a PlannedCompilationUnit,
@@ -76,6 +79,10 @@ impl<'a> RustcInvocation<'a> {
             running.front_end_done();
             on_metadata(path)
         };
+
+        // Keep the original argv for diagnostics and the phase tracker.
+        #[cfg(windows)]
+        let _args_file = response::shorten(&mut cmd, self.out_dir)?;
 
         let (success, mut exit_code, stdout, stderr, mut primary_output, mut metadata_output) =
             if is_pipelined_lib {

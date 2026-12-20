@@ -149,7 +149,7 @@ pub(crate) fn run_build_script_if_needed<'a>(
     // its writes are present; elsewhere (another project, after `clean`) it runs again.
     let script_cache_dir = build_key_opt.as_deref().map(|key| {
         (
-            ctx.cas.root().join("build_scripts").join(key),
+            super::build_script_cas::ScriptPaths::new(ctx.cas.root(), key).dir,
             key.to_string(),
         )
     });
