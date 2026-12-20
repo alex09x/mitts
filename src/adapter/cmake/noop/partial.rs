@@ -124,7 +124,7 @@ mod tests {
         for out in ["a.o", "b.o", "lib.a", "c.o", "app"] {
             state.edges.insert(out.into(), EdgeRecord::default());
         }
-        state.edges.get_mut("b.o").unwrap().discovered = vec![("b.h".into(), String::new())];
+        state.edges.get_mut("b.o").unwrap().discovered = vec![("b.h".into(), String::new())].into();
         let changed: HashSet<PathBuf> = [dir.path().join("b.h")].into_iter().collect();
         let trusted = trusted(dir.path(), &manifest, &state, &["all".into()], &changed);
         let mut names: Vec<_> = trusted.into_iter().collect();

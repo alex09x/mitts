@@ -19,6 +19,7 @@
 //! two seconds before the snapshot is checked by content, since a second
 //! write in the same clock tick can keep its stamp.
 
+use super::binary;
 use super::classify::{self, Kind};
 use super::hasher::{Memo, Stamp};
 use super::local::{guard, SearchCover};
@@ -74,7 +75,7 @@ struct Snapshot {
 }
 
 fn file(build: &Path) -> PathBuf {
-    build.join(".mitts").join("cmake-noop.json")
+    build.join(".mitts").join("cmake-noop.bin")
 }
 
 fn exe() -> Option<Stamp> {
@@ -118,8 +119,7 @@ fn verdict(build: &Path, options: &CmakeBuildOptions) -> Option<Verdict> {
     if !eligible(options) {
         return None;
     }
-    let bytes = std::fs::read(file(build)).ok()?;
-    let snap: Snapshot = serde_json::from_slice(&bytes).ok()?;
+    let snap: Snapshot = binary::read(&file(build), binary::NOOP, 128 << 20)?;
     if snap.schema != SCHEMA
         || snap.context != context(build, options)
         || snap.exe != exe()
@@ -204,15 +204,7 @@ pub(super) fn save(
         let _ = std::fs::write(unavailable(build), b"");
         return false;
     };
-    let Ok(bytes) = serde_json::to_vec(&snap) else {
-        return false;
-    };
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, &path).is_err() {
-        let _ = std::fs::remove_file(tmp);
-        return false;
-    }
-    true
+    binary::write(&path, binary::NOOP, 128 << 20, &snap, &[]).is_ok()
 }
 
 fn collect(
@@ -284,7 +276,7 @@ fn collect(
         deps.extend(
             record
                 .iter()
-                .flat_map(|r| &r.discovered)
+                .flat_map(|r| r.discovered.iter())
                 .map(|(p, _)| p.as_str()),
         );
     }

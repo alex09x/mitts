@@ -185,9 +185,13 @@ pub(super) fn key_from_refs<'a>(
 }
 
 /// Do the recorded inputs still have their recorded content?
-pub fn still_matches(hashed: &[(String, String)], build_dir: &Path, hasher: &Hasher) -> bool {
+pub fn still_matches<'a>(
+    hashed: impl IntoIterator<Item = &'a (String, String)>,
+    build_dir: &Path,
+    hasher: &Hasher,
+) -> bool {
     hashed
-        .iter()
+        .into_iter()
         .all(|(path, hash)| hasher.hash(&build_dir.join(path)).as_deref() == Some(hash.as_str()))
 }
 

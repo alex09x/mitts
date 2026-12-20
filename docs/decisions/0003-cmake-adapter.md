@@ -48,9 +48,18 @@ to the action cache, so `mitts gc` sees them like Rust units.
 
 ## Up-to-date checks
 
-Each build directory keeps `.mitts/cmake-state.json`: the key each output was last built
-from and a stat memo (size, mtime, inode → content hash), so a no-op build hashes nothing it
-already knows. An edge is skipped when its outputs exist and its key is unchanged.
+Each build directory keeps output keys and file stamps in `.mitts/cmake-state.bin`.
+Mitts stores each dependency path and hash once. Edges refer to those pairs by
+16-bit IDs, or by 32-bit IDs when there are more than 65,536 pairs. The ID array
+stays in a read-only memory mapping. Mitts checks the file version, checksum,
+reference ranges and IDs before using it.
+
+The fast freshness check uses `cmake-noop.bin`. Portable builds can also use
+`cmake-plan.bin` when the stamp check is unavailable. Each writer publishes
+a new file by atomic rename so readers can finish using the previous mapping.
+If a snapshot is missing or damaged, Mitts falls back to checking the build.
+On upgrade, Mitts reads version 1 or 2 of `cmake-state.json` if no binary graph
+exists and retires that JSON file after saving its replacement.
 
 ## Steps
 

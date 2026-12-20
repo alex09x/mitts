@@ -126,9 +126,9 @@ pub(in crate::adapter::cmake) fn intact(
         || record.command != command
         || clock.epoch != epoch()?
         || direct::index(shared, edge)? != clock.index
-        || cache::key_from(base, &record.discovered) != *record.key.as_ref()?
+        || cache::key_from_refs(base, record.discovered.iter()) != *record.key.as_ref()?
         || !state::outputs_intact(dir, &record.outputs, &edge.outputs)
-        || !cache::still_matches(&record.discovered, dir, shared.hasher)
+        || !cache::still_matches(record.discovered.iter(), dir, shared.hasher)
     {
         return None;
     }

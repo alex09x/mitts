@@ -143,7 +143,7 @@ pub fn restore(
         key: Some(key),
         outputs: output_stamps(dir, &edge.outputs)?,
         preprocessed: Some(proof),
-        discovered,
+        discovered: discovered.into(),
         ..Default::default()
     };
     Some((record, log))

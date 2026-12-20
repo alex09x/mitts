@@ -21,7 +21,7 @@ mod options;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Proof {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub(super) local_clock: Option<clock::LocalClock>,
     pub(super) text: String,
     pub(super) object: String,
@@ -225,7 +225,8 @@ pub(super) fn probe(
     let defer = roots.is_some()
         && std::env::var_os("MITTS_CMAKE_TRACE").is_some_and(|v| v == "adaptive")
         && previous.is_some_and(|old| {
-            old.preprocessed.is_some() && !cache::still_matches(&old.discovered, dir, shared.hasher)
+            old.preprocessed.is_some()
+                && !cache::still_matches(old.discovered.iter(), dir, shared.hasher)
         });
     let (output, observations, clock_only) = clock::inspect(cmd, roots.is_some(), defer)?;
     if !output.status.success()
@@ -300,7 +301,7 @@ impl Probe {
             || proof.local_clock.is_some()
             || self.text != proof.text
             || !outputs_intact(dir, &previous.outputs, &edge.outputs)
-            || previous.key.as_deref()? != cache::key_from(base, &previous.discovered)
+            || previous.key.as_deref()? != cache::key_from_refs(base, previous.discovered.iter())
             || Sha256::digest_file(&dir.join(&edge.outputs[0])).ok()? != proof.object
         {
             return None;
@@ -312,7 +313,7 @@ impl Probe {
         }
         let record = EdgeRecord {
             key: Some(key),
-            discovered,
+            discovered: discovered.into(),
             ..previous.clone()
         };
         Some((record, log))
@@ -320,131 +321,4 @@ impl Probe {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn flatbuffers_and_crc32c_options_are_preserved_exactly() {
-        let mut edge = Edge {
-            command: "/usr/bin/g++ -fsigned-char -faligned-new -msse4.2 -MD -MT a.o -MF a.d -o a.o -c a.cpp".into(),
-            inputs: vec!["a.cpp".into()],
-            outputs: vec!["a.o".into()],
-            depfile: "a.d".into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            arguments(&edge).unwrap()[1..4],
-            ["-fsigned-char", "-faligned-new", "-msse4.2"]
-        );
-        edge.command.push_str(" -faligned-new=unknown");
-        assert!(arguments(&edge).is_none());
-    }
-
-    #[test]
-    fn strict_flags_reach_the_preprocessor_in_command_order() {
-        let edge = Edge {
-            command: "/usr/bin/g++ -pedantic-errors -pedantic -fstrict-aliasing -fno-strict-aliasing -Weffc++ -MD -MT a.o -MF a.d -o a.o -c a.cpp".into(),
-            inputs: vec!["a.cpp".into()],
-            outputs: vec!["a.o".into()],
-            depfile: "a.d".into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            arguments(&edge).unwrap()[1..6],
-            [
-                "-pedantic-errors",
-                "-pedantic",
-                "-fstrict-aliasing",
-                "-fno-strict-aliasing",
-                "-Weffc++",
-            ]
-        );
-    }
-
-    #[test]
-    fn warning_and_path_mapping_flags_remain_ordered() {
-        let mut edge = Edge {
-            command: "/usr/bin/g++ -Wshadow -Wno-shadow -Werror=strict-aliasing -ffile-prefix-map=/third/= -MD -MT a.o -MF a.d -o a.o -c a.cpp".into(),
-            inputs: vec!["a.cpp".into()],
-            outputs: vec!["a.o".into()],
-            depfile: "a.d".into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            arguments(&edge).unwrap()[1..5],
-            [
-                "-Wshadow",
-                "-Wno-shadow",
-                "-Werror=strict-aliasing",
-                "-ffile-prefix-map=/third/="
-            ]
-        );
-        edge.command.push_str(" -Wp,-MF,b.d");
-        assert!(arguments(&edge).is_none());
-    }
-
-    #[test]
-    fn only_an_incbin_directive_with_an_operand_reads_a_file() {
-        assert!(includes_binary(b"asm(\".incbin \\\"data.bin\\\"\");"));
-        assert!(includes_binary(b"\t.incbin\t\"x\"\n"));
-        assert!(!includes_binary(b"{ \".incbin\", DK_INCBIN },"));
-        assert!(!includes_binary(b"x.incbin"));
-    }
-
-    #[test]
-    fn debug_builds_are_eligible_without_macro_or_split_debug_info() {
-        let edge = Edge {
-            command: "/usr/bin/g++ -g -O0 -MD -MT a.o -MF a.d -o a.o -c a.cpp".into(),
-            inputs: vec!["a.cpp".into()],
-            outputs: vec!["a.o".into()],
-            depfile: "a.d".into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            arguments(&edge).unwrap(),
-            ["/usr/bin/g++", "-g", "-O0", "a.cpp"]
-        );
-        for flag in ["-g1", "-g2", "-ggdb", "-gdwarf-4", "-gdwarf-5"] {
-            let other = Edge {
-                command: edge.command.replace(" -g ", &format!(" {flag} ")),
-                ..edge.clone()
-            };
-            assert!(arguments(&other).is_some(), "{flag}");
-        }
-    }
-
-    #[test]
-    fn probes_never_write_the_real_object_or_depfile() {
-        let edge = Edge {
-            command: "/usr/bin/g++ -I'path with spaces' -O3 -MD -MT a.o -MF a.d -o a.o -c a.cpp"
-                .into(),
-            inputs: vec!["a.cpp".into()],
-            outputs: vec!["a.o".into()],
-            depfile: "a.d".into(),
-            ..Default::default()
-        };
-        assert_eq!(
-            arguments(&edge).unwrap(),
-            ["/usr/bin/g++", "-Ipath with spaces", "-O3", "a.cpp"]
-        );
-        for flag in [
-            "-g3",
-            "-ggdb3",
-            "-gsplit-dwarf",
-            "-gz",
-            "-flto",
-            "-include-pch",
-            "-fplugin=x",
-            "@args",
-            "-save-temps",
-            "-fprofile-generate",
-            "-Wa,-a",
-            "-o extra.o",
-        ] {
-            let mut other = edge.clone();
-            other.command.push(' ');
-            other.command.push_str(flag);
-            assert!(arguments(&other).is_none(), "{flag}");
-        }
-    }
-}
+mod tests;

@@ -582,7 +582,10 @@ fn local_plan_needs_no_shared_history_and_revalidates_missing_inputs() {
     // The local plan is written only when the stamp snapshot cannot stand
     // for the build; whichever exists, a damaged one is never trusted.
     let plan = root.join("build/.mitts/cmake-plan.bin");
-    let stamps = root.join("build/.mitts/cmake-noop.json");
+    let stamps = root.join("build/.mitts/cmake-noop.bin");
+    let state = root.join("build/.mitts/cmake-state.bin");
+    assert!(state.is_file());
+    assert!(!root.join("build/.mitts/cmake-state.json").exists());
     assert!(plan.is_file() || stamps.is_file());
     for file in [plan, stamps].iter().filter(|f| f.is_file()) {
         fs::write(file, b"damaged").unwrap();

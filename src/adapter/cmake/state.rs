@@ -8,39 +8,42 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-//! `.mitts/cmake-state.json` in a build directory: what each edge was last built from, so
+//! `.mitts/cmake-state.bin` in a build directory: what each edge was last built from, so
 //! an unchanged edge is skipped, and the stat memo of the file hasher.
 
 use super::hasher::{Memo, Stamp};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-// Schema 2 stores each depfile entry once (see `Packed`); 1 is still read.
-const SCHEMA: u32 = 2;
+mod dependencies;
+mod storage;
+pub use dependencies::Dependencies;
+
+const SCHEMA: u32 = 3;
 
 /// The last successful run of one edge, keyed by its first output.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EdgeRecord {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub preprocessed: Option<super::preprocess::Proof>,
     /// Elapsed time on the last real compile. Never used for cache validity.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub compile_us: Option<u64>,
     /// Digest of the command (and response file content).
     pub command: String,
     /// The cache key of a cached edge's result.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub key: Option<String>,
     /// Inputs the depfile reported, with their content hash when the edge is cached.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub discovered: Vec<(String, String)>,
+    #[serde(default)]
+    pub discovered: Dependencies,
     /// Outputs as they were left, to notice one changed or replaced behind Mitts' back.
     pub outputs: Vec<(String, Stamp)>,
     /// For an uncached edge: the newest input time (ns) when it last ran. A later input
     /// time reruns it, whatever times its outputs have (copies and symlinks keep old ones).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub input_time: Option<i128>,
 }
 
@@ -64,118 +67,52 @@ struct Packed {
     refs: HashMap<String, Vec<u32>>,
 }
 
-// The saved shape of `State`, borrowed: an `EdgeRecord` without its depfile
-// entries, which go to the shared table. Field names and omissions match
-// `EdgeRecord` so the file reads back as one.
-#[derive(Serialize)]
-struct RecordOut<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    preprocessed: Option<&'a super::preprocess::Proof>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    compile_us: Option<u64>,
-    command: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    key: Option<&'a str>,
-    outputs: &'a [(String, Stamp)],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    input_time: Option<i128>,
-}
-
-#[derive(Serialize)]
-struct PackedOut<'a> {
-    files: Vec<(&'a str, &'a str)>,
-    refs: HashMap<&'a str, Vec<u32>>,
-}
-
-#[derive(Serialize)]
-struct StateOut<'a> {
-    schema: u32,
-    edges: HashMap<&'a str, RecordOut<'a>>,
-    memo: &'a HashMap<PathBuf, Memo>,
-    searches: &'a HashMap<PathBuf, super::probes::Search>,
-    packed: PackedOut<'a>,
-}
-
 impl State {
-    fn borrowed(&self) -> StateOut<'_> {
-        let mut ids: HashMap<(&str, &str), u32> = HashMap::new();
-        let mut packed = PackedOut {
-            files: Vec::new(),
-            refs: HashMap::new(),
-        };
-        let mut edges = HashMap::with_capacity(self.edges.len());
-        for (name, r) in &self.edges {
-            if !r.discovered.is_empty() {
-                let refs = r
-                    .discovered
-                    .iter()
-                    .map(|(p, h)| {
-                        *ids.entry((p.as_str(), h.as_str())).or_insert_with(|| {
-                            packed.files.push((p.as_str(), h.as_str()));
-                            (packed.files.len() - 1) as u32
-                        })
-                    })
-                    .collect();
-                packed.refs.insert(name.as_str(), refs);
-            }
-            let record = RecordOut {
-                preprocessed: r.preprocessed.as_ref(),
-                compile_us: r.compile_us,
-                command: &r.command,
-                key: r.key.as_deref(),
-                outputs: &r.outputs,
-                input_time: r.input_time,
-            };
-            edges.insert(name.as_str(), record);
-        }
-        StateOut {
-            schema: SCHEMA,
-            edges,
-            memo: &self.memo,
-            searches: &self.searches,
-            packed,
-        }
+    pub(super) fn legacy(&self) -> bool {
+        matches!(self.schema, 1 | 2)
     }
 
-    fn unpack(&mut self) -> Option<()> {
+    fn unpack_legacy(&mut self) -> Option<()> {
         let packed = std::mem::take(&mut self.packed);
         for (name, refs) in packed.refs {
             let record = self.edges.get_mut(&name)?;
             record.discovered = refs
                 .iter()
                 .map(|&i| packed.files.get(i as usize).cloned())
-                .collect::<Option<_>>()?;
+                .collect::<Option<Dependencies>>()?;
         }
         Some(())
     }
 }
 
 pub fn path(build_dir: &Path) -> PathBuf {
-    build_dir.join(".mitts").join("cmake-state.json")
+    build_dir.join(".mitts").join("cmake-state.bin")
 }
 
 impl State {
-    /// The saved state, or an empty one when there is none or it is from another schema.
     pub fn load(build_dir: &Path) -> State {
-        std::fs::read(path(build_dir))
+        let file = path(build_dir);
+        // Never fall back to an older JSON record after binary corruption.
+        if !matches!(file.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            return storage::load(&file).unwrap_or_default();
+        }
+        std::fs::read(file.with_extension("json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<State>(&bytes).ok())
-            .filter(|state| state.schema == 1 || state.schema == SCHEMA)
-            .and_then(|mut state| state.unpack().map(|_| state))
+            .filter(State::legacy)
+            .and_then(|mut state| state.unpack_legacy().map(|_| state))
             .unwrap_or_default()
     }
 
     pub fn save(&mut self, build_dir: &Path) -> Result<()> {
-        self.schema = SCHEMA;
         let file = path(build_dir);
-        let dir = file.parent().expect("state file has a parent");
-        std::fs::create_dir_all(dir)?;
-        let tmp = dir.join(format!("cmake-state.{}.tmp", std::process::id()));
-        let bytes = serde_json::to_vec(&self.borrowed())?;
-        std::fs::write(&tmp, bytes)
-            .with_context(|| format!("failed to write {}", tmp.display()))?;
-        std::fs::rename(&tmp, &file)
-            .with_context(|| format!("failed to replace {}", file.display()))?;
+        std::fs::create_dir_all(file.parent().expect("state file has a parent"))?;
+        storage::save(&file, self)?;
+        if self.legacy() {
+            // Retire only a successfully decoded legacy graph, after rename.
+            let _ = std::fs::remove_file(file.with_extension("json"));
+        }
+        self.schema = SCHEMA;
         Ok(())
     }
 }
@@ -205,6 +142,31 @@ mod tests {
     use super::{EdgeRecord, State};
 
     #[test]
+    fn legacy_states_migrate_without_reverting_to_stale_json() {
+        for json in [
+            r#"{"schema":1,"edges":{"a":{"command":"cc","outputs":[],"discovered":[["h","abc"]]}},"memo":{}}"#,
+            r#"{"schema":2,"edges":{"a":{"command":"cc","outputs":[]}},"memo":{},"packed":{"files":[["h","abc"]],"refs":{"a":[0]}}}"#,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = super::path(dir.path());
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file.with_extension("json"), json).unwrap();
+            let mut legacy = State::load(dir.path());
+            assert_eq!(legacy.edges["a"].discovered[0].1, "abc");
+            legacy.save(dir.path()).unwrap();
+            assert!(!file.with_extension("json").exists());
+            std::fs::write(file.with_extension("json"), json).unwrap();
+            let mut current = State::load(dir.path());
+            assert!(current.edges["a"].discovered.is_mapped());
+            current.save(dir.path()).unwrap();
+            assert!(current.edges["a"].discovered.is_mapped());
+            drop(current);
+            std::fs::write(file, b"truncated").unwrap();
+            assert!(State::load(dir.path()).edges.is_empty());
+        }
+    }
+
+    #[test]
     fn state_round_trips_and_ignores_other_schemas() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = State::default();
@@ -216,26 +178,34 @@ mod tests {
             },
         );
         let header = ("h.h".to_string(), "abc".to_string());
-        state.edges.get_mut("a.o").unwrap().discovered = vec![header.clone()];
+        state.edges.get_mut("a.o").unwrap().discovered = vec![header.clone()].into();
         state.edges.insert(
             "b.o".into(),
             EdgeRecord {
-                discovered: vec![header.clone(), ("g.h".into(), "def".into())],
+                discovered: vec![header.clone(), ("g.h".into(), "def".into())].into(),
                 ..EdgeRecord::default()
             },
         );
         state.save(dir.path()).unwrap();
         // The state in memory keeps its depfile entries after the save.
-        assert_eq!(state.edges["a.o"].discovered, std::slice::from_ref(&header));
-        let text = std::fs::read_to_string(super::path(dir.path())).unwrap();
-        assert_eq!(text.matches("h.h").count(), 1, "{text}");
+        assert_eq!(state.edges["a.o"].discovered[0], header);
+        let bytes = std::fs::read(super::path(dir.path())).unwrap();
+        assert_eq!(bytes.windows(3).filter(|w| *w == b"h.h").count(), 1);
         let loaded = State::load(dir.path());
         assert_eq!(loaded.edges["a.o"].command, "c");
-        assert_eq!(
-            loaded.edges["a.o"].discovered,
-            std::slice::from_ref(&header)
-        );
-        assert_eq!(loaded.edges["b.o"].discovered[1].0, "g.h");
+        let a = &loaded.edges["a.o"].discovered;
+        let b = &loaded.edges["b.o"].discovered;
+        assert_eq!(a.iter().next(), Some(&header));
+        assert_eq!(b.iter().nth(1).unwrap().0, "g.h");
+        assert!(std::ptr::eq(
+            a.iter().next().unwrap(),
+            b.iter().next().unwrap()
+        ));
+        assert!(a.is_mapped() && b.is_mapped());
+        // Old readers must see their own snapshot after a replacement.
+        State::default().save(dir.path()).unwrap();
+        assert_eq!(a.iter().next(), Some(&header));
+        drop(loaded);
         std::fs::write(
             super::path(dir.path()),
             r#"{"schema":99,"edges":{},"memo":{}}"#,

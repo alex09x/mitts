@@ -146,16 +146,16 @@ fn cached_edge(
         checked
             && r.command == command
             && direct.as_ref().is_none_or(|p| {
-                r.preprocessed
-                    .as_ref()
-                    .is_some_and(|proof| proof.text == p.probe.text && r.discovered == p.inputs)
+                r.preprocessed.as_ref().is_some_and(|proof| {
+                    proof.text == p.probe.text && r.discovered.iter().eq(&p.inputs)
+                })
             })
     }) {
         let key_now = if direct.is_some() {
-            Some(cache::key_from(base, &record.discovered))
+            Some(cache::key_from_refs(base, record.discovered.iter()))
         } else if plan.kind == Kind::Compile {
-            cache::still_matches(&record.discovered, dir, shared.hasher)
-                .then(|| cache::key_from(base, &record.discovered))
+            cache::still_matches(record.discovered.iter(), dir, shared.hasher)
+                .then(|| cache::key_from_refs(base, record.discovered.iter()))
         } else {
             Some(base.to_string())
         };
@@ -174,7 +174,7 @@ fn cached_edge(
                     compile_us: previous.and_then(|r| r.compile_us),
                     command,
                     key: Some(key),
-                    discovered,
+                    discovered: discovered.into(),
                     outputs,
                     input_time: None,
                 });
@@ -332,7 +332,7 @@ fn cached_edge(
         compile_us,
         command,
         key: Some(key),
-        discovered: hashed,
+        discovered: hashed.into(),
         outputs,
         input_time: None,
     });

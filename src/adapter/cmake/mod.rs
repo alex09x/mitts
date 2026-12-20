@@ -12,6 +12,7 @@
 //! configures with the Ninja generator; Mitts reads `build.ninja` and runs the graph
 //! itself, taking compiles, static libraries and links from the shared cache.
 
+mod binary;
 pub mod cache;
 pub mod classify;
 pub mod configure;
@@ -205,7 +206,12 @@ pub fn build_directory(build: &std::path::Path, options: &CmakeBuildOptions) -> 
     cover.carried = partial.map(|(_, searched)| searched).unwrap_or_default();
     cover.trusted = trusted;
     let seen = hasher.seen();
-    if counts.ran > 0 || counts.restored > 0 || counts.failed > 0 || hasher.changed() {
+    if state.legacy()
+        || counts.ran > 0
+        || counts.restored > 0
+        || counts.failed > 0
+        || hasher.changed()
+    {
         finish(&mut state, hasher, &build)?;
         if let Some(file) = seed.filter(|_| counts.failed == 0) {
             system_memo::save(&file, &state);

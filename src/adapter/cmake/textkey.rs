@@ -87,7 +87,7 @@ pub(super) fn restore(
             compile_us,
             command,
             key: Some(key),
-            discovered: hashed,
+            discovered: hashed.into(),
             outputs: output_stamps(dir, &edge.outputs)?,
             input_time: None,
         },

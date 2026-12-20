@@ -5,6 +5,7 @@
 // Project: https://github.com/alex09x/mitts
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use super::binary;
 use super::hasher::Memo;
 use super::probes::Search;
 use super::state::State;
@@ -12,9 +13,7 @@ use crate::core::hash::Sha256;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 const LIMIT: u64 = 2 * 1024 * 1024;
 
@@ -30,7 +29,7 @@ struct Snapshot {
 pub(super) fn location(root: &Path) -> Option<PathBuf> {
     let boot = fs::read("/proc/sys/kernel/random/boot_id").ok()?;
     let scope = Sha256::digest(&boot);
-    Some(root.join(format!("cmake-system-v1-{}.json", &scope[..16])))
+    Some(root.join(format!("cmake-system-v2-{}.bin", &scope[..16])))
 }
 
 fn system(path: &Path) -> bool {
@@ -47,16 +46,7 @@ fn system(path: &Path) -> bool {
 }
 
 pub(super) fn seed(file: &Path, state: &mut State) -> Option<()> {
-    let meta = file.symlink_metadata().ok()?;
-    if !meta.is_file() || meta.len() > LIMIT {
-        return None;
-    }
-    let bytes = fs::read(file).ok()?;
-    let (digest, data) = bytes.split_at_checked(64)?;
-    if digest != Sha256::digest(data).as_bytes() {
-        return None;
-    }
-    let snapshot: Snapshot = serde_json::from_slice(data).ok()?;
+    let snapshot: Snapshot = binary::read(file, binary::SYSTEM, LIMIT)?;
     state.memo.extend(snapshot.files);
     state.searches.extend(snapshot.searches);
     Some(())
@@ -82,25 +72,7 @@ pub(super) fn save(file: &Path, state: &State) -> Option<()> {
     if snapshot.files.is_empty() {
         return None;
     }
-    let data = serde_json::to_vec(&snapshot).ok()?;
-    if data.len() as u64 + 64 > LIMIT {
-        return None;
-    }
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let tmp = file.with_extension(format!(
-        "{}.{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut out = fs::File::create_new(&tmp).ok()?;
-    let result = out
-        .write_all(Sha256::digest(&data).as_bytes())
-        .and_then(|_| out.write_all(&data))
-        .and_then(|_| fs::rename(&tmp, file));
-    if result.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    result.ok()
+    binary::write(file, binary::SYSTEM, LIMIT, &snapshot, &[]).ok()
 }
 
 #[cfg(all(test, target_os = "linux"))]
