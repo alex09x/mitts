@@ -74,6 +74,14 @@ fn drain(stream: impl Read) -> Option<Observations> {
     result
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn observe(files: &mut Observations, name: String, access: Access) -> Option<()> {
+    files
+        .insert(name, access)
+        .is_none_or(|old| old == access)
+        .then_some(())
+}
+
 // Reject unknown syscall shapes, relative paths, truncation, escaping,
 // interrupted traces and incomplete child processes instead of guessing.
 #[cfg(any(target_os = "linux", test))]
@@ -81,6 +89,7 @@ fn parse(mut reader: impl BufRead) -> Option<Observations> {
     let mut files = Observations::new();
     let mut completed = 0;
     let mut depfile = false;
+    let mut opened: Option<(u32, u32, String)> = None;
     let mut line = String::new();
     loop {
         line.clear();
@@ -89,8 +98,24 @@ fn parse(mut reader: impl BufRead) -> Option<Observations> {
         }
         let line = line.strip_suffix('\n')?;
         let (pid, rest) = line.split_once(' ')?;
-        pid.parse::<u32>().ok()?;
+        let pid = pid.parse::<u32>().ok()?;
         let call = rest.trim_start();
+        // glibc opens LC_MESSAGES with O_RDONLY even when it is a directory.
+        // Trust only an immediately following stat of that process's descriptor.
+        if let Some((owner, fd, name)) = opened.take() {
+            let directory = owner == pid
+                && call.ends_with(", AT_EMPTY_PATH) = 0")
+                && call.strip_prefix("newfstatat(").is_some_and(|args| {
+                    args.split_once(", \"\", {st_mode=S_IFDIR")
+                        .is_some_and(|(n, _)| n.parse() == Ok(fd))
+                });
+            let access = if directory {
+                Access::Directory
+            } else {
+                Access::File
+            };
+            observe(&mut files, name, access)?;
+        }
         if call == "+++ exited with 0 +++" {
             completed += 1;
             continue;
@@ -134,24 +159,22 @@ fn parse(mut reader: impl BufRead) -> Option<Observations> {
         let access = if result.starts_with("-1 ENOENT ") {
             Access::Missing
         } else {
-            result.parse::<u32>().ok()?;
+            let value = result.parse::<u32>().ok()?;
             if flags.contains("S_IFDIR") || name.ends_with('/') {
                 Access::Directory
-            } else if flags.contains("S_IFREG")
-                || flags.starts_with("O_RDONLY")
-                || before == "access("
-            {
+            } else if flags.starts_with("O_RDONLY") && before.starts_with("open") {
+                opened = Some((pid, value, name.to_owned()));
+                continue;
+            } else if flags.contains("S_IFREG") || before == "access(" {
                 Access::File
             } else {
                 return None;
             }
         };
-        if files
-            .insert(name.to_owned(), access)
-            .is_some_and(|old| old != access)
-        {
-            return None;
-        }
+        observe(&mut files, name.to_owned(), access)?;
+    }
+    if opened.is_some() {
+        return None;
     }
     (completed == 2 && depfile).then_some(files)
 }
@@ -188,6 +211,24 @@ mod tests {
             log.replace("4 +++ exited with 0 +++\n", ""),
         ] {
             assert!(parse(&bad).is_none());
+        }
+    }
+
+    #[test]
+    fn readonly_directory_needs_a_matching_descriptor_stat() {
+        let log = "5 openat(AT_FDCWD, \"/locale/LC_MESSAGES\", O_RDONLY|O_CLOEXEC) = 3\n\
+                   5 newfstatat(3, \"\", {st_mode=S_IFDIR|0755, ...}, AT_EMPTY_PATH) = 0\n\
+                   5 openat(AT_FDCWD, \"/locale/LC_MESSAGES/SYS_LC_MESSAGES\", O_RDONLY) = 3\n\
+                   5 newfstatat(3, \"\", {st_mode=S_IFREG|0644, ...}, AT_EMPTY_PATH) = 0\n\
+                   5 openat(AT_FDCWD, \"/dev/stderr\", O_WRONLY) = 4\n\
+                   5 +++ exited with 0 +++\n4 +++ exited with 0 +++\n";
+        let path = "/locale/LC_MESSAGES";
+        let files = parse(log).unwrap();
+        assert_eq!(files[path], Access::Directory);
+        assert_eq!(files["/locale/LC_MESSAGES/SYS_LC_MESSAGES"], Access::File);
+        for other in ["4 newfstatat(3", "5 newfstatat(4"] {
+            let wrong = log.replace("5 newfstatat(3", other);
+            assert_eq!(parse(&wrong).unwrap()[path], Access::File);
         }
     }
 
