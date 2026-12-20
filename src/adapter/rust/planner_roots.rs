@@ -95,6 +95,26 @@ pub fn prune_plan_root_units(
         && !opt.lib_only
         && !opt.all_bins
         && opt.bin_targets.is_empty();
+    // `test --lib` alone builds the library's unit tests and nothing else, as in Cargo. The
+    // plain library and the binaries are no roots then: a selected target that links them
+    // reaches them through its dependencies. Only while such a unit-test unit was planned;
+    // a `test = false` library keeps the old roots instead of falling back to the workspace.
+    let lib_tests_only = is_test_mode
+        && opt.lib_only
+        && !opt.doc_only
+        && !opt.doctest_plan
+        && !has_test_sel
+        && !opt.all_bins
+        && opt.bin_targets.is_empty()
+        && !selecting_examples
+        && units.iter().any(|t| {
+            t.kind == "test"
+                && units.iter().any(|l| {
+                    l.package_id == t.package_id
+                        && is_library_kind(&l.kind)
+                        && l.src_path == t.src_path
+                })
+        });
     for u in units.iter() {
         let is_root_pkg = u.is_primary;
         if is_test_mode || has_test_sel {
@@ -112,6 +132,7 @@ pub fn prune_plan_root_units(
         }
         let bin_matches = !opt.doc_only
             && !only_tests_sel
+            && !lib_tests_only
             && if opt.bin_targets.is_empty() {
                 (!selecting_examples || opt.all_bins)
                     && (is_test_mode || (opt.all_bins || !opt.lib_only))
@@ -122,6 +143,7 @@ pub fn prune_plan_root_units(
             };
         let lib_matches = selecting_examples
             || (!only_tests_sel
+                && !lib_tests_only
                 && (is_test_mode || opt.lib_only || (opt.bin_targets.is_empty() && !opt.all_bins)));
         let example_matches = u.kind == "example"
             && ((selecting_examples

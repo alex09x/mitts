@@ -57,6 +57,7 @@ pub fn plan_doctests(opt: &RustBuildOptions, plan: &BuildPlan) -> Result<Vec<Doc
     plan_opt.progress = None;
     plan_opt.doc_only = false;
     plan_opt.lib_only = true;
+    plan_opt.doctest_plan = true;
     plan_opt.test_targets.clear();
     plan_opt.all_tests = false;
     plan_opt.bin_targets.clear();
