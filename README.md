@@ -399,7 +399,7 @@ performance claim.
 | Caches `bin`, test and `proc-macro` units | — | no | yes |
 | Caches build-script runs | no | no | yes |
 | Concurrent builds of one dependency | wait on the `target/` lock | both may compile on a miss | one compiles, the other reuses |
-| Remote / team cache | no | yes (S3, GCS, Redis, …) | planned |
+| Remote / team cache | no | yes (S3, GCS, Redis, …) | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (optional) |
 | Windows | yes | yes | yes (x86-64 MSVC) |
 
 Bazel and Buck2 solve a larger problem — hermetic, multi-language builds with
@@ -409,7 +409,7 @@ remote execution — but require their own build files instead of `Cargo.toml`.
 
 Mitts is pre-release. Know these before you rely on it:
 
-- **No remote cache yet.** The store is per machine.
+- S3 is off by default. Only grant write access to trusted builders. CMake builds can upload binaries and diagnostics.
 - **Some units are never cached:** crates of type `cdylib`, `dylib` or
   `staticlib`, and crates whose `env!` reads cannot be tracked. They always
   build; they are reported by `mitts explain`.
@@ -489,9 +489,10 @@ CPU time on macOS drops from **20.3 h** (`cargo`) and **8.0 h** (`sccache`) to *
 | `check`, `clippy`, `fmt`, `test` (incl. doctests), `coverage` | done |
 | Conservative GC with quotas | done |
 | C/C++ adapter on the same store | experimental |
+| [`mitts cmake build`](https://github.com/alex09x/mitts/blob/main/docs/cmake.md) (Linux) | experimental |
 | Path-independent keys for workspace crates | partial |
 | Reproducible benchmark study | done |
-| Remote / team cache | planned |
+| Remote / team cache | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (optional) |
 | Windows (x86-64 MSVC) | done, binaries with 0.5.0 |
 | Cross-compilation (`--target`) | done |
 
@@ -505,9 +506,7 @@ build/test workflow for this project. Its own CI and release workflows use Mitts
 without invoking Cargo. Cargo remains available to external users who need it.
 
 **Can I use it in CI?**
-Yes. This repository's CI installs the latest stable Mitts, then uses it for
-native builds, tests, coverage, formatting and Clippy. The shared artifact store
-is local to each runner; a cross-machine remote cache is not available yet.
+Yes. Each runner keeps a local cache. Runners can also share compatible build results through a private S3 bucket.
 
 **Will it fight with rust-analyzer or existing Cargo outputs?**
 Mitts uses the same default output paths as Cargo. Its shared artifact store stays
