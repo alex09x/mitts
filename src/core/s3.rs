@@ -80,7 +80,10 @@ fn object_key(kind: &str, hash: &str) -> Result<String> {
 }
 
 impl Store {
-    pub fn configured(target: &str, compiler: &str, write: bool) -> Result<Option<Self>> {
+    pub fn configured(
+        namespace: &super::cache_namespace::Namespace,
+        write: bool,
+    ) -> Result<Option<Self>> {
         let mode = env::var("MITTS_S3_MODE").unwrap_or_default();
         match mode.as_str() {
             "" | "off" => return Ok(None),
@@ -95,7 +98,7 @@ impl Store {
         let bucket = env::var("MITTS_S3_BUCKET")?;
         let root = env::var("MITTS_S3_PREFIX").unwrap_or_else(|_| "mitts".into());
         ensure!(
-            valid(&bucket) && valid(&region) && valid(target) && root.split('/').all(valid),
+            valid(&bucket) && valid(&region) && root.split('/').all(valid),
             "invalid S3 namespace"
         );
         let (endpoint, style) = match env::var("MITTS_S3_ENDPOINT") {
@@ -122,7 +125,7 @@ impl Store {
             bucket: Bucket::new(endpoint, style, bucket, region)?,
             credentials,
             http: agent(env::var_os("MITTS_S3_CA_BUNDLE").as_deref())?,
-            prefix: format!("{root}/v2/{target}/{compiler}"),
+            prefix: format!("{root}/{}", namespace.prefix()),
         }))
     }
 

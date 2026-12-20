@@ -350,6 +350,7 @@ mod tests {
             producers: &producers,
             build_dir: dir.path(),
             store: None,
+            pool: None,
             hasher: &hasher,
             previous: &previous,
             console: false,

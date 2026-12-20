@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use mitts::adapter::{CompilationDag, RustAdapter, RustBuildOptions};
 use std::fs;
 use std::path::PathBuf;
@@ -161,7 +164,7 @@ fn test_m4_native_dag_build_end_to_end_and_zero_target_pollution() {
     }
 
     // Verify artifacts live in the Content Addressed Store
-    let cas_artifacts = temp_cache.path().join("cas").join("artifacts");
+    let cas_artifacts = rust_cache(temp_cache.path()).join("cas").join("artifacts");
     assert!(
         cas_artifacts.is_dir(),
         "CAS artifacts dir must exist in global store"

@@ -245,13 +245,15 @@ pub(super) fn check(
     } else {
         None
     };
+    let roots = portable::Roots::load(build).ok()?;
     let shared = job::Shared {
-        roots: Some(portable::Roots::load(build).ok()?),
+        roots: Some(&roots),
         linker: linker.as_ref(),
         manifest,
         producers: &producers,
         build_dir: build,
         store: None,
+        pool: None,
         hasher: &hasher,
         previous: &HashMap::new(),
         console: false,

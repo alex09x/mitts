@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-const SCHEMA: u32 = 5;
+const SCHEMA: u32 = 6;
 
 mod partial;
 mod search;

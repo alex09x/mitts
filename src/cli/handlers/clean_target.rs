@@ -9,7 +9,7 @@
  */
 
 use crate::core::hash::Sha256;
-use crate::core::{CacheGc, FileLock, GcOptions, TargetArtifactIndex, TargetArtifactRecord};
+use crate::core::{FileLock, GcOptions, TargetArtifactIndex, TargetArtifactRecord};
 use anyhow::{bail, Result};
 use std::fs;
 use std::path::{Component, Path};
@@ -441,14 +441,16 @@ pub(super) fn remove_matching(target: &Path, filter: &CleanFilter) -> Result<(us
 }
 
 pub(super) fn prune_cache(cache_dir: Option<&std::path::PathBuf>) {
-    if let Ok((cas, ac)) = super::open_cas_and_ac(cache_dir) {
-        let build_held = CacheGc::new(&cas, &ac)
-            .prune(&GcOptions {
-                max_bytes: Some(0),
-                max_age: None,
-            })
-            .is_ok_and(|r| r.build_held_cache);
-        let message = if build_held {
+    let root = crate::core::cache_root::resolve(cache_dir.map(|p| p.as_path()));
+    if let Ok(report) = crate::core::gc::prune_root(
+        &root,
+        &GcOptions {
+            max_bytes: Some(0),
+            max_age: None,
+        },
+        false,
+    ) {
+        let message = if report.build_held_cache {
             "Pruned global CAS; kept what the running build may use"
         } else {
             "Pruned global CAS and Action Cache"

@@ -11,6 +11,9 @@
 use mitts::adapter::rust::build_script::{
     compute_build_script_key, execute_build_script, BuildScriptDirectives,
 };
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use mitts::adapter::rust::build_script_cas::{remap_out_dir, remove_dir_all_readonly_safe};
 use mitts::adapter::rust::build_script_keys::package_inputs_digest;
 use mitts::adapter::rust::build_script_purity::{
@@ -222,7 +225,7 @@ fn test_b2_dep_links_metadata_and_link_search_subdir_remap_across_warm_build() {
     assert!(res1.success, "cold build failed: {}", res1.stderr);
 
     // 1. Clear ActionCache and modify b's build.rs so `a` restores from `cas/build_scripts/<key_a>`
-    let _ = fs::remove_dir_all(cache_dir.join("ac"));
+    let _ = fs::remove_dir_all(rust_cache(&cache_dir).join("actions"));
     fs::write(
         dir_b.join("build.rs"),
         "use std::{env, path::Path};\nfn main() {\n    // warm run 1 (from build_script_cas)\n    let inc = env::var(\"DEP_A_INCLUDE\").expect(\"DEP_A_INCLUDE missing\");\n    assert!(Path::new(&inc).join(\"a.h\").is_file(), \"missing a.h at {inc}\");\n}\n",
@@ -594,7 +597,7 @@ fn test_r1_cross_clone_cache_hit_with_probe_dep_info_vs_impure_gen_rs_and_readon
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let bs_root = cache_dir.join("cas").join("build_scripts");
+        let bs_root = rust_cache(&cache_dir).join("cas/build_scripts");
         let mut checked_perms = false;
         for k in fs::read_dir(&bs_root).unwrap().flatten() {
             for e in fs::read_dir(k.path()).unwrap().flatten() {

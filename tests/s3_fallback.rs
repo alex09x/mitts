@@ -5,6 +5,9 @@
 // Project: https://github.com/alex09x/mitts
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::Command;
@@ -118,7 +121,7 @@ fn fallback(missing: bool) {
         result.status.success() && blobs > 0,
         "requests={blobs} {log}"
     );
-    let objects = dir.join("cache/cas/objects");
+    let objects = rust_cache(dir.join("cache")).join("cas");
     assert!(!objects.join("00/00/00").join("0".repeat(64)).exists());
     assert!(!objects.join("0".repeat(64)).exists());
     let run = Command::new(

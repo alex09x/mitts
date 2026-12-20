@@ -9,7 +9,7 @@
  */
 
 use mitts::adapter::{CAdapter, CBuildOptions, RustAdapter, RustBuildOptions};
-use mitts::core::{ActionCache, CacheGc, ContentAddressedStore, GcOptions};
+use mitts::core::{cache_namespace, hash::Sha256, GcOptions};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -183,8 +183,7 @@ fn test_m6_multi_language_shared_cas_and_action_cache() {
     let c_target = tempfile::tempdir().expect("c target dir");
     let rust_target = tempfile::tempdir().expect("rust target dir");
 
-    let cas = ContentAddressedStore::new(shared_cache_dir.path().join("cas")).expect("open CAS");
-    let ac = ActionCache::new(shared_cache_dir.path().join("ac")).expect("open AC");
+    let root = shared_cache_dir.path();
 
     // 1. Build C project into the shared cache
     let c_opt = CBuildOptions {
@@ -199,16 +198,13 @@ fn test_m6_multi_language_shared_cas_and_action_cache() {
     assert!(c_res.success);
     assert!(!c_res.cached);
 
-    let cas_objects = || -> Vec<String> {
-        let mut objs = Vec::new();
-        if let Ok(entries) = mitts::core::cache_layout::entries(cas.root().join("objects")) {
-            for entry in entries.flatten() {
-                if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                    objs.push(entry.file_name().to_string_lossy().to_string());
-                }
-            }
-        }
-        objs
+    let cas_objects = || {
+        cache_namespace::list(root)
+            .unwrap()
+            .into_iter()
+            .flat_map(|ns| mitts::core::cache_layout::entries(ns.path(root).join("cas")).unwrap())
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>()
     };
 
     let initial_cas_count = cas_objects().len();
@@ -234,13 +230,16 @@ fn test_m6_multi_language_shared_cas_and_action_cache() {
         combined_cas_objects.len() > initial_cas_count,
         "CAS must now hold both C and Rust objects"
     );
-
-    // 3. Verify all objects in shared CAS are structurally valid and uncorrupted
-    for obj_hash in &combined_cas_objects {
-        assert!(
-            cas.verify_object(obj_hash).unwrap_or(false),
-            "Shared CAS object {} must be verified and uncorrupted",
-            obj_hash
+    // Both languages have a separate namespace under this root.
+    let namespaces = cache_namespace::list(root).unwrap();
+    assert_eq!(namespaces.len(), 2);
+    assert!(namespaces
+        .iter()
+        .any(|n| n.prefix().starts_with("v2/c-v1-")));
+    for path in &combined_cas_objects {
+        assert_eq!(
+            Sha256::digest_file(path).unwrap(),
+            path.file_name().unwrap().to_str().unwrap()
         );
     }
 
@@ -252,13 +251,15 @@ fn test_m6_multi_language_shared_cas_and_action_cache() {
     );
 
     // 5. Test unified Garbage Collection across both languages
-    let gc = CacheGc::new(&cas, &ac);
-    let gc_report = gc
-        .prune(&GcOptions {
+    let gc_report = mitts::core::gc::prune_root(
+        root,
+        &GcOptions {
             max_bytes: None,
             max_age: None,
-        })
-        .expect("run GC prune");
+        },
+        false,
+    )
+    .expect("run GC prune");
     assert_eq!(
         gc_report.objects_pruned, 0,
         "Live multi-language artifacts must not be pruned"

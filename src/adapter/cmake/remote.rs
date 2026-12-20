@@ -8,7 +8,7 @@
 use super::classify::{self, Kind};
 use super::job::Shared;
 use super::ninja::Edge;
-use super::toolchain;
+use super::stores::FORMAT;
 use crate::core::action_cache::ActionCacheEntry;
 use crate::core::hash::Sha256;
 use crate::core::s3;
@@ -24,7 +24,6 @@ mod blobs;
 mod lookup;
 pub(super) use lookup::restore_exact;
 
-const FORMAT: &str = "cmake-v1";
 const RECORD_LIMIT: u64 = 16 << 20;
 
 #[derive(Serialize, Deserialize)]
@@ -122,44 +121,6 @@ impl Mirror {
     }
 }
 
-fn scope(shared: &Shared<'_>, edge: &Edge) -> Option<(String, String)> {
-    let plan = classify::classify(edge, shared.build_dir).ok()?;
-    let mut target = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
-    if let Some(driver) = &plan.driver {
-        if let Some(triple) = shared
-            .hasher
-            .probes
-            .once(format!("machine:{driver:?}"), || {
-                toolchain::output_of(driver, &["-dumpmachine"])
-            })
-        {
-            target = triple;
-        }
-    }
-    let mut tools = Vec::new();
-    for tool in &plan.programs {
-        tools.push(toolchain::tool_identity(tool, shared.hasher)?);
-    }
-    if edge.command.contains("=native") {
-        tools.push(shared.hasher.probes.once("cmake:cpu".into(), || {
-            let info = std::fs::read_to_string("/proc/cpuinfo").ok()?;
-            let features: Vec<_> = info
-                .lines()
-                .filter(|s| {
-                    s.starts_with("flags")
-                        || s.starts_with("Features")
-                        || s.starts_with("model name")
-                })
-                .collect();
-            (!features.is_empty()).then(|| Sha256::digest(features.join("\n").as_bytes()))
-        })?);
-    }
-    Some((
-        format!("{FORMAT}-{target}"),
-        Sha256::digest(tools.join("\n").as_bytes()),
-    ))
-}
-
 pub(super) fn publish(shared: &Shared<'_>, edge: &Edge, entry: &ActionCacheEntry, portable: bool) {
     let Some(store) = shared.store else { return };
     if !writing() || store.mirror.down.load(Relaxed) {
@@ -178,8 +139,7 @@ fn upload(
 ) -> Result<()> {
     let store = shared.store.context("disabled")?;
     let mirror = &store.mirror;
-    let (target, tools) = scope(shared, edge).context("tool identity")?;
-    let remote = s3::Store::configured(&target, &tools, true)?.context("disabled")?;
+    let remote = s3::Store::configured(&store.namespace, true)?.context("disabled")?;
     let names = paths(edge, portable);
     ensure!(
         entry.exit_code == 0
@@ -189,7 +149,7 @@ fn upload(
     );
     let mut outputs = Vec::new();
     for item in &entry.outputs {
-        let id = (format!("{target}/{tools}"), item.cas_hash.clone());
+        let id = (store.namespace.prefix(), item.cas_hash.clone());
         let known = mirror.sent.lock().unwrap().get(&id).cloned();
         let blob = if let Some(blob) = known {
             blob.for_output(item.executable)
@@ -258,8 +218,7 @@ fn download(
     portable: bool,
 ) -> Result<Option<ActionCacheEntry>> {
     let store = shared.store.context("disabled")?;
-    let (target, tools) = scope(shared, edge).context("tool identity")?;
-    let remote = s3::Store::configured(&target, &tools, false)?.context("disabled")?;
+    let remote = s3::Store::configured(&store.namespace, false)?.context("disabled")?;
     let Some(data) = remote.get("actions", key, RECORD_LIMIT)? else {
         return Ok(None);
     };

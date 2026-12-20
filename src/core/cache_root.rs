@@ -9,7 +9,8 @@
  */
 
 //! One resolver for the root of the Mitts cache, shared by every store that
-//! lives under it: `cas/`, `ac/`, `locks/`, `jobserver/`, `sources/`, `git/`, `index/`, `toolchain/`.
+//! lives under it. Shared artifacts use `v2/<target>/<toolchain>/`. Sources,
+//! indexes and the jobserver stay at the root. GC can still open pre-v2 stores.
 //!
 //! Precedence: an explicit directory (`--cache-dir`, `RustBuildOptions::cache_dir`),
 //! then `$MITTS_CACHE_DIR`, then `$XDG_CACHE_HOME/mitts`, then `$HOME/.cache/mitts`,
@@ -75,9 +76,12 @@ pub fn user_home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Cache root that owns a CAS directory (`<root>/cas`).
+/// Global root for a versioned CAS, or the parent of a private or legacy CAS.
 pub fn from_cas_root(cas_root: &Path) -> PathBuf {
-    cas_root.parent().unwrap_or(cas_root).to_path_buf()
+    super::cache_namespace::owner(cas_root)
+        .or_else(|| cas_root.parent())
+        .unwrap_or(cas_root)
+        .to_path_buf()
 }
 
 #[cfg(test)]

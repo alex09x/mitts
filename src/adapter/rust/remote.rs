@@ -89,8 +89,8 @@ pub(super) fn cache_spellings(
     let Some(cas) = cas_root.filter(|_| enabled()) else {
         return Vec::new();
     };
-    let root = cas.parent().unwrap_or(cas);
-    let mut out: Vec<Vec<u8>> = [root, out_dir]
+    let root = crate::core::cache_root::from_cas_root(cas);
+    let mut out: Vec<Vec<u8>> = [root.as_path(), out_dir]
         .into_iter()
         .flat_map(|p| [Some(p.to_path_buf()), p.canonicalize().ok()])
         .flatten()
@@ -132,12 +132,7 @@ fn unit_target<'a>(
     host: &'a str,
     explicit: Option<&'a str>,
 ) -> &'a str {
-    if unit.for_host
-        || matches!(
-            unit.kind.as_str(),
-            "proc-macro" | "custom-build" | "build-script"
-        )
-    {
+    if super::split_debuginfo::is_host_unit(unit) {
         host
     } else {
         explicit.unwrap_or(host)
@@ -190,8 +185,9 @@ fn store(
     {
         return Ok(None);
     }
-    let compiler = Sha256::digest(ctx.toolchain.version.as_bytes());
-    Store::configured(triple, &compiler, write)
+    let namespace =
+        crate::core::cache_namespace::Namespace::for_version(triple, &ctx.toolchain.version);
+    Store::configured(&namespace, write)
         .map_err(|_| Failure::Invalid("check S3 settings and credentials").into())
 }
 

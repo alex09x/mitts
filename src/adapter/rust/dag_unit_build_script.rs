@@ -353,7 +353,7 @@ pub(crate) fn run_build_script_if_needed<'a>(
                     jobserver_auth: ctx.jobserver.and_then(|j| j.auth()),
                     deps_dir: active_bdeps.as_deref().or(Some(&artifacts_dir)),
                     target_dir: Some(ctx.target_dir),
-                    cache_root: ctx.cas.root().parent(),
+                    cache_root: Some(ctx.cas.cache_root()),
                 };
                 let out_res = inv.execute();
                 drop(_clippy_job);

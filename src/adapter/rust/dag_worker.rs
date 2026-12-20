@@ -48,6 +48,7 @@ pub(crate) struct WorkerShared<'a> {
     pub failed_units: &'a Mutex<Vec<String>>,
     /// The target's store for the project's own crates; `None` when they share the cache.
     pub member_store: Option<&'a super::member_store::MemberStore>,
+    pub host_store: Option<&'a crate::core::cache_namespace::Stores>,
 }
 
 /// Every unit that depends on `unit_id`, directly or through other units.
@@ -126,7 +127,16 @@ pub(crate) fn run_worker_loop(shared: &WorkerShared<'_>, ctx: &ExecutionContext<
                 local_ctx = ctx.with_store(&store.cas, &store.ac);
                 &local_ctx
             }
-            None => ctx,
+            None => match shared
+                .host_store
+                .filter(|_| super::split_debuginfo::is_host_unit(&unit))
+            {
+                Some(store) => {
+                    local_ctx = ctx.with_store(&store.cas, &store.ac);
+                    &local_ctx
+                }
+                None => ctx,
+            },
         };
         let timing = crate::core::unit_timings::unit_started();
         let exec_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

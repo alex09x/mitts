@@ -23,10 +23,10 @@ pub(in crate::adapter::cmake) enum Indexing {
 
 impl Indexing {
     pub(in crate::adapter::cmake) fn choose(shared: &Shared<'_>, plan: &Plan) -> Self {
-        if shared.store.is_none_or(|store| store.single_pass) {
+        if shared.pool.is_none_or(|store| store.single_pass) {
             return Self::Disabled;
         }
-        if shared.roots.is_some() || shared.store.is_some_and(|s| s.mirror.reads()) {
+        if shared.roots.is_some() || shared.pool.is_some_and(|s| s.mirror.reads()) {
             // Cross-checkout and remote lookups need current compiler inputs.
             return Self::Eager;
         }

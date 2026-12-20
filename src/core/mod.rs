@@ -18,6 +18,7 @@ pub mod build_lock_types;
 pub mod build_logger;
 pub mod build_report;
 pub mod cache_layout;
+pub mod cache_namespace;
 pub(crate) mod cache_phase;
 pub mod cache_root;
 pub mod cargo_registry_copy;

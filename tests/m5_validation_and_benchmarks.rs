@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use mitts::adapter::{RustAdapter, RustBuildOptions};
 use mitts::core::{ActionCache, CacheGc, ContentAddressedStore, FileLock, GcOptions};
 use std::fs;
@@ -148,7 +151,7 @@ itoa = "1.0.14"
     assert!(res2.success);
 
     // Verify itoa was stored ONCE in the shared CAS artifacts directory
-    let cas_artifacts = shared_cache_dir.join("cas").join("artifacts");
+    let cas_artifacts = rust_cache(&shared_cache_dir).join("cas").join("artifacts");
     let itoa_rlibs: Vec<_> = fs::read_dir(&cas_artifacts)
         .expect("read cas artifacts")
         .filter_map(|e| e.ok())

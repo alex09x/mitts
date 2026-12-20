@@ -22,9 +22,7 @@
 //! - `MITTS_GC_INTERVAL_SECS`: the least time between two checks. Default: 3600.
 
 use super::cache_root;
-use super::cas::ContentAddressedStore;
-use super::gc::{CacheGc, GcOptions};
-use crate::core::action_cache::ActionCache;
+use super::gc::{prune_root, GcOptions};
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -93,7 +91,7 @@ pub fn run_if_due(cache_dir: Option<&Path>) -> Option<u64> {
     let limit = limit_from(std::env::var(MAX_BYTES_VAR).ok().as_deref())?;
     let root = cache_root::resolve(cache_dir);
     let cas_root = root.join(cache_root::CAS_DIR);
-    if !cas_root.join("objects").is_dir() {
+    if !cas_root.join("objects").is_dir() && !root.join(super::cache_namespace::VERSION).is_dir() {
         return None;
     }
     let marker = root.join(MARKER);
@@ -103,14 +101,15 @@ pub fn run_if_due(cache_dir: Option<&Path>) -> Option<u64> {
     // Stamp before the scan so processes that finish together do not all scan.
     let _ = fs::write(&marker, "");
 
-    let cas = ContentAddressedStore::new(cas_root).ok()?;
-    let ac = ActionCache::new(root.join(cache_root::ACTION_CACHE_DIR)).ok()?;
-    let report = CacheGc::new(&cas, &ac)
-        .prune(&GcOptions {
+    let report = prune_root(
+        &root,
+        &GcOptions {
             max_bytes: Some(limit),
             max_age: None,
-        })
-        .ok()?;
+        },
+        false,
+    )
+    .ok()?;
     if report.objects_pruned == 0 {
         return None;
     }

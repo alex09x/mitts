@@ -5,6 +5,9 @@
 // Project: https://github.com/alex09x/mitts
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::{path::Path, process::Command};
 
 #[test]
@@ -73,7 +76,7 @@ fn restores_registry_library_into_empty_store() {
     assert!(!second.contains("[mitts::compile] • itoa"), "{second}");
     let local = build("read-only", "b", "target-c", &["--offline"]);
     assert!(!local.contains("[mitts::compile] • itoa"), "{local}");
-    let objects = dir.join("b/cas/objects");
+    let objects = rust_cache(dir.join("b")).join("cas");
     for entry in mitts::core::cache_layout::entries(&objects).unwrap() {
         let path = entry.unwrap().path();
         if path.is_file() {

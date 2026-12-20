@@ -5,6 +5,9 @@
 // Project: https://github.com/alex09x/mitts
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -283,7 +286,19 @@ fn concurrent_readers_reuse_only_the_selected_prefix() {
     });
     let miss = server.build(&dir.join("other"), "read-only", "team/b");
     assert!(!miss.contains("[mitts::s3] imported"));
-    let cache = dir.join("one/cache/cas/objects");
+    let root = dir.join("one/cache");
+    let cache = rust_cache(&root).join("cas");
+    {
+        let bucket = server.bucket.lock().unwrap();
+        assert!(bucket.objects.keys().any(|k| k.contains("/actions/")));
+        for key in bucket.objects.keys() {
+            let (_, relative) = key.split_once("/team/a/").unwrap();
+            assert!(
+                root.join(relative).is_file(),
+                "missing local counterpart of {relative}"
+            );
+        }
+    }
     let contents = || {
         mitts::core::cache_layout::entries(&cache)
             .unwrap()

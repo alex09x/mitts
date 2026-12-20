@@ -17,6 +17,9 @@
 //!   back to (used last) is the one kept.
 //! - A cache hit moves an object's time forward, so pruning follows use, not creation.
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use mitts::core::action_cache::{ActionCache, ActionCacheEntry, CachedOutput};
 use mitts::core::cas::ContentAddressedStore;
 use mitts::core::gc::{eviction, CacheGc, CacheLease, GcOptions};
@@ -288,7 +291,7 @@ fn a_build_that_hits_the_cache_marks_its_objects_used() {
         );
     };
     build("t1");
-    let objects: Vec<_> = mitts::core::cache_layout::entries(cache.join("cas/objects"))
+    let objects: Vec<_> = mitts::core::cache_layout::entries(rust_cache(&cache).join("cas"))
         .unwrap()
         .flatten()
         .map(|e| e.path())
@@ -483,16 +486,10 @@ fn a_hit_from_a_second_checkout_records_its_project() {
     };
     build("one");
     build("two");
-    let ac = ActionCache::new(cache.join("ac")).unwrap();
-    let bin = mitts::core::cache_layout::entries(ac.root())
+    let bin = mitts::core::cache_layout::entries(rust_cache(&cache).join("actions"))
         .unwrap()
         .flatten()
-        .filter_map(|e| {
-            let p = e.path();
-            let key = p.file_stem()?.to_str()?.to_string();
-            p.extension().is_some_and(|x| x == "json").then_some(key)
-        })
-        .filter_map(|k| ac.get(&k).ok().flatten())
+        .map(|e| serde_json::from_slice::<ActionCacheEntry>(&fs::read(e.path()).unwrap()).unwrap())
         .find(|e| e.action_id.contains("::bin:scoped"))
         .expect("the binary's entry");
     assert_eq!(bin.target_scopes.len(), 2, "{:?}", bin.target_scopes);

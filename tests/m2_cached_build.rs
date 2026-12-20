@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use mitts::adapter::{RustAdapter, RustBuildOptions};
 use mitts::core::action_cache::ActionCache;
 use mitts::core::cas::ContentAddressedStore;
@@ -242,7 +245,7 @@ fn test_cold_and_warm_build_with_cas_and_action_cache() {
     );
 
     // Verify CAS objects were written
-    let cas_dir = temp_cache.path().join("cas").join("objects");
+    let cas_dir = rust_cache(temp_cache.path()).join("cas");
     assert!(cas_dir.is_dir(), "CAS objects dir must exist");
     let cas_count = mitts::core::cache_layout::entries(&cas_dir)
         .expect("read cas")
@@ -250,17 +253,12 @@ fn test_cold_and_warm_build_with_cas_and_action_cache() {
     assert!(cas_count > 0, "CAS must contain published objects");
 
     // Verify AC entry was written
-    let ac_dir = temp_cache.path().join("ac");
+    let ac_dir = rust_cache(temp_cache.path()).join("actions");
     assert!(ac_dir.is_dir(), "AC dir must exist");
     let ac_count = mitts::core::cache_layout::entries(&ac_dir)
         .expect("read ac")
         .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path()
-                .extension()
-                .map(|ext| ext == "json")
-                .unwrap_or(false)
-        })
+        .filter(|e| e.path().extension().is_none())
         .count();
     assert!(ac_count > 0, "Action Cache must contain entry");
 
@@ -384,7 +382,7 @@ fn test_corrupted_cas_triggers_recompilation() {
     assert!(!res1.cached);
 
     // Corrupt all CAS objects
-    let cas_dir = temp_cache.path().join("cas").join("objects");
+    let cas_dir = rust_cache(temp_cache.path()).join("cas");
     for entry in mitts::core::cache_layout::entries(&cas_dir)
         .expect("read cas")
         .flatten()
@@ -468,16 +466,12 @@ fn test_per_unit_action_caching_and_dependency_isolation() {
     // 1. Initial build: populates AC entries for both itoa (dependency) and hello-rust (root)
     let (_, res1) = RustAdapter::build(&opt).expect("initial build");
     assert!(!res1.cached);
-    let ac_count = mitts::core::cache_layout::entries(temp_cache.path().join("ac"))
-        .expect("read ac")
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path()
-                .extension()
-                .map(|ext| ext == "json")
-                .unwrap_or(false)
-        })
-        .count();
+    let ac_count =
+        mitts::core::cache_layout::entries(rust_cache(temp_cache.path()).join("actions"))
+            .expect("read ac")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_none())
+            .count();
     assert!(ac_count > 0, "Action Cache must contain published entries");
     let explanation_before = RustAdapter::explain_plan(&opt).expect("explain plan");
     let itoa_unit = explanation_before
@@ -1148,7 +1142,16 @@ fn test_cross_workspace_dependency_action_key_equivalence_and_reuse() {
     assert!(res1.success);
 
     // Verify itoa was stored in ActionCache
-    let ac = ActionCache::new(temp_cache.path().join("ac")).expect("ac");
+    let ac = mitts::core::cache_namespace::list(temp_cache.path())
+        .unwrap()
+        .pop()
+        .unwrap()
+        .open(
+            temp_cache.path(),
+            mitts::core::cache_namespace::ActionNames::HashKey,
+        )
+        .unwrap()
+        .ac;
     let itoa_entry = ac.get(key_itoa1).expect("get itoa entry");
     assert!(itoa_entry.is_some(), "itoa must be cached in Action Cache");
 

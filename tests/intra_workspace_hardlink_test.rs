@@ -286,7 +286,16 @@ version = "0.1.0"
 
     // Locate CAS object for v1
     let hash_v1 = Sha256::digest_file(&dest).unwrap();
-    let cas = ContentAddressedStore::new(cache_dir.join("cas")).unwrap();
+    let cas = mitts::core::cache_namespace::list(&cache_dir)
+        .unwrap()
+        .pop()
+        .unwrap()
+        .open(
+            &cache_dir,
+            mitts::core::cache_namespace::ActionNames::HashKey,
+        )
+        .unwrap()
+        .cas;
     let obj_path_v1 = cas.object_path(&hash_v1);
     assert!(
         obj_path_v1.is_file(),

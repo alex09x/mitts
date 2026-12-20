@@ -14,6 +14,9 @@
 //! build now keeps its outputs in a private store next to the shared one that the next build or
 //! `mitts gc` removes.
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -68,7 +71,7 @@ impl Project {
     }
 
     fn shared_objects(&self) -> usize {
-        mitts::core::cache_layout::entries(self.cache().join("cas/objects"))
+        mitts::core::cache_layout::entries(rust_cache(self.cache()).join("cas"))
             .map(|entries| entries.flatten().count())
             .unwrap_or(0)
     }

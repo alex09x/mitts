@@ -61,6 +61,7 @@ pub fn target_scope(manifest: &Path) -> String {
 /// The Action Cache (AC) storing metadata of previously completed build actions.
 #[derive(Debug, Clone)]
 pub struct ActionCache {
+    names: Option<super::cache_namespace::ActionNames>,
     root: PathBuf,
     tmp_dir: PathBuf,
     locks_dir: PathBuf,
@@ -72,6 +73,20 @@ pub struct ActionCache {
 impl ActionCache {
     /// Initializes or opens an Action Cache at the specified directory.
     pub fn new(root: PathBuf) -> Result<Self> {
+        Self::open(root, None)
+    }
+
+    pub(crate) fn scoped(
+        root: PathBuf,
+        names: super::cache_namespace::ActionNames,
+    ) -> Result<Self> {
+        Self::open(root, Some(names))
+    }
+
+    pub(crate) fn layout(
+        root: PathBuf,
+        names: Option<super::cache_namespace::ActionNames>,
+    ) -> Self {
         let root = if root.is_relative() {
             std::env::current_dir()
                 .map(|cwd| cwd.join(&root))
@@ -82,25 +97,36 @@ impl ActionCache {
         let tmp_dir = root.join("tmp");
         let locks_dir = root.parent().unwrap_or(&root).join("locks");
 
-        let manifests_dir = root.join("manifests");
+        Self {
+            names,
+            root,
+            tmp_dir,
+            locks_dir,
+            used: Arc::default(),
+        }
+    }
 
-        fs::create_dir_all(&root)
+    fn open(root: PathBuf, names: Option<super::cache_namespace::ActionNames>) -> Result<Self> {
+        let store = Self::layout(root, names);
+        let Self {
+            root,
+            tmp_dir,
+            locks_dir,
+            ..
+        } = &store;
+        let manifests_dir = store.manifest_dir();
+        fs::create_dir_all(root)
             .with_context(|| format!("Failed to create Action Cache directory: {:?}", root))?;
-        fs::create_dir_all(&tmp_dir).with_context(|| {
+        fs::create_dir_all(tmp_dir).with_context(|| {
             format!("Failed to create Action Cache tmp directory: {:?}", tmp_dir)
         })?;
-        fs::create_dir_all(&locks_dir)
+        fs::create_dir_all(locks_dir)
             .with_context(|| format!("Failed to create locks directory: {:?}", locks_dir))?;
         fs::create_dir_all(&manifests_dir).with_context(|| {
             format!("Failed to create manifests directory: {:?}", manifests_dir)
         })?;
 
-        Ok(Self {
-            root,
-            tmp_dir,
-            locks_dir,
-            used: Arc::default(),
-        })
+        Ok(store)
     }
 
     /// Resolves the default global Action Cache directory path (`<cache root>/ac`, see
@@ -137,14 +163,40 @@ impl ActionCache {
 
     /// Returns the path to the lock file for a specific action key.
     pub fn lock_path(&self, action_key: &str) -> PathBuf {
-        let name = safe_key_file_name(action_key);
+        let name = self.id(action_key);
         super::cache_layout::path(&self.locks_dir, &name, ".lock")
     }
 
     /// Returns the entry file path for a given action key.
     pub fn entry_path(&self, action_key: &str) -> PathBuf {
-        let name = safe_key_file_name(action_key);
-        super::cache_layout::path(&self.root, &name, ".json")
+        self.path_by_id(&self.id(action_key))
+    }
+
+    fn id(&self, key: &str) -> String {
+        use super::cache_namespace::ActionNames;
+        match self.names {
+            None => safe_key_file_name(key),
+            Some(ActionNames::Digest) if super::cache_layout::levels(key).is_some() => key.into(),
+            Some(_) => Sha256::digest(key.as_bytes()),
+        }
+    }
+
+    fn path_by_id(&self, id: &str) -> PathBuf {
+        let ext = if self.names.is_some() { "" } else { ".json" };
+        super::cache_layout::path(&self.root, id, ext)
+    }
+
+    pub(crate) fn file_id<'a>(&self, path: &'a Path) -> Option<&'a str> {
+        let name = path.file_name()?.to_str()?;
+        if self.names.is_some() {
+            super::cache_layout::levels(name).map(|_| name)
+        } else {
+            name.strip_suffix(".json")
+        }
+    }
+
+    pub(crate) fn read_id(&self, id: &str) -> Option<ActionCacheEntry> {
+        serde_json::from_slice(&fs::read(self.path_by_id(id)).ok()?).ok()
     }
 
     /// Retrieves an entry from the Action Cache if present.

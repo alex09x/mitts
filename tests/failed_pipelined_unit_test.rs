@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -36,7 +39,7 @@ fn package(name: &str, deps: &str) -> String {
 /// Action-cache entries whose unit id ends in `:<crate>` (any kind).
 fn entries_for(cache: &Path, crate_name: &str) -> Vec<String> {
     let mut found = Vec::new();
-    let mut stack = vec![cache.join("ac")];
+    let mut stack = vec![rust_cache(cache).join("actions")];
     while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
@@ -45,7 +48,7 @@ fn entries_for(cache: &Path, crate_name: &str) -> Vec<String> {
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
-            } else if path.extension().and_then(|e| e.to_str()) == Some("json") {
+            } else if path.extension().is_none() {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 let json: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
                 let id = json["action_id"].as_str().unwrap_or_default();

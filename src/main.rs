@@ -136,7 +136,13 @@ fn main() -> ExitCode {
         Commands::Fetch(ref args) => handle_fetch(args),
         Commands::Package(ref args) => handle_package(args),
         Commands::Publish(ref args) => handle_publish(args),
-        Commands::Gc(ref args) => handle_gc(args),
+        Commands::Gc { ref args, legacy } => {
+            if legacy {
+                mitts::cli::handlers::handle_legacy_gc(args)
+            } else {
+                handle_gc(args)
+            }
+        }
         Commands::Clean(ref args) => handle_clean(args),
         Commands::Cmake(ref args) => mitts::cli::cmake::handle_cmake(args),
         Commands::New(ref args) => mitts::cli::project_new::handle_new(args),

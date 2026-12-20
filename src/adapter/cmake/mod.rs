@@ -36,14 +36,13 @@ mod preprocess;
 mod probes;
 mod remote;
 pub mod state;
+mod stores;
 mod system_memo;
 mod textkey;
 pub mod toolchain;
 mod trace;
 
-use crate::core::action_cache::ActionCache;
 use crate::core::cache_root;
-use crate::core::cas::ContentAddressedStore;
 use crate::core::lock::FileLock;
 use anyhow::{bail, Context, Result};
 use std::collections::HashSet;
@@ -136,17 +135,9 @@ fn build_locked(build: &std::path::Path, options: &CmakeBuildOptions) -> Result<
         );
         return Ok(0);
     }
-    let store = if options.no_cache {
-        None
-    } else {
-        let root = cache_root::resolve(options.cache_dir.as_deref());
-        Some(cache::Store {
-            mirror: remote::Mirror::default(),
-            single_pass: options.single_pass,
-            cas: ContentAddressedStore::new(root.join(cache_root::CAS_DIR))?,
-            ac: ActionCache::new(root.join(cache_root::ACTION_CACHE_DIR))?,
-        })
-    };
+    let root = cache_root::resolve(options.cache_dir.as_deref());
+    let _lease = (!options.no_cache).then(|| crate::core::gc::CacheLease::acquire(Some(&root)));
+    let store = (!options.no_cache).then(|| stores::Pool::new(root, options.single_pass));
     let mut state = state::State::load(&build);
     let seed = store
         .as_ref()
@@ -156,7 +147,7 @@ fn build_locked(build: &std::path::Path, options: &CmakeBuildOptions) -> Result<
                 && state.memo.is_empty()
                 && state.searches.is_empty()
         })
-        .and_then(|s| system_memo::location(s.cas.root()));
+        .and_then(|s| system_memo::location(&s.root));
     if let Some(file) = &seed {
         system_memo::seed(file, &mut state);
     }
@@ -274,7 +265,7 @@ fn run_targets(
     manifest: &ninja::Manifest,
     build: &std::path::Path,
     targets: &[String],
-    store: &Option<cache::Store>,
+    store: &Option<stores::Pool>,
     hasher: &hasher::Hasher,
     state: &state::State,
     portable: bool,
@@ -290,13 +281,15 @@ fn run_targets(
     } else {
         None
     };
+    let roots = portable.then(|| portable::Roots::load(build)).transpose()?;
     let shared = job::Shared {
-        roots: portable.then(|| portable::Roots::load(build)).transpose()?,
+        roots: roots.as_ref(),
         linker: linker.as_ref(),
         manifest,
         producers: &producers,
         build_dir: build,
-        store: store.as_ref(),
+        pool: store.as_ref(),
+        store: None,
         hasher,
         previous: &state.edges,
         console: false,

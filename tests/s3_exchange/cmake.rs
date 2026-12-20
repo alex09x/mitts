@@ -92,8 +92,12 @@ fn all_local_outputs_reach_s3_and_restore_in_an_empty_store() {
     let dir = tmp.path().join("src");
     fixture(&dir, 40);
     build(&server, &dir, "one", "write-only", &[], 42);
-    let files = mitts::core::cache_layout::entries(&tmp.path().join("one/cas/objects"))
-        .unwrap()
+    let root = tmp.path().join("one");
+    let stores = mitts::core::cache_namespace::list(&root).unwrap();
+    assert!(stores.len() >= 2);
+    let files = stores
+        .iter()
+        .flat_map(|ns| mitts::core::cache_layout::entries(ns.path(&root).join("cas")).unwrap())
         .map(|e| e.unwrap().path())
         .collect::<Vec<_>>();
     // Three objects, three depfiles, static and shared libraries and the executable.
@@ -102,15 +106,28 @@ fn all_local_outputs_reach_s3_and_restore_in_an_empty_store() {
         let mut bucket = server.bucket.lock().unwrap();
         assert!(bucket.requests.iter().all(|r| r.starts_with("PUT ")));
         for file in files {
-            let digest = file.file_name().unwrap().to_str().unwrap();
+            let suffix = file.strip_prefix(&root).unwrap().to_str().unwrap();
             assert!(
                 bucket.objects.iter().any(|(key, bytes)| {
-                    key.contains("/team/cxx/v2/cmake-")
-                        && key.ends_with(digest)
+                    key.ends_with(&format!("/team/cxx/{suffix}"))
                         && *bytes == fs::read(&file).unwrap()
                 }),
-                "missing {digest}"
+                "missing {suffix}"
             );
+        }
+        for ns in stores {
+            for file in mitts::core::cache_layout::entries(ns.path(&root).join("actions")).unwrap()
+            {
+                let path = file.unwrap().path();
+                let rel = path.strip_prefix(&root).unwrap().to_str().unwrap();
+                assert!(
+                    bucket
+                        .objects
+                        .keys()
+                        .any(|k| k.ends_with(&format!("/team/cxx/{rel}"))),
+                    "missing {rel}"
+                );
+            }
         }
         bucket.requests.clear();
     }
@@ -283,5 +300,11 @@ fn large_outputs_round_trip_in_ordered_parts() {
     let log = build(&server, &dir, "r", "read-only", &flags, 42);
     assert!(log.contains("(0 ran, 6 from cache"), "{log}");
     assert!(fs::read(app).unwrap() == bytes);
-    assert_eq!(tmp.path().join("r/cas/tmp").read_dir().unwrap().count(), 0);
+    let root = tmp.path().join("r");
+    for ns in mitts::core::cache_namespace::list(&root).unwrap() {
+        assert_eq!(
+            ns.path(&root).join("cas/tmp").read_dir().unwrap().count(),
+            0
+        );
+    }
 }

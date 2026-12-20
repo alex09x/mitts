@@ -724,7 +724,10 @@ fn header_edit_replays_source_warnings_only_for_the_same_preprocessed_code() {
         repeated.matches("warning:").count()
     );
     assert!(repeated.contains("producer/main.cpp:3:"));
-    fs::remove_dir_all(tmp.path().join("cache/ac")).unwrap();
+    let cache = tmp.path().join("cache");
+    for ns in mitts::core::cache_namespace::list(&cache).unwrap() {
+        fs::remove_dir_all(ns.path(&cache).join("actions")).unwrap();
+    }
     fs::write(&header, "#define VALUE 5\n#define UNRELATED 2\n").unwrap();
     let missing = build(&root, 5);
     assert!(!missing.contains("(preprocessed)"));

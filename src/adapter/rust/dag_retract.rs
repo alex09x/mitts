@@ -31,6 +31,7 @@ pub(crate) struct RetractScope<'a> {
     pub metadata_signaled: &'a HashSet<String>,
     pub resolved_keys: &'a HashMap<String, String>,
     pub ac: &'a ActionCache,
+    pub host_ac: Option<&'a ActionCache>,
     /// The target's store of the project's own crates (`member_store`), if they use one.
     pub member_ac: Option<&'a ActionCache>,
     /// When the build started (Unix seconds): only entries published since then are this
@@ -81,6 +82,9 @@ pub(crate) fn retract_failed_pipelined_units(scope: &RetractScope<'_>) {
             if let Some(key) = published_key(resolved) {
                 let ac = match scope.member_ac {
                     Some(local) if super::unit_inputs::is_mutable_unit(&node.unit) => local,
+                    _ if super::split_debuginfo::is_host_unit(&node.unit) => {
+                        scope.host_ac.unwrap_or(scope.ac)
+                    }
                     _ => scope.ac,
                 };
                 remove_entry(ac, key, &node.unit.manifest_path, scope.build_started_secs);

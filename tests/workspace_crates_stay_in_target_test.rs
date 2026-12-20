@@ -16,6 +16,9 @@
 //! - After an edit, the target's store holds the new version only.
 //! - `MITTS_SHARE_WORKSPACE_CRATES=1` stores them in the shared cache as before.
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -162,11 +165,11 @@ fn the_projects_own_crates_stay_in_its_target() {
     assert!(p.mitts(&["build"], false) > 0);
     assert!(p.mitts(&["test", "--no-run"], false) > 0);
     assert!(
-        files(&p.cache().join("cas/objects")).is_empty(),
+        files(&rust_cache(p.cache()).join("cas")).is_empty(),
         "the shared store holds no workspace crate: {:?}",
-        files(&p.cache().join("cas/objects"))
+        files(&rust_cache(p.cache()).join("cas"))
     );
-    assert!(files(&p.cache().join("cas/artifacts")).is_empty());
+    assert!(files(&rust_cache(p.cache()).join("cas/artifacts")).is_empty());
     let first = local_objects(&p);
     assert!(!first.is_empty(), "the target's store holds them");
     let libs_before = versioned_libs(&p);
@@ -198,7 +201,7 @@ fn the_projects_own_crates_stay_in_its_target() {
         first.iter().any(|o| !after.contains(o)),
         "the replaced versions are gone"
     );
-    assert!(files(&p.cache().join("cas/objects")).is_empty());
+    assert!(files(&rust_cache(p.cache()).join("cas")).is_empty());
     // The target does not grow with edits either: one library file per command that built
     // it. (Its name changes with the edit only without incremental compilation.)
     assert_eq!(
@@ -239,7 +242,7 @@ fn the_switch_shares_them_as_before() {
     let p = Project::new();
     assert!(p.mitts(&["build"], true) > 0);
     assert!(
-        !files(&p.cache().join("cas/objects")).is_empty(),
+        !files(&rust_cache(p.cache()).join("cas")).is_empty(),
         "shared on request"
     );
     assert!(local_objects(&p).is_empty());

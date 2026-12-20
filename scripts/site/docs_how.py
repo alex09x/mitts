@@ -12,10 +12,10 @@ SHARED_STORE_SVG = """<svg class="diagram" viewBox="0 0 860 330" role="img" aria
 <rect class="d-box" x="20" y="125" width="220" height="80" rx="6"/><text class="d-t" x="130" y="157" text-anchor="middle">project-a worktree 2</text><text class="d-s" x="130" y="181" text-anchor="middle">another checkout, same code</text>
 <rect class="d-box" x="20" y="230" width="220" height="80" rx="6"/><text class="d-t" x="130" y="262" text-anchor="middle">project-b/target</text><text class="d-s" x="130" y="286" text-anchor="middle">other project, same serde</text>
 <rect class="d-store" x="420" y="20" width="420" height="290" rx="8"/>
-<text class="d-t" x="630" y="50" text-anchor="middle">~/.cache/mitts (one per machine)</text>
-<rect class="d-box" x="445" y="68" width="370" height="64" rx="5"/><text class="d-t" x="630" y="94" text-anchor="middle">ac/manifests</text><text class="d-s" x="630" y="116" text-anchor="middle">action key → list of output objects</text>
-<rect class="d-box" x="445" y="146" width="370" height="64" rx="5"/><text class="d-t" x="630" y="172" text-anchor="middle">cas/objects/&lt;sha256&gt;</text><text class="d-s" x="630" y="194" text-anchor="middle">immutable, read-only (0444)</text>
-<rect class="d-box" x="445" y="224" width="370" height="64" rx="5"/><text class="d-t" x="630" y="250" text-anchor="middle">sources/ &middot; index/ &middot; locks/ &middot; jobserver/</text><text class="d-s" x="630" y="272" text-anchor="middle">unpacked crates, registry index, single-flight locks</text>
+<text class="d-t" x="630" y="50" text-anchor="middle">v2/&lt;target&gt;/&lt;toolchain hash&gt;/</text>
+<rect class="d-box" x="445" y="68" width="370" height="64" rx="5"/><text class="d-t" x="630" y="94" text-anchor="middle">actions/aa/bb/cc/&lt;id&gt;</text><text class="d-s" x="630" y="116" text-anchor="middle">action key → list of output objects</text>
+<rect class="d-box" x="445" y="146" width="370" height="64" rx="5"/><text class="d-t" x="630" y="172" text-anchor="middle">cas/aa/bb/cc/&lt;sha256&gt;</text><text class="d-s" x="630" y="194" text-anchor="middle">immutable, read-only (0444)</text>
+<rect class="d-box" x="445" y="224" width="370" height="64" rx="5"/><text class="d-t" x="630" y="250" text-anchor="middle">locks/aa/bb/cc/</text><text class="d-s" x="630" y="272" text-anchor="middle">one lock per action</text>
 <path class="d-arrow" d="M240 60 H420"/><path class="d-arrow" d="M240 165 H420"/><path class="d-arrow" d="M240 270 H420"/>
 <text class="d-s" x="330" y="52" text-anchor="middle">restore</text><text class="d-s" x="330" y="157" text-anchor="middle">restore</text><text class="d-s" x="330" y="262" text-anchor="middle">restore</text>
 </svg>"""
@@ -59,14 +59,14 @@ def sections():
 <li><b>Cargo stays the contract.</b> <code>Cargo.toml</code> and <code>Cargo.lock</code> are read as they are. Mitts never writes a lockfile of its own. Outputs go to Cargo's usual <code>target/debug</code> and <code>target/release</code>, and Mitts records the files it put there so <code>mitts clean</code> removes only those.</li>
 </ol>"""))
     S.append(("global-cache", "The global cache in one picture", """
-<p>Cargo keeps its cache in each workspace's <code>target/</code>, so every new clone, worktree or project starts empty. Mitts keeps compiled work in <b>one store per machine</b> and restores it into whichever workspace asks for it.</p>
+<p>Mitts keeps shared dependencies under <code>v2/&lt;target&gt;/&lt;toolchain hash&gt;/</code> in the local cache. A cross-build stores host tools and target libraries in separate directories.</p>
 <div class="scroll">""" + SHARED_STORE_SVG + """</div>
 <ul>
-<li>The <b>action cache</b> (<code>ac/manifests</code>) maps an action key to the list of objects that unit produced.</li>
-<li>The <b>content-addressed store</b> (<code>cas/objects/&lt;sha256&gt;</code>) holds those objects. Two units that produce identical bytes share one object.</li>
-<li>A <b>workspace</b> (<code>target/</code>) is a mutable view. Deleting it loses nothing: the next build restores from the store.</li>
+<li>The <b>action cache</b> (<code>actions/</code>) maps an action key to the list of objects that unit produced.</li>
+<li>The <b>content-addressed store</b> (<code>cas/</code>) holds those objects. Two units that produce identical bytes share one object within a partition.</li>
+<li>Workspace crates and path dependencies stay in <code>target/&lt;profile&gt;/.mitts-store</code> by default. Deleting <code>target/</code> removes that private cache.</li>
 </ul>
-<p>Two clones, two worktrees, two projects that use the same crate at the same version with the same inputs compile it once, on this machine, and every later build restores it.</p>"""))
+<p>Two clones, two worktrees, two projects that use the same registry crate at the same version with the same inputs compile it once, on this machine, and later builds can restore it.</p>"""))
     S.append(("pipeline", "The pipeline", """
 <p>A build runs six phases. A warm build skips most of them (see the <a href="#fast-path">no-op fast path</a>).</p>
 <table class="ref"><thead><tr><th>Phase</th><th>What happens</th></tr></thead><tbody>
@@ -111,13 +111,13 @@ deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code><
     S.append(("store-layout", "Store layout", """
 <p>One resolver picks the root of every store, in this order: <code>--cache-dir</code>, <code>$MITTS_CACHE_DIR</code>, <code>$XDG_CACHE_HOME/mitts</code>, <code>~/.cache/mitts</code>. Setting it relocates all of them together; nothing falls back to the default on its own.</p>
 <pre><code>&lt;cache root&gt;/
-&boxvr;&boxh;&boxh; cas/
-&boxv;   &boxvr;&boxh;&boxh; objects/&lt;sha256&gt;          immutable objects, mode 0444
-&boxv;   &boxvr;&boxh;&boxh; artifacts/                named views of objects for rustc -L / --extern
-&boxv;   &boxvr;&boxh;&boxh; build_scripts/&lt;base&gt;/&lt;exec&gt;/{meta.toml, out/}
-&boxv;   &boxur;&boxh;&boxh; tmp/                      staging for atomic publish
-&boxvr;&boxh;&boxh; ac/manifests/                 action cache entries
-&boxvr;&boxh;&boxh; locks/                        single-flight lock per action key
+&boxvr;&boxh;&boxh; v2/&lt;target&gt;/&lt;toolchain hash&gt;/
+&boxv;   &boxvr;&boxh;&boxh; cas/aa/bb/cc/&lt;sha256&gt;       immutable objects
+&boxv;   &boxvr;&boxh;&boxh; cas/artifacts/              named files for rustc
+&boxv;   &boxvr;&boxh;&boxh; cas/build_scripts/          build script outputs
+&boxv;   &boxvr;&boxh;&boxh; cas/tmp/                    staging
+&boxv;   &boxvr;&boxh;&boxh; actions/aa/bb/cc/&lt;id&gt;       action records
+&boxv;   &boxur;&boxh;&boxh; locks/                      single-flight locks
 &boxvr;&boxh;&boxh; jobserver/                    managed token pool
 &boxvr;&boxh;&boxh; sources/&lt;crate&gt;-&lt;version&gt;/    unpacked registry sources
 &boxvr;&boxh;&boxh; git/                          bare mirrors and checkouts of git dependencies
@@ -129,7 +129,7 @@ deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code><
 <li><b>Look up</b> the action key in the action cache.</li>
 <li><b>Hit.</b> Restore the objects into the workspace: a reflink where the filesystem supports it (APFS, XFS with reflink, Btrfs), otherwise a read-only hardlink to the immutable object, otherwise a copy. A corrupt object is discarded and the unit is rebuilt.</li>
 <li><b>Miss.</b> Take the per-key lock, then look the key up <i>again</i>. Another process may have finished the unit while this one waited (double-checked locking). If it is still missing, compile.</li>
-<li><b>Publish.</b> Copy each output into <code>cas/tmp/</code>, mark it read-only, then <code>rename</code> it into <code>objects/</code>. The action cache entry is written only after every output is stored, so an interrupted build never leaves a partial object or an entry pointing at one.</li>
+<li><b>Publish.</b> Copy each output into <code>cas/tmp/</code>, mark it read-only, then <code>rename</code> it into its shard under <code>cas/</code>. The action cache entry is written only after every output is stored, so an interrupted build never leaves a partial object or an entry pointing at one.</li>
 </ol>
 <p>By default a restore trusts objects that were published atomically and read-only, and does not re-read their bytes. <code>MITTS_VERIFY_RESTORE=1</code> re-hashes every object before restoring it, for audits or suspect disks.</p>"""))
     S.append(("concurrency", "Concurrency: one compile for many builds", """
@@ -152,9 +152,9 @@ deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code><
 <p>After a successful build Mitts writes <code>target/mitts/build-&lt;profile&gt;.lock</code>: the toolchain, the package selection, the features, and stat snapshots (path, size, mtime) of <code>Cargo.lock</code>, the manifests, the source files and directories, and the outputs.</p>
 <p>On the next build, if every snapshot still matches, Mitts skips planning and keying and returns at once. Directory snapshots catch added and removed files. Any mismatch falls through to the normal keyed build, so the fast path can only skip work the full protocol would also skip. It is local to one workspace and never shared. With an explicit <code>--cache-dir</code> it is off unless <code>MITTS_FAST_LOCK=1</code>.</p>"""))
     S.append(("gc", "Size limit and garbage collection", """
-<p>The store is bounded by default, with no cron job. After a command that uses the cache (<code>build</code>, <code>check</code>, <code>clippy</code>, <code>test</code>, <code>bench</code>, <code>coverage</code>, <code>llvm-cov</code>, <code>run</code>, <code>rustc</code>), Mitts checks the size of the store and, over the limit, prunes it until it is under it.</p>
+<p>All targets and toolchains share one size limit. When the cache exceeds the limit, Mitts first evicts eligible objects from the pre-0.6 layout. You can also run <code>mitts gc --legacy</code> while the cache is idle to remove old local artifacts. It leaves v2 partitions, sources and S3 alone.</p>
 <ul>
-<li>Old versions of tests and binaries go first: each change relinks them, so a busy workspace leaves many copies. The version of each target used last stays.</li>
+<li>Within v2, older versions of tests and binaries go first. The version of each target used last stays.</li>
 <li>Then the least recently used objects. A cache hit counts as a use.</li>
 <li>Pruning does not wait for running builds. While one holds the cache, objects used in the last two hours, those of units being built and those still linked into a workspace are kept. A pruned object costs one recompile, nothing else.</li>
 <li><code>MITTS_CACHE_MAX_BYTES</code> sets the limit (<code>500M</code>, <code>2G</code>, or <code>off</code> / <code>0</code>); the default is 100&nbsp;GiB. <code>MITTS_GC_INTERVAL_SECS</code> is the least time between checks (default 3600).</li>

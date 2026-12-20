@@ -111,7 +111,13 @@ pub enum Commands {
     Publish(PublishArgs),
 
     /// Prune old or unreferenced CAS objects according to storage quotas
-    Gc(GcArgs),
+    Gc {
+        #[command(flatten)]
+        args: GcArgs,
+        /// Prune only pre-v2 local build artifacts while the cache is idle
+        #[arg(long, conflicts_with_all = ["max_bytes", "max_age_secs"])]
+        legacy: bool,
+    },
 
     /// Remove generated artifacts and fast build lock for the workspace
     Clean(CleanArgs),
@@ -343,6 +349,12 @@ impl Commands {
             Commands::Coverage(args) | Commands::LlvmCov(args) => Some(args.cache_dir.clone()),
             Commands::Run(args) => Some(args.build_args.cache_dir.clone()),
             Commands::Doc(args) | Commands::Rustdoc(args) => Some(args.cache_dir.clone()),
+            Commands::Cmake(args) => match &args.command {
+                cmake::CmakeCommand::Build(build) if !build.no_cache => {
+                    Some(build.cache_dir.clone())
+                }
+                _ => None,
+            },
             _ => None,
         }
     }

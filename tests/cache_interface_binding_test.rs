@@ -14,6 +14,9 @@
 //! and every later build failed with E0460 ("found possibly newer version of crate") until
 //! the cache was wiped. Dependents now key on the dependency's `.rmeta` bytes.
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -53,7 +56,7 @@ fn package(name: &str, deps: &str) -> String {
 /// Action-cache entries (JSON files) whose `action_id` names the library of `crate_name`.
 fn lib_entries(cache: &Path, crate_name: &str) -> BTreeSet<PathBuf> {
     let mut found = BTreeSet::new();
-    let mut stack = vec![cache.to_path_buf()];
+    let mut stack = vec![rust_cache(cache).join("actions")];
     while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
@@ -64,7 +67,7 @@ fn lib_entries(cache: &Path, crate_name: &str) -> BTreeSet<PathBuf> {
                 stack.push(path);
                 continue;
             }
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            if path.extension().is_some() {
                 continue;
             }
             let Ok(text) = std::fs::read_to_string(&path) else {

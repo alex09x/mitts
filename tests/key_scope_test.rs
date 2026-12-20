@@ -12,6 +12,9 @@
 //! invalidate a unit. Every scenario builds fresh clones against one shared cache,
 //! so a reuse can only come from the CAS, never from the fast lock or a warm target.
 
+#[path = "support/cache_namespace.rs"]
+mod cache_ns;
+use cache_ns::rust_cache;
 use mitts::adapter::{RustAdapter, RustBuildOptions};
 use std::fs;
 use std::path::Path;
@@ -310,7 +313,7 @@ fn manifest_fields_that_reach_rustc_invalidate() {
 }
 
 fn shared_rlibs(cache: &Path, crate_name: &str) -> Vec<(String, Vec<u8>)> {
-    let dir = cache.join("cas").join("artifacts");
+    let dir = rust_cache(cache).join("cas").join("artifacts");
     let prefix = format!("lib{crate_name}-");
     let mut out: Vec<(String, Vec<u8>)> = fs::read_dir(&dir)
         .map(|rd| {

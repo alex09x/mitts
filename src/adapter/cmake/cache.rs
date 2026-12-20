@@ -27,8 +27,8 @@ use std::path::{Path, PathBuf};
 const SCHEMA: &str = "mitts-cmake-v2";
 
 pub struct Store {
-    pub(super) mirror: super::remote::Mirror,
-    pub single_pass: bool,
+    pub(super) mirror: std::sync::Arc<super::remote::Mirror>,
+    pub(super) namespace: crate::core::cache_namespace::Namespace,
     pub cas: ContentAddressedStore,
     pub ac: ActionCache,
 }

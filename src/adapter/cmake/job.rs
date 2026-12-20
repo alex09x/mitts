@@ -49,7 +49,8 @@ pub struct Done {
 }
 
 pub struct Shared<'a> {
-    pub roots: Option<super::portable::Roots>,
+    pub roots: Option<&'a super::portable::Roots>,
+    pub(super) pool: Option<&'a super::stores::Pool>,
     pub linker: Option<&'a super::linker::Selection>,
     pub manifest: &'a Manifest,
     pub producers: &'a HashMap<String, usize>,
@@ -114,7 +115,26 @@ pub(super) fn process(shared: &Shared<'_>, index: usize, indexing: Indexing) -> 
         _ => None,
     };
     let mut done = match &base {
-        Some((plan, base)) => cached_edge(shared, edge, plan, base, previous, indexing),
+        Some((plan, base)) => {
+            let store = match shared
+                .pool
+                .map(|pool| pool.select(shared, edge, plan))
+                .transpose()
+            {
+                Ok(Some(None)) => {
+                    let mut result = plain_edge(shared, edge, previous);
+                    result.uncached = Some("cannot identify CMake tools".into());
+                    return result;
+                }
+                Ok(store) => store.flatten(),
+                Err(e) => return done(Outcome::Failed, None, format!("{e:#}\n")),
+            };
+            let scoped = Shared {
+                store: store.as_deref(),
+                ..*shared
+            };
+            cached_edge(&scoped, edge, plan, base, previous, indexing)
+        }
         None => plain_edge(shared, edge, previous),
     };
     done.uncached = reason;
@@ -133,7 +153,6 @@ fn cached_edge(
     let command = command_digest(edge);
     let portable = shared
         .roots
-        .as_ref()
         .filter(|roots| plan.kind == Kind::Compile && roots.arguments(edge).is_some());
     if let Some(hit) = reuse::lookup(
         shared,
