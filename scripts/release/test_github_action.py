@@ -4,7 +4,10 @@
 # Author: https://prod.codes/about/
 # Project: https://github.com/alex09x/mitts
 # SPDX-License-Identifier: MIT OR Apache-2.0
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -71,6 +74,14 @@ class ActionMetadataTests(unittest.TestCase):
         self.assertLess(text.index("mitts gc"), text.index("actions/cache/save@"))
         self.assertIn("--max-bytes", text)
 
+    def test_prune_and_save_wait_for_the_write_policy(self):
+        text = SAVE.read_text()
+        self.assertLess(text.index("id: policy"), text.index("id: prune"))
+        guards = re.findall(r"^\s*(?:-\s*)?if:\s*(.+)$", text, re.M)
+        self.assertEqual(len(guards), 2, guards)
+        for guard in guards:
+            self.assertIn("steps.policy.outputs.save == 'true'", guard)
+
     def test_cache_key_covers_platform_version_and_lockfiles(self):
         text = SETUP.read_text()
         for part in ("runner.os", "runner.arch", "steps.install.outputs.version", "hashFiles('**/Cargo.lock')"):
@@ -78,8 +89,72 @@ class ActionMetadataTests(unittest.TestCase):
 
     def test_documentation_describes_both_actions(self):
         docs = (ROOT / "docs" / "github-action.md").read_text()
-        for needle in ("alex09x/mitts@", "alex09x/mitts/save@", "cache-key", "max-bytes"):
+        for needle in ("alex09x/mitts@", "alex09x/mitts/save@", "cache-key", "max-bytes", "save-on-pull-request"):
             self.assertIn(needle, docs)
+
+
+def policy_script():
+    """The bash body of the save action's policy step."""
+    text = SAVE.read_text()
+    start = text.index("id: policy")
+    block = text[start:text.index("id: prune")]
+    lines = list(run_blocks(block))
+    indent = min(len(line) - len(line.lstrip()) for line in lines if line.strip())
+    return "\n".join(line[indent:] for line in lines) + "\n"
+
+
+class SavePolicyTests(unittest.TestCase):
+    """Runs the policy step's script the way the runner does, with the env it passes."""
+
+    def decide(self, **env):
+        base = {
+            "EVENT": "push",
+            "REF": "refs/heads/main",
+            "REF_PROTECTED": "false",
+            "DEFAULT_REF": "refs/heads/main",
+            "SAVE_ON_PR": "false",
+            "HEAD_REPO": "",
+            "REPO": "owner/repo",
+        }
+        base.update(env)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.touch()
+            base["GITHUB_OUTPUT"] = str(out)
+            base["PATH"] = os.environ["PATH"]
+            proc = subprocess.run(["bash", "-c", policy_script()], env=base, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return out.read_text().strip(), proc.stdout
+
+    def test_push_to_the_default_branch_saves(self):
+        self.assertEqual(self.decide()[0], "save=true")
+
+    def test_push_to_a_protected_branch_saves(self):
+        result = self.decide(REF="refs/heads/release/1.x", REF_PROTECTED="true")
+        self.assertEqual(result[0], "save=true")
+
+    def test_push_to_an_ordinary_branch_does_not_save(self):
+        result, log = self.decide(REF="refs/heads/feature")
+        self.assertEqual(result, "save=false")
+        self.assertIn("neither the default branch nor protected", log)
+
+    def test_manual_and_scheduled_runs_on_main_save(self):
+        for event in ("workflow_dispatch", "schedule"):
+            self.assertEqual(self.decide(EVENT=event)[0], "save=true", event)
+
+    def test_pull_requests_only_restore_by_default(self):
+        for event in ("pull_request", "pull_request_target", "merge_group"):
+            result, log = self.decide(EVENT=event, REF="refs/pull/7/merge", HEAD_REPO="owner/repo")
+            self.assertEqual(result, "save=false", event)
+            self.assertIn("only restores the cache", log)
+
+    def test_opt_in_saves_same_repository_pull_requests_only(self):
+        same = self.decide(EVENT="pull_request", REF="refs/pull/7/merge", SAVE_ON_PR="true", HEAD_REPO="owner/repo")
+        fork = self.decide(EVENT="pull_request", REF="refs/pull/8/merge", SAVE_ON_PR="true", HEAD_REPO="other/repo")
+        target = self.decide(EVENT="pull_request_target", SAVE_ON_PR="true", HEAD_REPO="owner/repo")
+        self.assertEqual(same[0], "save=true")
+        self.assertEqual(fork[0], "save=false")
+        self.assertEqual(target[0], "save=false")
 
 
 if __name__ == "__main__":
