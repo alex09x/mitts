@@ -9,6 +9,7 @@
  */
 
 use super::build_script_directives::BuildScriptDirectives;
+use super::remote::cache_free;
 use crate::core::hash::{bytes_to_hex, Sha256};
 use anyhow::Result;
 use std::collections::HashSet;
@@ -311,6 +312,7 @@ pub fn assess_build_script_purity_with_dep_info(
     // 2. Scan OUT_DIR files recursively and compute out_dir_hash
     let mut out_dir_entries: Vec<(String, String, String)> = Vec::new();
     let mut leak_detected: Option<String> = None;
+    let roots = super::remote::cache_spellings(cas_root, staging_out_dir);
 
     if staging_out_dir.is_dir() {
         let mut stack: Vec<PathBuf> = vec![staging_out_dir.to_path_buf()];
@@ -353,7 +355,8 @@ pub fn assess_build_script_purity_with_dep_info(
                                 }
                             }
                         }
-                        let target_hash = Sha256::digest(target_str.as_bytes());
+                        let target_hash =
+                            Sha256::digest(&cache_free(target_str.as_bytes(), &roots));
                         out_dir_entries.push((rel, "symlink".to_string(), target_hash));
                     } else if path.is_dir() {
                         stack.push(path);
@@ -370,7 +373,7 @@ pub fn assess_build_script_purity_with_dep_info(
                                 ));
                             }
                         }
-                        let content_hash = Sha256::digest(&content_bytes);
+                        let content_hash = Sha256::digest(&cache_free(&content_bytes, &roots));
                         out_dir_entries.push((rel, "file".to_string(), content_hash));
                     }
                 }
@@ -389,7 +392,10 @@ pub fn assess_build_script_purity_with_dep_info(
     out_dir_entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut out_hasher = Sha256::new();
-    out_hasher.update(b"out_dir_entries_v1:\n");
+    out_hasher.update(match roots.is_empty() {
+        true => b"out_dir_entries_v1:\n" as &[u8],
+        false => b"out_dir_entries_v2_cache_free:\n",
+    });
     for (rel, kind, h) in &out_dir_entries {
         for chunk in [
             b"path:" as &[u8],

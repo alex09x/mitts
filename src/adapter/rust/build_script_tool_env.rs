@@ -208,7 +208,13 @@ pub fn tool_env(unit: &PlannedCompilationUnit, platform: &ScriptPlatform) -> Vec
         ),
         (
             "CARGO_ENCODED_RUSTFLAGS".to_string(),
-            platform.flags.join("\x1f"),
+            platform
+                .flags
+                .iter()
+                .cloned()
+                .chain(super::remote::script_rustflag(unit))
+                .collect::<Vec<_>>()
+                .join("\x1f"),
         ),
     ];
     if let Some(linker) = &platform.linker {

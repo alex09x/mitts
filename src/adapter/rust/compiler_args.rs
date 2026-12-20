@@ -472,8 +472,16 @@ pub(super) fn build_compiler_command_with_linker(
             .map(Path::to_path_buf)
             .unwrap_or_else(crate::core::cache_root::default_root);
         let dir = super::split_dwarf_dir::unit_dir(&cache_root, inv.action_key);
-        if super::split_debuginfo::remappable(&dir) {
-            super::compiler_remap::append_aliases(&mut cmd, inv.out_dir, &dir.to_string_lossy());
+        // A unit of an immutable package while S3 is on spells it with a padded root (its key
+        // says so), which import swaps for the reader's. A host library may be linked into a
+        // target binary too; a proc macro, keyed by its bytes, binds them with the placeholder
+        // in place of the root (`remote::bound_hash`).
+        let recorded = super::remote::portable_dwarf(inv.unit)
+            .then(|| super::split_dwarf_dir::recorded_dir(&cache_root, inv.action_key))
+            .flatten()
+            .unwrap_or_else(|| dir.to_string_lossy().into_owned());
+        if super::split_debuginfo::remappable(Path::new(&recorded)) {
+            super::compiler_remap::append_aliases(&mut cmd, inv.out_dir, &recorded);
         }
     }
     if incremental_dir.is_some() {
