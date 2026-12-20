@@ -1,7 +1,7 @@
-<!-- translation-source: 1a926080b49fae712d44fdae44fb6f96b80d3499 -->
+<!-- translation-source: 34110062ee95a05a20c97c13b5c27add84a29c78 -->
 
 > [!NOTE]
-> Esta es una traducción de la [documentación oficial en inglés](https://github.com/alex09x/mitts/blob/1a926080b49fae712d44fdae44fb6f96b80d3499/README.md) en el commit 1a92608.
+> Esta es una traducción de la [documentación oficial en inglés](https://github.com/alex09x/mitts/blob/34110062ee95a05a20c97c13b5c27add84a29c78/README.md) en el commit 3411006.
 > La versión canónica y más actualizada es el [README en inglés](https://github.com/alex09x/mitts/blob/main/README.md).
 
 <p align="center">
@@ -309,7 +309,7 @@ Una comparación cualitativa de cómo cada herramienta reutiliza el trabajo. No 
 | Almacena en caché unidades `bin`, pruebas y `proc-macro` | — | no | sí |
 | Almacena en caché ejecuciones de scripts de compilación | no | no | sí |
 | Compilaciones concurrentes de una misma dependencia | esperan en el bloqueo de `target/` | ambas pueden compilar si hay fallo de caché | una compila, la otra reutiliza |
-| Caché remota / de equipo | no | sí (S3, GCS, Redis, …) | planificado |
+| Caché remota / de equipo | no | sí (S3, GCS, Redis, …) | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (opcional) |
 | Windows | sí | sí | sí (x86-64 MSVC) |
 
 Bazel y Buck2 resuelven un problema más amplio —compilaciones herméticas y multilingües con ejecución remota— pero requieren sus propios archivos de compilación en lugar de `Cargo.toml`.
@@ -319,7 +319,7 @@ Bazel y Buck2 resuelven un problema más amplio —compilaciones herméticas y m
 
 Mitts se encuentra en fase pre-release. Ten en cuenta lo siguiente antes de confiar en él:
 
-- **Sin caché remota todavía.** El almacén es local por máquina.
+- S3 está desactivado por defecto. Concede permiso de escritura solo a equipos de compilación de confianza. Las compilaciones de CMake pueden subir binarios y diagnósticos.
 - **Algunas unidades nunca se almacenan en caché:** crates de tipo `cdylib`, `dylib` o `staticlib`, y crates cuyas lecturas de `env!` no se pueden rastrear. Siempre se compilan; son informados por `mitts explain`.
 - **Crates del espacio de trabajo entre copias de trabajo.** Tus propios crates se reutilizan entre worktrees únicamente cuando su clave puede independizarse de la ruta (sin lecturas de `CARGO_MANIFEST_DIR`, sin script de compilación, sin macros procedimentales impuras declaradas). De lo contrario, la clave incluye la ruta absoluta. En macOS, las entradas debug stabs del enlazador se escriben relativas al espacio de trabajo (`-oso_prefix`), por lo que los binarios enlazados también se comparten; inicia el depurador en la raíz del espacio de trabajo para que localice los archivos objeto.
 - **Las macros que leen tus archivos deben ser declaradas por ti.** Una macro procedimental se considera pura a menos que el proyecto la enumere (ver arriba). Los dependientes de una macro listada rastrean cada archivo de su paquete; una macro no listada que lea un archivo sin registrarlo ante rustc puede generar un resultado desactualizado, exactamente igual que con Cargo.
@@ -384,9 +384,10 @@ El tiempo de CPU en macOS baja de **20.3 h** (`cargo`) y **8.0 h** (`sccache`) a
 | `check`, `clippy`, `fmt`, `test` (incl. doctests), `coverage` | completado |
 | Recolección de basura conservadora con cuotas | completado |
 | Adaptador C/C++ sobre el mismo almacén | experimental |
+| [`mitts cmake build`](https://github.com/alex09x/mitts/blob/main/docs/cmake.md) (Linux) | experimental |
 | Claves independientes de la ruta para crates del espacio de trabajo | parcial |
 | Estudio de benchmarks reproducible | completado |
-| Caché remota / para equipos | planificado |
+| Caché remota / para equipos | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (opcional) |
 | Windows (x86-64 MSVC) | hecho, binarios con 0.5.0 |
 | Compilación cruzada (`--target`) | hecho |
 
@@ -399,7 +400,7 @@ Hitos y evidencias: [ROADMAP.md](https://github.com/alex09x/mitts/blob/main/ROAD
 Mitts lee los manifiestos y archivos de bloqueo existentes de Cargo y proporciona el flujo de trabajo de compilación y pruebas de Rust para este proyecto. Sus propios flujos de trabajo de CI y de publicación utilizan Mitts sin invocar a Cargo. Cargo sigue estando disponible para los usuarios externos que lo necesiten.
 
 **¿Puedo usarlo en CI?**
-Sí. El CI de este repositorio instala la versión estable más reciente de Mitts y luego la usa para las compilaciones nativas, pruebas, cobertura, formateo y Clippy. El almacén de artefactos compartido es local para cada ejecutor; una caché remota entre máquinas aún no está disponible.
+Sí. Cada ejecutor tiene una caché local. Los ejecutores también pueden compartir resultados de compilación compatibles mediante un bucket privado de S3.
 
 **¿Entrará en conflicto con rust-analyzer o las salidas existentes de Cargo?**
 Mitts utiliza las mismas rutas de salida predeterminadas que Cargo. Su almacén de artefactos compartido permanece independiente, y `mitts clean` elimina el directorio de destino como `cargo clean`, esperando a una compilación de Cargo que lo esté usando; el almacén compartido no se toca.

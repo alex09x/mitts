@@ -1,7 +1,7 @@
-<!-- translation-source: 1a926080b49fae712d44fdae44fb6f96b80d3499 -->
+<!-- translation-source: 34110062ee95a05a20c97c13b5c27add84a29c78 -->
 
 > [!NOTE]
-> Ceci est une traduction de la documentation officielle en anglais au commit [1a92608](https://github.com/alex09x/mitts/blob/1a926080b49fae712d44fdae44fb6f96b80d3499/README.md). La version canonique et la plus à jour reste le [README en anglais](https://github.com/alex09x/mitts/blob/main/README.md).
+> Ceci est une traduction de la documentation officielle en anglais au commit [3411006](https://github.com/alex09x/mitts/blob/34110062ee95a05a20c97c13b5c27add84a29c78/README.md). La version canonique et la plus à jour reste le [README en anglais](https://github.com/alex09x/mitts/blob/main/README.md).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/logo.svg" width="96" height="96" alt="Mitts Build logo">
@@ -393,7 +393,7 @@ affirmation de performance.
 | Met en cache les unités `bin`, de test et `proc-macro` | — | non | oui |
 | Met en cache les exécutions de scripts de build | non | non | oui |
 | Compilations concurrentes d'une même dépendance | attente sur le verrou de `target/` | les deux peuvent compiler en cas d'absence | l'un compile, l'autre réutilise |
-| Cache distant / d'équipe | non | oui (S3, GCS, Redis, …) | prévu |
+| Cache distant / d'équipe | non | oui (S3, GCS, Redis, …) | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (facultatif) |
 | Windows | oui | oui | oui (x86-64 MSVC) |
 
 Bazel et Buck2 résolvent un problème plus vaste — des builds hermétiques, multilingues avec
@@ -404,7 +404,7 @@ exécution distante — mais nécessitent leurs propres fichiers de build au lie
 
 Mitts est en version préliminaire. Sachez ceci avant de vous appuyer dessus :
 
-- **Pas encore de cache distant.** Le magasin est propre à chaque machine.
+- S3 est désactivé par défaut. Réservez l’accès en écriture aux machines de compilation de confiance. Les compilations CMake peuvent envoyer des binaires et des diagnostics.
 - **Certaines unités ne sont jamais mises en cache :** les crates de type `cdylib`, `dylib` ou
   `staticlib`, et les crates dont les lectures de `env!` ne peuvent pas être suivies. Elles sont toujours
   compilées ; elles sont signalées par `mitts explain`.
@@ -487,9 +487,10 @@ Le temps CPU sous macOS passe de **20.3 h** (`cargo`) et **8.0 h** (`sccache`) �
 | `check`, `clippy`, `fmt`, `test` (incluant doctests), `coverage` | terminé |
 | Ramasse-miettes conservateur avec quotas | terminé |
 | Adaptateur C/C++ sur le même magasin | expérimental |
+| [`mitts cmake build`](https://github.com/alex09x/mitts/blob/main/docs/cmake.md) (Linux) | expérimental |
 | Clés indépendantes du chemin pour les crates d'espace de travail | partiel |
 | Étude de bancs d'essai reproductible | terminé |
-| Cache distant / d'équipe | prévu |
+| Cache distant / d'équipe | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (facultatif) |
 | Windows (x86-64 MSVC) | fait, binaires avec 0.5.0 |
 | Compilation croisée (`--target`) | fait |
 
@@ -503,9 +504,7 @@ build/test Rust pour ce projet. Ses propres flux de travail CI et de release uti
 sans invoquer Cargo. Cargo reste à la disposition des utilisateurs externes qui en ont besoin.
 
 **Puis-je l'utiliser dans l'intégration continue (CI) ?**
-Oui. La CI de ce dépôt installe la dernière version stable de Mitts, puis l'utilise pour
-les builds natifs, les tests, la couverture de code, le formatage et Clippy. Le magasin d'artefacts partagé
-est local à chaque exécuteur ; un cache distant multi-machines n'est pas encore disponible.
+Oui. Chaque exécuteur dispose d’un cache local. Les exécuteurs peuvent aussi partager les résultats de compilation compatibles via un compartiment S3 privé.
 
 **Entrera-t-il en conflit avec rust-analyzer ou les sorties existantes de Cargo ?**
 Mitts utilise les mêmes chemins de sortie par défaut que Cargo. Son magasin partagé d'artefacts reste

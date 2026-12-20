@@ -1,6 +1,6 @@
-<!-- translation-source: 1a926080b49fae712d44fdae44fb6f96b80d3499 -->
+<!-- translation-source: 34110062ee95a05a20c97c13b5c27add84a29c78 -->
 > [!NOTE]
-> Esta é uma tradução da documentação oficial em inglês no commit [1a92608](https://github.com/alex09x/mitts/blob/1a926080b49fae712d44fdae44fb6f96b80d3499/README.md). A versão canônica e mais atualizada é o [README em inglês](https://github.com/alex09x/mitts/blob/main/README.md).
+> Esta é uma tradução da documentação oficial em inglês no commit [3411006](https://github.com/alex09x/mitts/blob/34110062ee95a05a20c97c13b5c27add84a29c78/README.md). A versão canônica e mais atualizada é o [README em inglês](https://github.com/alex09x/mitts/blob/main/README.md).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/logo.svg" width="96" height="96" alt="Mitts Build logo">
@@ -392,7 +392,7 @@ afirmação de desempenho.
 | Cacheia unidades `bin`, de teste e `proc-macro` | — | não | sim |
 | Cacheia execuções de scripts de build | não | não | sim |
 | Compilações concorrentes de uma dependência | aguardam no lock de `target/` | ambas podem compilar quando não há resultado no cache | uma compila, a outra reutiliza |
-| Cache remoto / de equipe | não | sim (S3, GCS, Redis, …) | planejado |
+| Cache remoto / de equipe | não | sim (S3, GCS, Redis, …) | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (opcional) |
 | Windows | sim | sim | sim (x86-64 MSVC) |
 
 Bazel e Buck2 resolvem um problema maior — compilações herméticas e multilíngues com
@@ -403,7 +403,7 @@ execução remota —, mas exigem seus próprios arquivos de build em vez do `Ca
 
 O Mitts está em pré-lançamento. Conheça estes pontos antes de confiar nele:
 
-- **Sem cache remoto ainda.** O armazenamento é por máquina.
+- O S3 vem desativado por padrão. Conceda acesso de gravação apenas a máquinas de compilação confiáveis. Compilações do CMake podem enviar binários e diagnósticos.
 - **Algumas unidades nunca são cacheadas:** crates do tipo `cdylib`, `dylib` ou
   `staticlib`, e crates cujas leituras de `env!` não podem ser rastreadas. Elas sempre
   são compiladas; elas são informadas pelo `mitts explain`.
@@ -486,9 +486,10 @@ O tempo de CPU no macOS cai de **20.3 h** (`cargo`) e **8.0 h** (`sccache`) para
 | `check`, `clippy`, `fmt`, `test` (incl. doctests), `coverage` | concluído |
 | GC conservador com cotas | concluído |
 | Adaptador C/C++ no mesmo armazenamento | experimental |
+| [`mitts cmake build`](https://github.com/alex09x/mitts/blob/main/docs/cmake.md) (Linux) | experimental |
 | Chaves independentes de caminho para crates do workspace | parcial |
 | Estudo de benchmark reproduzível | concluído |
-| Cache remoto / de equipe | planejado |
+| Cache remoto / de equipe | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (opcional) |
 | Windows (x86-64 MSVC) | feito, binários com a 0.5.0 |
 | Compilação cruzada (`--target`) | feito |
 
@@ -502,9 +503,7 @@ de build/teste em Rust para este projeto. Seus próprios fluxos de CI e release 
 sem invocar o Cargo. O Cargo permanece disponível para usuários externos que precisam dele.
 
 **Posso usá-lo em CI?**
-Sim. O CI deste repositório instala o Mitts estável mais recente e o utiliza para
-compilações nativas, testes, cobertura, formatação e Clippy. O armazenamento compartilhado de artefatos
-é local para cada executor; um cache remoto entre máquinas ainda não está disponível.
+Sim. Cada executor mantém um cache local. Os executores também podem compartilhar resultados de compilação compatíveis por meio de um bucket privado do S3.
 
 **Haverá conflito com o rust-analyzer ou saídas existentes do Cargo?**
 O Mitts usa os mesmos caminhos de saída padrão do Cargo. Seu armazenamento compartilhado de artefatos permanece

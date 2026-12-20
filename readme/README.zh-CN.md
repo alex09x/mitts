@@ -1,7 +1,7 @@
-<!-- translation-source: 1a926080b49fae712d44fdae44fb6f96b80d3499 -->
+<!-- translation-source: 34110062ee95a05a20c97c13b5c27add84a29c78 -->
 
 > [!NOTE]
-> 本文是官方英文文档在提交 [1a92608](https://github.com/alex09x/mitts/blob/1a926080b49fae712d44fdae44fb6f96b80d3499/README.md) 处的简体中文翻译。权威且最新的版本请参阅[英文 README](https://github.com/alex09x/mitts/blob/main/README.md)。
+> 本文是官方英文文档在提交 [3411006](https://github.com/alex09x/mitts/blob/34110062ee95a05a20c97c13b5c27add84a29c78/README.md) 处的简体中文翻译。权威且最新的版本请参阅[英文 README](https://github.com/alex09x/mitts/blob/main/README.md)。
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/logo.svg" width="96" height="96" alt="Mitts Build logo">
@@ -300,7 +300,7 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 | 缓存 `bin`、测试与 `proc-macro` 单元 | — | 否 | 是 |
 | 缓存 build-script 运行 | 否 | 否 | 是 |
 | 同一依赖项的并发构建 | 等待 `target/` 锁 | 未命中时两者均可能编译 | 一个编译，另一个复用 |
-| 远程 / 团队缓存 | 否 | 是（S3、GCS、Redis、…） | 计划中 |
+| 远程 / 团队缓存 | 否 | 是（S3、GCS、Redis、…） | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (可选) |
 | Windows | 是 | 是 | 是（x86-64 MSVC） |
 
 Bazel 和 Buck2 解决的是更广泛的问题——带远程执行的封闭式（hermetic）多语言构建——但需要它们自己的构建文件，而不是 `Cargo.toml`。
@@ -310,7 +310,7 @@ Bazel 和 Buck2 解决的是更广泛的问题——带远程执行的封闭式�
 
 Mitts 处于预发布阶段。在依赖它之前请先了解以下几点：
 
-- **暂无远程缓存。** 存储为单机级别。
+- S3 默认关闭。请仅向可信的构建机器授予写入权限。CMake 构建可能会上传二进制文件和诊断信息。
 - **部分单元永不缓存：** `cdylib`、`dylib` 或 `staticlib` 类型的 crate，以及 `env!` 读取无法追踪的 crate。它们始终重新构建；`mitts explain` 会对它们进行报告。
 - **跨检出的工作区 crate。** 您自己的 crate 仅在它们的键可以做到路径无关（无 `CARGO_MANIFEST_DIR` 读取、无 build script、无声明的非纯 proc macro）时，才能在 worktree 间复用。否则键会包含绝对路径。在 macOS 上，链接器的调试 stabs 相对于工作区写入（`-oso_prefix`），因此链接生成的二进制文件也可以共享；在工作区根目录下启动调试器以便其查找对象文件。
 - **读取文件的宏需由您自行声明。** 除非项目将其列入清单（见上文），否则 proc macro 均被视为纯宏。依赖已列出宏的 crate 会追踪其 package 内的每个文件；未列出但读取文件且未向 rustc 注册的宏可能会产生陈旧的结果，这与 Cargo 完全一致。
@@ -374,9 +374,10 @@ macOS 上的总 CPU 时间从 **20.3 h**（`cargo`）和 **8.0 h**（`sccache`�
 | `check`、`clippy`、`fmt`、`test`（含文档测试）、`coverage` | 完成 |
 | 具配额的保守 GC | 完成 |
 | 基于同一存储的 C/C++ 适配器 | 实验性 |
+| [`mitts cmake build`](https://github.com/alex09x/mitts/blob/main/docs/cmake.md) (Linux) | 实验性 |
 | 工作区 crate 路径无关的键 | 部分支持 |
 | 可复现基准测试研究 | 完成 |
-| 远程 / 团队缓存 | 计划中 |
+| 远程 / 团队缓存 | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (可选) |
 | Windows (x86-64 MSVC) | 已完成，0.5.0 起提供二进制 |
 | 交叉编译 (`--target`) | 已完成 |
 
@@ -388,7 +389,7 @@ macOS 上的总 CPU 时间从 **20.3 h**（`cargo`）和 **8.0 h**（`sccache`�
 Mitts 读取现有的 Cargo 清单与 lockfile，并为本项目提供 Rust 构建/测试工作流。它自身的 CI 和发布工作流使用 Mitts 而不调用 Cargo。对于有需要的外部用户，Cargo 仍然可用。
 
 **我可以在 CI 中使用它吗？**
-可以。本代码仓库的 CI 会安装最新稳定版 Mitts，然后将其用于原生构建、测试、覆盖率、格式化和 Clippy。共享工件存储对于每个 runner 都是本地的；跨机器的远程缓存目前尚不可用。
+可以。每个运行器都有本地缓存。运行器还能通过私有 S3 存储桶共享兼容的构建结果。
 
 **它会与 rust-analyzer 或现有的 Cargo 输出冲突吗？**
 Mitts 使用与 Cargo 相同的默认输出路径。其共享工件存储保持独立，且 `mitts clean` 与 `cargo clean` 一样删除目标目录，并等待正在运行的 Cargo 构建；共享存储不受影响。

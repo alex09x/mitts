@@ -1,7 +1,7 @@
-<!-- translation-source: 1a926080b49fae712d44fdae44fb6f96b80d3499 -->
+<!-- translation-source: 34110062ee95a05a20c97c13b5c27add84a29c78 -->
 
 > [!NOTE]
-> Dies ist eine Übersetzung der offiziellen englischsprachigen Dokumentation für Commit [1a92608](https://github.com/alex09x/mitts/blob/1a926080b49fae712d44fdae44fb6f96b80d3499/README.md).
+> Dies ist eine Übersetzung der offiziellen englischsprachigen Dokumentation für Commit [3411006](https://github.com/alex09x/mitts/blob/34110062ee95a05a20c97c13b5c27add84a29c78/README.md).
 > Die kanonische und aktuellste Version ist die [englische README](https://github.com/alex09x/mitts/blob/main/README.md).
 
 <p align="center">
@@ -393,7 +393,7 @@ keine Leistungsbehauptung.
 | Cacht `bin`-, Test- und `proc-macro`-Einheiten | — | nein | ja |
 | Cacht Build-Skript-Läufe | nein | nein | ja |
 | Parallele Builds derselben Abhängigkeit | warten auf die `target/`-Sperre | beide kompilieren eventuell bei einem Miss | einer kompiliert, der andere verwendet wieder |
-| Remote- / Team-Cache | nein | ja (S3, GCS, Redis, …) | geplant |
+| Remote- / Team-Cache | nein | ja (S3, GCS, Redis, …) | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (optional) |
 | Windows | ja | ja | ja (x86-64 MSVC) |
 
 Bazel und Buck2 lösen ein größeres Problem – hermetische, mehrsprachige Builds mit
@@ -404,7 +404,7 @@ Remote-Ausführung –, erfordern jedoch eigene Build-Dateien anstelle von `Carg
 
 Mitts befindet sich im Pre-Release-Stadium. Beachten Sie Folgendes, bevor Sie darauf aufbauen:
 
-- **Noch kein Remote-Cache.** Der Speicher ist maschinenlokal.
+- S3 ist standardmäßig deaktiviert. Gib nur vertrauenswürdigen Build-Systemen Schreibzugriff. CMake-Builds können Binärdateien und Diagnosemeldungen hochladen.
 - **Manche Einheiten werden niemals zwischengespeichert:** Crates vom Typ `cdylib`, `dylib` oder
   `staticlib` sowie Crates, deren `env!`-Lesevorgänge nicht erfasst werden können. Sie werden stets
   neu gebaut und von `mitts explain` ausgewiesen.
@@ -487,9 +487,10 @@ Die CPU-Zeit unter macOS sinkt von **20.3 h** (`cargo`) und **8.0 h** (`sccache`
 | `check`, `clippy`, `fmt`, `test` (inkl. Doctests), `coverage` | erledigt |
 | Konservative GC mit Quoten | erledigt |
 | C/C++-Adapter auf demselben Speicher | experimentell |
+| [`mitts cmake build`](https://github.com/alex09x/mitts/blob/main/docs/cmake.md) (Linux) | experimentell |
 | Pfadunabhängige Schlüssel für Workspace-Crates | teilweise |
 | Reproduzierbare Benchmark-Studie | erledigt |
-| Remote- / Team-Cache | geplant |
+| Remote- / Team-Cache | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (optional) |
 | Windows (x86-64 MSVC) | fertig, Binärdateien mit 0.5.0 |
 | Cross-Kompilierung (`--target`) | fertig |
 
@@ -503,9 +504,7 @@ und Test-Workflow für dieses Projekt bereit. Seine eigenen CI- und Release-Work
 ohne Cargo aufzurufen. Cargo bleibt für externe Anwender, die es benötigen, weiterhin verfügbar.
 
 **Kann ich es in der CI verwenden?**
-Ja. Die CI dieses Repositories installiert das neueste stabile Mitts und nutzt es anschließend für
-native Builds, Tests, Coverage, Formatierung und Clippy. Der geteilte Artefakt-Speicher
-ist lokal auf jedem Runner; ein maschinenübergreifender Remote-Cache ist derzeit noch nicht verfügbar.
+Ja. Jeder Runner hat einen lokalen Cache. Über einen privaten S3-Bucket können Runner auch kompatible Build-Ergebnisse austauschen.
 
 **Kollidiert es mit rust-analyzer oder vorhandenen Cargo-Ausgaben?**
 Mitts nutzt dieselben Standard-Ausgabepfade wie Cargo. Sein geteilter Artefakt-Speicher bleibt

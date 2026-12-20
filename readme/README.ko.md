@@ -1,7 +1,7 @@
-<!-- translation-source: 1a926080b49fae712d44fdae44fb6f96b80d3499 -->
+<!-- translation-source: 34110062ee95a05a20c97c13b5c27add84a29c78 -->
 
 > [!NOTE]
-> 이 문서는 커밋 [1a92608](https://github.com/alex09x/mitts/blob/1a926080b49fae712d44fdae44fb6f96b80d3499/README.md) 기준 공식 영문 문서를 번역한 것입니다.
+> 이 문서는 커밋 [3411006](https://github.com/alex09x/mitts/blob/34110062ee95a05a20c97c13b5c27add84a29c78/README.md) 기준 공식 영문 문서를 번역한 것입니다.
 > 기준이 되는 최신 문서는 [영문 README](https://github.com/alex09x/mitts/blob/main/README.md)입니다.
 
 <p align="center">
@@ -301,7 +301,7 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 | `bin`, 테스트 및 `proc-macro` 유닛 캐시 | — | 아니요 | 예 |
 | 빌드 스크립트 실행 캐시 | 아니요 | 아니요 | 예 |
 | 단일 종속성의 동시 빌드 | `target/` 잠금에서 대기 | 미스 발생 시 둘 다 컴파일할 수 있음 | 하나는 컴파일하고, 다른 하나는 재사용 |
-| 원격 / 팀 캐시 | 아니요 | 예 (S3, GCS, Redis, …) | 계획됨 |
+| 원격 / 팀 캐시 | 아니요 | 예 (S3, GCS, Redis, …) | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (선택 사항) |
 | Windows | 예 | 예 | 예 (x86-64 MSVC) |
 
 Bazel과 Buck2는 더 큰 문제(원격 실행을 지원하는 밀폐형 다중 언어 빌드)를 해결하지만 `Cargo.toml` 대신 자체 빌드 파일이 필요합니다.
@@ -311,7 +311,7 @@ Bazel과 Buck2는 더 큰 문제(원격 실행을 지원하는 밀폐형 다중 
 
 Mitts는 프리릴리스 단계입니다. 이에 의존하기 전에 다음 사항을 확인하십시오:
 
-- **원격 캐시 아직 미지원.** 저장소는 머신별로 로컬입니다.
+- S3는 기본적으로 꺼져 있습니다. 신뢰할 수 있는 빌드 머신에만 쓰기 권한을 부여하세요. CMake 빌드에서는 바이너리와 진단 메시지가 업로드될 수 있습니다.
 - **일부 유닛은 절대 캐시되지 않음:** `cdylib`, `dylib` 또는 `staticlib` 타입의 크레이트 및 `env!` 읽기를 추적할 수 없는 크레이트. 이들은 항상 빌드되며, `mitts explain`에 의해 보고됩니다.
 - **체크아웃 간 워크스페이스 크레이트.** 자체 크레이트는 키를 경로 독립적으로 만들 수 있는 경우에만 워크트리 간에 재사용됩니다(`CARGO_MANIFEST_DIR` 읽기 없음, 빌드 스크립트 없음, 선언된 impure 절차적 매크로 없음). 그렇지 않으면 키에 절대 경로가 포함됩니다. macOS에서는 링커의 디버그 stab이 워크스페이스에 상대적으로 작성되므로(`-oso_prefix`), 링크된 바이너리도 공유됩니다. 디버거가 오브젝트 파일을 찾을 수 있도록 워크스페이스 루트에서 디버거를 시작하십시오.
 - **파일을 읽는 매크로는 직접 선언해야 함.** 프로젝트에서 목록에 명시하지 않는 한 절차적 매크로는 순수한 것으로 취급됩니다(위 내용 참조). 목록에 명시된 매크로의 종속 항목은 패키지의 모든 파일을 따릅니다. rustc에 등록하지 않고 파일을 읽는 목록 외 매크로는 Cargo와 마찬가지로 오래된 결과를 초래할 수 있습니다.
@@ -375,9 +375,10 @@ macOS의 CPU 시간은 **20.3 h**(`cargo`) 및 **8.0 h**(`sccache`)에서 **2.7 
 | `check`, `clippy`, `fmt`, `test`(doctest 포함), `coverage` | 완료 |
 | 쿼터 기반 보수적 GC | 완료 |
 | 동일 저장소 기반 C/C++ 어댑터 | 실험적 |
+| [`mitts cmake build`](https://github.com/alex09x/mitts/blob/main/docs/cmake.md) (Linux) | 실험적 |
 | 워크스페이스 크레이트의 경로 독립적 키 | 부분 지원 |
 | 재현 가능한 벤치마크 연구 | 완료 |
-| 원격 / 팀 캐시 | 계획됨 |
+| 원격 / 팀 캐시 | [S3](https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md) (선택 사항) |
 | Windows (x86-64 MSVC) | 완료, 0.5.0부터 바이너리 제공 |
 | 크로스 컴파일 (`--target`) | 완료 |
 
@@ -389,7 +390,7 @@ macOS의 CPU 시간은 **20.3 h**(`cargo`) 및 **8.0 h**(`sccache`)에서 **2.7 
 Mitts는 기존 Cargo 매니페스트와 lockfile을 읽고 이 프로젝트에 Rust 빌드/테스트 워크플로를 제공합니다. 자체 CI 및 릴리스 워크플로는 Cargo를 호출하지 않고 Mitts를 사용합니다. 외부 사용자를 위해 Cargo도 계속 지원됩니다.
 
 **CI에서 사용할 수 있습니까?**
-예. 이 저장소의 CI는 안정적인 최신 버전의 Mitts를 설치한 후 네이티브 빌드, 테스트, 커버리지, 포맷팅 및 Clippy에 이를 사용합니다. 공유 아티팩트 저장소는 각 러너의 로컬에 유지되며, 머신 간 원격 캐시는 아직 지원되지 않습니다.
+네. 각 러너는 로컬 캐시를 유지합니다. 비공개 S3 버킷을 통해 호환되는 빌드 결과를 러너 간에 공유할 수도 있습니다.
 
 **rust-analyzer나 기존 Cargo 출력과 충돌합니까?**
 Mitts는 Cargo와 동일한 기본 출력 경로를 사용합니다. 공유 아티팩트 저장소는 별도로 분리되어 있으며, `mitts clean`은 `cargo clean`처럼 대상 디렉터리를 제거하며, 실행 중인 Cargo 빌드가 끝나기를 기다립니다. 공유 저장소는 건드리지 않습니다.
