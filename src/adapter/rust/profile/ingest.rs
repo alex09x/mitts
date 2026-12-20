@@ -34,7 +34,12 @@ fn validate_profile_table(
             "strip" => parse_strip_value(val).is_some(),
             "split-debuginfo" => matches!(val.as_str(), Some("off" | "packed" | "unpacked")),
             "overflow-checks" | "debug-assertions" | "incremental" => val.is_bool(),
-            "panic" if allow_top_only => matches!(val.as_str(), Some("unwind") | Some("abort")),
+            "panic" if allow_top_only => {
+                matches!(val.as_str(), Some("unwind" | "abort" | "immediate-abort"))
+            }
+            "codegen-backend" | "rustflags" | "trim-paths" => {
+                super::unstable::validate(key, val).unwrap_or(false)
+            }
             "rpath" if allow_top_only => val.as_bool() == Some(false),
             "lto" if allow_top_only => {
                 val.as_bool() == Some(false)

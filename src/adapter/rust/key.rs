@@ -301,9 +301,22 @@ pub fn derive_unit_action_key_context(
             u_flags.push(format!("SPLIT_DEBUGINFO={split}"));
         }
         if names_dwo_dir {
-            // Unpacked DWARF objects name the absolute deps directory of their `.dwo` files.
-            let deps = super::split_debuginfo::deps_dir(&explanation.target_directory, opt.release);
-            u_flags.push(format!("SPLIT_DEBUGINFO_DIR={}", deps.display()));
+            // Unpacked DWARF objects name their `.dwo` directory in the shared cache: the
+            // root here, the unit's subdirectory below it comes from this key (#321).
+            let cache_root = crate::core::cache_root::resolve(opt.cache_dir.as_deref());
+            let root = super::split_dwarf_dir::root(&cache_root);
+            u_flags.push(format!("SPLIT_DEBUGINFO_DIR={}", root.display()));
+        }
+        // `-Z build-std` (see `build_std`): the library's crates get their own flags, the
+        // project's units link against it through `noprelude` externs.
+        if unit.is_std && !unit.for_host {
+            u_flags.push("BUILD_STD_UNIT=force-unstable-if-unmarked".to_string());
+        } else if unit
+            .dependencies
+            .iter()
+            .any(|d| super::types::PlannedCompilationUnit::is_std_id(d))
+        {
+            u_flags.push("BUILD_STD_EXTERNS=noprelude".to_string());
         }
 
         if receives_target_rustflags(unit, explicit_target.as_deref()) {

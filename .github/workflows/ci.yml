@@ -131,6 +131,11 @@ jobs:
       - name: Clippy
         working-directory: source
         run: '"$MITTS_CI_BIN" clippy --workspace --all-targets --cache-dir "$MITTS_CI_CACHE_DIR" -- -D warnings'
+      # build_std_test builds the standard library from rust-src; it is skipped without them.
+      - name: Nightly with rust-src for -Z build-std
+        run: |
+          rustup toolchain install nightly-2026-10-17 --profile minimal --component rust-src
+          printf 'BUILD_STD_TEST_TOOLCHAIN=nightly-2026-10-17\n' >> "$GITHUB_ENV"
       - name: Full native suite with LLVM coverage in an isolated store
         working-directory: source
         env:
@@ -416,6 +421,11 @@ jobs:
           "$MITTS_CI_BIN" test --test windows_mitts_link \
             --cache-dir "$RUNNER_TEMP/mitts-link-test-cache" \
             --target-dir "$RUNNER_TEMP/mitts-link-test-target" -- --nocapture
+      # build_std_test builds the standard library from rust-src; it is skipped without them.
+      - name: Nightly with rust-src for -Z build-std
+        run: |
+          rustup toolchain install nightly-2026-10-17 --profile minimal --component rust-src
+          printf 'BUILD_STD_TEST_TOOLCHAIN=nightly-2026-10-17\n' >> "$GITHUB_ENV"
       - name: Full native suite in an isolated store
         working-directory: source
         run: |

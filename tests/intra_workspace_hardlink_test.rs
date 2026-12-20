@@ -310,12 +310,17 @@ version = "0.1.0"
             "dest and alt_path within workspace must share the same inode via intra-workspace hardlink"
         );
 
-        // Invariant 2: dest must NOT share inode with CAS object (strict invariant)
-        assert_ne!(
-            dest_meta.ino(),
-            cas_meta.ino(),
-            "dest in workspace must NOT share inode with CAS object (strict invariant)"
-        );
+        // Invariant 2: a freshly built executable is placed as a cache hit places it
+        // (issue 323): it may share the store object's inode (a read-only link where the
+        // filesystem cannot reflink), but never as a writable file.
+        use std::os::unix::fs::PermissionsExt;
+        if dest_meta.ino() == cas_meta.ino() {
+            assert_eq!(
+                dest_meta.permissions().mode() & 0o222,
+                0,
+                "an executable that links the store object must stay read-only"
+            );
+        }
     }
 
     // 2. Second compilation cycle with modified source code (v2)

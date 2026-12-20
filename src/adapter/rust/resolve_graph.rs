@@ -583,7 +583,8 @@ impl NativeResolver {
         // For each registry package requested by another registry package: that parent and
         // its version, to blame when the request has no solution.
         let mut parent_of: HashMap<Key, Vec<(Key, String)>> = HashMap::new();
-        let mut git = GitResolver::for_cache_dir(self.cache_dir.as_deref(), config.clone());
+        let mut git = GitResolver::for_cache_dir(self.cache_dir.as_deref(), config.clone())
+            .with_pins(self.git_pins.lock().unwrap().clone());
         let mut nodes: Vec<Node> = Vec::new();
         let mut by_key: HashMap<Key, Vec<usize>> = HashMap::new();
         let mut extra: Vec<CargoLockPackage> = Vec::new();

@@ -11,6 +11,7 @@
 pub mod custom;
 pub mod debuginfo;
 mod ingest;
+pub mod unstable;
 pub use custom::{custom_profile, profile_dir, profile_name, set_custom_profile};
 pub use debuginfo::DebugInfo;
 use ingest::ingest_profiles_from_toml;
@@ -42,6 +43,8 @@ pub struct UnitProfileSettings {
     /// Profile `split-debuginfo` as written (`off`, `packed`, `unpacked`); the value rustc
     /// gets also depends on the target (see `split_debuginfo::effective`).
     pub split_debuginfo: Option<String>,
+    /// `codegen-backend`, `rustflags` and `trim-paths` (nightly Cargo features).
+    pub unstable: unstable::UnstableSettings,
 }
 
 type ProfileCacheKey = (PathBuf, String, u64);
@@ -193,12 +196,6 @@ pub fn resolve_unit_profile_for(
         top_tbl.as_ref(),
     );
 
-    let lookup_unit_val = |key: &str| -> Option<&toml::Value> {
-        pkg_tbl
-            .and_then(|t| t.get(key))
-            .or_else(|| wild_tbl.and_then(|t| t.get(key)))
-            .or_else(|| bo_tbl.and_then(|t| t.get(key)))
-    };
     // `CARGO_PROFILE_<NAME>_<KEY>`, the selected profile first, then each one it inherits.
     let profile_env = |env_suffix: &str| -> Option<String> {
         chain.iter().rev().find_map(|name| {
@@ -206,15 +203,30 @@ pub fn resolve_unit_profile_for(
             read_env_non_empty(&format!("CARGO_PROFILE_{upper}_{env_suffix}"))
         })
     };
+    let parse_env = |s: String| s.parse::<toml::Value>().unwrap_or(toml::Value::String(s));
 
+    // Package overrides first, then the build override: its environment form
+    // (`CARGO_PROFILE_<NAME>_BUILD_OVERRIDE_<KEY>`) is configuration, which wins over the
+    // manifest's, as in Cargo.
     let resolve_overridable =
         |key: &str, env_suffix: &str, inherit_top_for_host: bool| -> Option<toml::Value> {
-            if let Some(v) = lookup_unit_val(key) {
+            let package = pkg_tbl
+                .and_then(|t| t.get(key))
+                .or_else(|| wild_tbl.and_then(|t| t.get(key)));
+            if let Some(v) = package {
+                return Some(v.clone());
+            }
+            if for_host {
+                if let Some(s) = profile_env(&format!("BUILD_OVERRIDE_{env_suffix}")) {
+                    return Some(parse_env(s));
+                }
+            }
+            if let Some(v) = bo_tbl.and_then(|t| t.get(key)) {
                 return Some(v.clone());
             }
             if !for_host || inherit_top_for_host {
                 if let Some(s) = profile_env(env_suffix) {
-                    return Some(s.parse::<toml::Value>().unwrap_or(toml::Value::String(s)));
+                    return Some(parse_env(s));
                 }
                 if let Some(v) = top_tbl.and_then(|t| t.get(key)) {
                     return Some(v.clone());
@@ -269,7 +281,10 @@ pub fn resolve_unit_profile_for(
         })
         .flatten();
 
+    let unstable = unstable::resolve(|key, env| resolve_overridable(key, env, true));
+
     Ok(UnitProfileSettings {
+        unstable,
         debuginfo,
         opt_level,
         panic,
@@ -361,7 +376,12 @@ fn load_workspace_and_config_profiles(
     active_profile: &str,
 ) -> anyhow::Result<ResolvedProfiles> {
     let config_dir = super::cargo_config::resolve_config_start_dir(ws_root);
-    let mut files = vec![ws_root.join("Cargo.toml")];
+    let mut files = Vec::new();
+    // The `library` workspace of `-Z build-std` keeps profiles Cargo ignores: std is built
+    // with the project's profiles.
+    if !super::build_std::is_library_package(ws_root) {
+        files.push(ws_root.join("Cargo.toml"));
+    }
     files.extend(super::cargo_config::discover_cargo_config_files(
         &config_dir,
     ));

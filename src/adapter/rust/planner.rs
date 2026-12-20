@@ -57,14 +57,16 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         super::key_flags::resolve_explicit_target_from_args_and_dir(&opt.extra_args, &cfg_dir)
     });
     let _ = super::cargo_config::load_cargo_config_rustflags(&cfg_dir, explicit_target.as_deref())?;
-    let _ = super::profile::resolve_unit_profile(
-        &manifest_path,
-        "",
-        true,
-        false,
-        opt.release,
-        Some(ws_root.as_path()),
-    )?;
+    if !super::build_std::planning_std() {
+        let _ = super::profile::resolve_unit_profile(
+            &manifest_path,
+            "",
+            true,
+            false,
+            opt.release,
+            Some(ws_root.as_path()),
+        )?;
+    }
 
     let members = root_toml.discover_workspace_members(project_dir)?;
     let mut workspace_manifests: HashMap<String, (PathBuf, CargoToml)> = HashMap::new();
@@ -79,7 +81,10 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
     // Path packages are followed transitively, as Cargo does, and two path packages may
     // share a name (rand_core 0.3 is a shim over rand_core 0.4), so a name maps to every
     // package found under it.
-    let path_dependencies = super::planner_paths::discover_path_dependencies(
+    let super::planner_paths::PathPackages {
+        by_name: path_dependencies,
+        member_reachable,
+    } = super::planner_paths::discover_path_dependencies(
         project_dir,
         &root_toml,
         &workspace_manifests,
@@ -94,6 +99,11 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
             .flat_map(|(n, v)| v.iter().map(move |(p, t)| (n, p, t)))
         {
             let canon_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+            // A `[patch]` path package inside the root is not a member (`cargo test -p` refuses
+            // it); `--workspace` would test it with its dev-dependencies.
+            if !member_reachable.contains(&canon_path) {
+                continue;
+            }
             if let Ok(rel) = canon_path.strip_prefix(&canon_proj) {
                 // Reached through a symlink from outside, the package is a member by where it
                 // really is: keep it under the workspace path, or its key falls back to the
@@ -334,6 +344,7 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
             }
             let full = super::resolver::NativeResolver::for_cache_dir(opt.cache_dir.as_deref())?
                 .prefer_locked(&lockfile)
+                .keep_git_revisions(&lockfile)
                 .resolve_manifest(&manifest_path, opt.offline || opt.frozen)?;
             *LOCK_FOR_THIS_BUILD.lock().unwrap() = Some(full);
             drop(manifest_scope);
@@ -424,12 +435,18 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
     let profile = crate::adapter::rust::profile::profile_dir(opt.release);
     manifest_scope.snapshot().verify_fresh()?;
 
-    Ok(EffectivePlanExplanation {
+    let mut explanation = EffectivePlanExplanation {
         manifest_path,
         target_directory: target_dir,
         profile,
         toolchain,
         units,
         manifest_snapshot: manifest_scope.snapshot(),
-    })
+    };
+    drop(manifest_scope);
+    // `-Z build-std`: the standard library joins the plan (planned in a scope of its own).
+    if let Some(request) = super::build_std::requested() {
+        super::build_std::extend(&mut explanation, opt, request)?;
+    }
+    Ok(explanation)
 }

@@ -71,6 +71,7 @@ fn main() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     // Run 1: Cold execution
@@ -185,6 +186,7 @@ fn main() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     // Run 1: with MITTS_TEST_FEATURE=enabled
@@ -286,6 +288,7 @@ fn main() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     // Run 1: First build
@@ -388,6 +391,7 @@ fn main() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     // First build populates CAS and generates OUT_DIR/generated.rs
@@ -486,6 +490,7 @@ fn main() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     let d1 = execute_build_script(
@@ -537,6 +542,7 @@ fn main() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     // Second execution with same mtime must detect different content hash and rerun
@@ -607,6 +613,7 @@ fn main() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     // Package B setup (same crate name/version, different tracked.txt content)
@@ -639,6 +646,7 @@ fn main() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     // Step 1: Run A (cold)

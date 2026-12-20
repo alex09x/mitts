@@ -258,6 +258,13 @@ pub fn compute_unit_flags_with_ws(
     let crate_types = super::compiler_args::crate_types::for_unit_kind(&unit.kind);
     if !crate_types.is_empty() {
         u_flags.push(format!("CRATE_TYPES={}", crate_types.join(",")));
+        // From 0.5.33 a registry or git library with native types gets `-C extra-filename`, which
+        // is part of its crate identity. An entry built before then has none, and a dependent
+        // compiled against it looks for a file Mitts no longer places: E0463 for that dependent
+        // (`oxc_codegen` over `oxc_sourcemap`). The marker keeps those entries from being restored.
+        if !super::compiler_args::crate_types::is_path_package(unit) {
+            u_flags.push("NATIVE_LIB_KEYED_FILENAME=1".to_string());
+        }
     }
     let ws_for_profile = unit.workspace_root.as_deref().or(ws_root);
     let profile = super::profile::resolve_unit_profile_for(
@@ -289,6 +296,7 @@ pub fn compute_unit_flags_with_ws(
     if let Some(cgu) = profile.codegen_units {
         u_flags.push(format!("CODEGEN_UNITS={cgu}"));
     }
+    u_flags.extend(profile.unstable.key_flags());
     // Incremental output is partitioned differently and carries a stable `-C metadata`;
     // keep it apart from non-incremental builds of the same unit.
     if super::compiler_args::incremental::applies(unit, &profile) {
@@ -483,6 +491,38 @@ mod tests {
         assert!(explicit.contains(&"CRATE_TYPES=rlib,cdylib,staticlib".to_string()));
         let without_rlib = crate_type_flags("cdylib,staticlib");
         assert!(without_rlib.contains(&"CRATE_TYPES=cdylib,staticlib".to_string()));
+    }
+
+    #[test]
+    fn a_registry_library_with_native_types_is_keyed_apart_from_older_entries() {
+        let root = workspace("");
+        let manifest = root.path().join("app").join("Cargo.toml");
+        let flags = |kind: &str, workspace: bool, package_id: &str| {
+            let mut unit = unit_with_deps(&[]);
+            unit.kind = kind.into();
+            unit.is_workspace = workspace;
+            unit.is_primary = false;
+            unit.package_id = package_id.into();
+            unit.manifest_path = manifest.clone();
+            compute_unit_flags_with_ws(
+                &unit,
+                &root.path().join("app"),
+                &[],
+                BuildMode::Build,
+                true,
+                Some(root.path()),
+            )
+            .unwrap()
+        };
+        let marker = "NATIVE_LIB_KEYED_FILENAME=1".to_string();
+        let registry = "registry+https://github.com/rust-lang/crates.io-index#app@0.1.0";
+        assert!(flags("lib,cdylib", false, registry).contains(&marker));
+        assert!(
+            flags("lib,cdylib", false, "git+https://example.com/app#app@0.1.0").contains(&marker)
+        );
+        assert!(!flags("lib,cdylib", true, "path+file:///w/app#0.1.0").contains(&marker));
+        assert!(!flags("lib,cdylib", false, "app 0.1.0 (path+file:///w/app)").contains(&marker));
+        assert!(!flags("lib", false, registry).contains(&marker));
     }
 
     #[test]

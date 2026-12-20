@@ -36,6 +36,7 @@ fn make_dummy_unit(name: &str, kind: &str) -> PlannedCompilationUnit {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     }
 }
 

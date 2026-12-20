@@ -361,8 +361,11 @@ pub fn make_tree_readonly_recursive(dir: &Path, lock_dirs: bool) {
     }
 }
 
-/// Restores `0o755` on directories (and `0o644` on files) before `fs::remove_dir_all`
-/// so read-only `0o555` directories inside `cas/build_scripts` can be unlinked cleanly.
+/// Removes a tree that may hold read-only `0o555` directories (inside `cas/build_scripts`)
+/// and read-only hard links to store objects. Unix: directories get `0o755` back so their
+/// entries can be unlinked; files are not touched, since a file's mode belongs to all its
+/// names and a store object linked here would lose its read-only (or execute) bits (#340).
+/// Windows: each file goes through [`crate::core::unlink::remove_file`] for the same reason.
 pub fn remove_dir_all_readonly_safe(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -371,21 +374,37 @@ pub fn remove_dir_all_readonly_safe(dir: &Path) -> std::io::Result<()> {
             let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o755));
             if let Ok(entries) = fs::read_dir(p) {
                 for entry in entries.flatten() {
-                    let child = entry.path();
-                    let Ok(ft) = entry.file_type() else {
-                        continue;
-                    };
-                    if ft.is_dir() {
-                        restore_writable(&child);
-                    } else if ft.is_file() {
-                        let _ = fs::set_permissions(&child, fs::Permissions::from_mode(0o644));
+                    if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                        restore_writable(&entry.path());
                     }
                 }
             }
         }
-        if dir.exists() {
+        if fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
             restore_writable(dir);
         }
+        fs::remove_dir_all(dir)
     }
-    fs::remove_dir_all(dir)
+    #[cfg(not(unix))]
+    {
+        remove_tree(dir)
+    }
+}
+
+#[cfg(not(unix))]
+fn remove_tree(dir: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            remove_tree(&path)?;
+        } else if kind.is_symlink() {
+            // A directory link or junction is removed as a directory, a file link as a file.
+            fs::remove_dir(&path).or_else(|_| fs::remove_file(&path))?;
+        } else {
+            crate::core::unlink::remove_file(&path)?;
+        }
+    }
+    fs::remove_dir(dir)
 }

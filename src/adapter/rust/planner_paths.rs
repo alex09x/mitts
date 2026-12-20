@@ -52,7 +52,7 @@ pub(super) fn discover_path_dependencies(
     project_dir: &Path,
     root_toml: &CargoToml,
     workspace_manifests: &HashMap<String, (PathBuf, CargoToml)>,
-) -> Result<HashMap<String, Vec<(PathBuf, CargoToml)>>> {
+) -> Result<PathPackages> {
     let mut path_dependencies: HashMap<String, Vec<(PathBuf, CargoToml)>> = HashMap::new();
     let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
     let mut scan_deps = |base_dir: &Path,
@@ -111,18 +111,38 @@ pub(super) fn discover_path_dependencies(
             scan_deps(base, &t.dev_dependencies, &mut pending)?;
         }
     }
-    for table in sorted_values(&root_toml.patch) {
-        scan_deps(project_dir, table, &mut pending)?;
-    }
-    while let Some((dir, toml)) = pending.pop_front() {
-        scan_deps(&dir, &toml.dependencies, &mut pending)?;
-        scan_deps(&dir, &toml.build_dependencies, &mut pending)?;
-        for t in sorted_values(&toml.target) {
-            scan_deps(&dir, &t.dependencies, &mut pending)?;
-            scan_deps(&dir, &t.build_dependencies, &mut pending)?;
+    // What the members reach first: those packages can be members. `[patch]` path packages
+    // and what only they reach are path packages but never members, as in Cargo.
+    let mut member_reachable: HashSet<PathBuf> = HashSet::new();
+    for patches in [false, true] {
+        if patches {
+            for table in sorted_values(&root_toml.patch) {
+                scan_deps(project_dir, table, &mut pending)?;
+            }
+        }
+        while let Some((dir, toml)) = pending.pop_front() {
+            if !patches {
+                member_reachable.insert(dir.canonicalize().unwrap_or_else(|_| dir.clone()));
+            }
+            scan_deps(&dir, &toml.dependencies, &mut pending)?;
+            scan_deps(&dir, &toml.build_dependencies, &mut pending)?;
+            for t in sorted_values(&toml.target) {
+                scan_deps(&dir, &t.dependencies, &mut pending)?;
+                scan_deps(&dir, &t.build_dependencies, &mut pending)?;
+            }
         }
     }
-    Ok(path_dependencies)
+    Ok(PathPackages {
+        by_name: path_dependencies,
+        member_reachable,
+    })
+}
+
+/// Every path package of the project, and the canonical directories of those the workspace
+/// members reach without `[patch]`.
+pub(super) struct PathPackages {
+    pub by_name: HashMap<String, Vec<(PathBuf, CargoToml)>>,
+    pub member_reachable: HashSet<PathBuf>,
 }
 
 #[cfg(test)]

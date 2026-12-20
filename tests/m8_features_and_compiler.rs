@@ -172,6 +172,7 @@ fn test_m8_compiler_invocation_execution() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
 
     let empty_feats = Vec::new();

@@ -25,13 +25,50 @@ Cargo's do. Options every command takes: `--config`, `--color`, `-C DIR`, `-Z`,
 | `version`, `help` | | |
 
 Commands Mitts adds: `explain` (the plan and why each unit is or is not cached),
-`coverage` / `llvm-cov`, `gc` (prune the shared cache).
+`coverage` / `llvm-cov`, `gc` (prune the shared cache), `shim` (see below).
+
+## A `cargo` that runs Mitts
+
+`mitts shim` creates `cargo` (`cargo.exe` on Windows) in `$CARGO_HOME/mitts-shim`, or in
+`--dir DIR`. Put that directory ahead of Cargo on `PATH`, and scripts, editors and tools that
+run `cargo build`, `cargo test` or `cargo metadata` get Mitts without changes. On Linux and
+macOS the shim is a symbolic link to the `mitts` executable, so an upgrade takes effect at
+once; on Windows it is a hard link or a copy, so run `mitts shim` again after upgrading.
+
+`cargo --version`, `cargo -V`, `cargo -vV` and `cargo version` still answer from the real
+Cargo, because tools read them to learn the toolchain. The real Cargo is the first `cargo`
+on `PATH` that is not the shim, so the shim never starts itself. `MITTS_CARGO_SHIM=off`
+sends every command to the real Cargo. `mitts shim --remove` deletes the shim, and only
+when it is Mitts.
 
 External subcommands work as in Cargo: `mitts NAME ARGS` runs `cargo-NAME NAME ARGS` from
 `$CARGO_HOME/bin` or `PATH` (`mitts nextest run`, `mitts expand`), with `CARGO` set to Mitts,
 so a tool that calls `$CARGO` back goes through Mitts. An unknown name is Cargo's
 `no such command` error, with a suggestion for a typo. `mitts --list` prints the built-in
 commands, aliases and the `cargo-NAME` tools found.
+
+## `-Z build-std`
+
+On a nightly toolchain, `-Z build-std[=CRATES]` and `-Z build-std-features[=FEATURES]` build
+the standard library from the toolchain's `rust-src` component, as Cargo does: the same
+crates (`std` by default; `core,alloc` for `no_std`), the same features and the same rustc
+flags, with the project's profile. The standard library goes into the shared cache like any
+dependency, so a second project or worktree on the same toolchain, target and profile reuses
+it instead of compiling it again. `[unstable] build-std` and `build-std-features` in the
+Cargo configuration work too. Other `-Z` flags of Cargo are refused with an error naming the
+supported ones; rustc's `-Z` flags go through `RUSTFLAGS`.
+
+## Nightly profile settings
+
+The profile settings Cargo takes behind `cargo-features` work in `Cargo.toml` and in the
+Cargo configuration: `panic = "immediate-abort"`, `codegen-backend`, `rustflags` and
+`trim-paths` (with Cargo's remaps of the sysroot, registry, git and path sources and the
+target directory). Like the other settings, they apply to package overrides and
+`build-override` and are part of the cache key. Mitts does not ask for the
+`cargo-features` entry or the `-Z` flag that enables each one in Cargo, and accepts
+`-Z panic-immediate-abort`, `-Z codegen-backend`, `-Z profile-rustflags` and `-Z trim-paths`.
+rustc takes these flags on a nightly toolchain only. `panic = "immediate-abort"` also needs
+`-Z build-std`, so that the standard library is built with it.
 
 ## `rust-version`
 

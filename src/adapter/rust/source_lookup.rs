@@ -67,10 +67,17 @@ pub(crate) fn find_package_in_checkout(
     name: &str,
     version: &str,
 ) -> Option<PathBuf> {
+    search_checkout(commit_path, |m| manifest_matches_package(m, name, version))
+}
+
+pub(crate) fn search_checkout(
+    commit_path: &Path,
+    matches: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
     let mut queue = std::collections::VecDeque::from([commit_path.to_path_buf()]);
     while let Some(dir) = queue.pop_front() {
         let has_manifest = dir.join("Cargo.toml").is_file();
-        if has_manifest && manifest_matches_package(&dir.join("Cargo.toml"), name, version) {
+        if has_manifest && matches(&dir.join("Cargo.toml")) {
             return Some(dir);
         }
         let Ok(entries) = std::fs::read_dir(&dir) else {

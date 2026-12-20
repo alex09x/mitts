@@ -20,6 +20,8 @@ pub(crate) mod crate_types;
 pub(crate) mod diagnostics;
 pub(crate) mod incremental;
 pub(crate) mod linker;
+pub(crate) mod source_path;
+mod trim_paths;
 use std::process::Command;
 
 /// Prepares and configures the `Command` for a `RustcInvocation`.
@@ -109,7 +111,13 @@ pub(super) fn build_compiler_command_with_linker(
             inv.unit.src_path.clone()
         }
     };
-    cmd.arg(&actual_src);
+    let pkg_dir = inv.unit.manifest_path.parent().unwrap_or(Path::new("."));
+    let cwd = source_path::working_dir(inv, pkg_dir);
+    cmd.arg(source_path::rustc_input(
+        &actual_src,
+        &cwd,
+        inv.unit.is_workspace,
+    ));
     cmd.args(["--edition", edition]);
 
     let is_build_script = matches!(inv.unit.kind.as_str(), "custom-build" | "build-script");
@@ -204,6 +212,9 @@ pub(super) fn build_compiler_command_with_linker(
         .filter(|_| !inv.unit.for_host && !is_proc_macro && !is_test && inv.mode != BuildMode::Test)
     {
         cmd.args(["-C", &format!("panic={p}")]);
+        if p.as_str() == "immediate-abort" {
+            cmd.args(["-Z", "unstable-options"]);
+        }
     }
     if let Some(cgu) = profile.codegen_units {
         cmd.args(["-C", &format!("codegen-units={cgu}")]);
@@ -243,8 +254,14 @@ pub(super) fn build_compiler_command_with_linker(
         cmd.args(["-C", &format!("overflow-checks={v}")]);
     }
 
-    let pkg_dir = inv.unit.manifest_path.parent().unwrap_or(Path::new("."));
+    cmd.args(profile.unstable.rustc_args());
+
     fs::create_dir_all(inv.out_dir)?;
+    // Cargo's `trim-paths` remaps first: Mitts' own (staging and output directories, the
+    // workspace) come after and win where both match, so cached outputs stay portable.
+    if let Some(scope) = &profile.unstable.trim_paths {
+        trim_paths::append(&mut cmd, inv, scope, pkg_dir);
+    }
     append_path_remaps(inv, &clean_crate, &mut cmd, pkg_dir);
 
     // Toolchains before 1.80 reject `--check-cfg`; Cargo of that era did not pass it either.
@@ -319,6 +336,19 @@ pub(super) fn build_compiler_command_with_linker(
         let arg = format!("{}={}", dep_crate.replace('-', "_"), dep_path.display());
         cmd.args(["--extern", &arg]);
     }
+    // `-Z build-std` (Cargo): `noprelude` externs need `-Z unstable-options`; the library's
+    // own crates are built with `-Z force-unstable-if-unmarked` and `RUSTC_BOOTSTRAP=1`.
+    if inv
+        .extern_crates
+        .iter()
+        .any(|(name, _)| name.starts_with("noprelude:"))
+    {
+        cmd.args(["-Z", "unstable-options"]);
+    }
+    if inv.unit.is_std && !inv.unit.for_host {
+        cmd.args(["-Z", "force-unstable-if-unmarked"]);
+        cmd.env("RUSTC_BOOTSTRAP", "1");
+    }
     if let Some(deps) = inv.deps_dir {
         cmd.args([
             "-L",
@@ -333,19 +363,6 @@ pub(super) fn build_compiler_command_with_linker(
             cmd.args(["-L", &format!("dependency={}", meta_deps.display())]);
         }
     }
-    let cwd = if inv.unit.is_workspace {
-        find_workspace_root(&inv.unit.manifest_path)
-    } else if pkg_dir.is_dir() {
-        pkg_dir.to_path_buf()
-    } else {
-        inv.out_dir.to_path_buf()
-    };
-    let immutable_package = super::inputs::is_immutable_package_dir(pkg_dir, inv.unit.is_workspace);
-    let cwd = if immutable_package {
-        cwd
-    } else {
-        super::compiler_remap::coverage_working_dir(inv).unwrap_or(cwd)
-    };
     cmd.current_dir(&cwd);
     cmd.envs(super::unit_env::compute_unit_rustc_env_with_target(
         inv.unit,
@@ -410,6 +427,22 @@ pub(super) fn build_compiler_command_with_linker(
     if let Some(ref split) = profile_split {
         cmd.args(["-C", &format!("split-debuginfo={split}")]);
     }
+    // A library that also builds native types (`lib` + `cdylib`) gets the unit's crate
+    // identity, as under Cargo, and the key in its file names where Cargo puts it there.
+    let native_library =
+        !native_crate_types.is_empty() && !is_bin && !is_test && !is_proc_macro && !is_check_only;
+    let native_library_suffixed = native_library
+        && crate_types::suffixed(
+            &native_crate_types,
+            crate_types::is_path_package(inv.unit),
+            unit_triple,
+        );
+    if native_library && incremental_dir.is_none() {
+        cmd.args(["-C", &meta_arg]);
+        if native_library_suffixed {
+            cmd.args(["-C", &extra_fn_arg]);
+        }
+    }
     // The linker goes before RUSTFLAGS, as Cargo's `-C linker` does, so a `-C linker` in
     // RUSTFLAGS wins over `target.<triple>.linker`.
     let passed_rustflags = linker::apply(
@@ -431,14 +464,16 @@ pub(super) fn build_compiler_command_with_linker(
         .or_else(|| super::split_debuginfo::last_in(&target_rustflags))
         .or(profile_split);
     // Unpacked DWARF: the objects record where their `.dwo` files are. Point that at the
-    // deps directory they are placed in, as Cargo's paths do (the path is in the unit key).
-    if let (true, Some(target_dir)) = (
-        super::split_debuginfo::unpacked_dwarf(final_split.as_deref(), unit_triple),
-        inv.target_dir,
-    ) {
-        let deps = super::split_debuginfo::deps_dir(target_dir, inv.release);
-        if super::split_debuginfo::remappable(&deps) {
-            super::compiler_remap::append_aliases(&mut cmd, inv.out_dir, &deps.to_string_lossy());
+    // unit's directory in the shared cache, which no worktree owns (#321); the unit key
+    // names its root (`split_dwarf_dir`).
+    if super::split_debuginfo::unpacked_dwarf(final_split.as_deref(), unit_triple) {
+        let cache_root = inv
+            .cache_root
+            .map(Path::to_path_buf)
+            .unwrap_or_else(crate::core::cache_root::default_root);
+        let dir = super::split_dwarf_dir::unit_dir(&cache_root, inv.action_key);
+        if super::split_debuginfo::remappable(&dir) {
+            super::compiler_remap::append_aliases(&mut cmd, inv.out_dir, &dir.to_string_lossy());
         }
     }
     if incremental_dir.is_some() {
@@ -461,7 +496,7 @@ pub(super) fn build_compiler_command_with_linker(
             explicit_target.as_deref(),
         );
         cmd.args(["-C", &format!("metadata={stable}")]);
-        if keyed_output {
+        if keyed_output || native_library_suffixed {
             cmd.args(["-C", &format!("extra-filename=-{stable}")]);
         }
     }

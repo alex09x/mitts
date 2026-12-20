@@ -71,6 +71,7 @@ fn mitts(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         "CARGO_BUILD_RUSTC_WRAPPER",
         "CARGO_PROFILE_DEV_DEBUG",
         "CARGO_PROFILE_TEST_DEBUG",
+        "CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG",
         "RUST_BACKTRACE",
     ] {
         cmd.env_remove(name);
@@ -181,4 +182,54 @@ fn a_cargo_config_profile_turns_full_debug_info_back_on() {
     assert!(out.status.success(), "{log}");
     assert_eq!(debuginfo_of(&log, "app"), ["2"], "rebuilt with full: {log}");
     assert_eq!(debuginfo_of(&log, "helper"), ["2"], "{log}");
+}
+
+/// `CARGO_PROFILE_<NAME>_BUILD_OVERRIDE_<KEY>` sets the build override as Cargo reads it, and
+/// wins over the manifest's: a build dependency gets `debug = "limited"` from the environment.
+#[test]
+fn the_build_override_reads_the_environment() {
+    for (profile, env, expected) in [
+        ("", vec![], "0"),
+        (
+            "",
+            vec![("CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG", "limited")],
+            "1",
+        ),
+        (
+            "[profile.dev.build-override]\ndebug = false\n",
+            vec![("CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG", "limited")],
+            "1",
+        ),
+    ] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("proj");
+        write_file(
+            root.join("Cargo.toml"),
+            &format!(
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+                 [build-dependencies]\nhelper = {{ path = \"helper\" }}\n{profile}"
+            ),
+        );
+        write_file(root.join("src/lib.rs"), "pub fn answer() -> u32 { 42 }\n");
+        write_file(
+            root.join("build.rs"),
+            "fn main() { let _ = helper::answer(); }\n",
+        );
+        write_file(
+            root.join("helper/Cargo.toml"),
+            "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write_file(
+            root.join("helper/src/lib.rs"),
+            "pub fn answer() -> u32 { 42 }\n",
+        );
+        let out = mitts(&root, &["build", "-vv"], &env);
+        let log = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(out.status.success(), "{profile}{env:?}: {log}");
+        assert_eq!(
+            debuginfo_of(&log, "helper"),
+            [expected],
+            "{profile}{env:?}: {log}"
+        );
+    }
 }

@@ -185,6 +185,9 @@ pub struct NativeResolver {
     /// Versions the existing Cargo.lock pins, by `(source, name)`: kept whenever they still
     /// satisfy every requirement, as Cargo does when it updates a lock.
     pub(crate) preferred: Mutex<HashMap<(String, String), Vec<String>>>,
+    /// Commits the existing Cargo.lock pins for git dependencies, by unpinned lock source
+    /// (`git+<url>?branch=<b>`): used instead of asking the remote, as Cargo does (#330).
+    pub(crate) git_pins: Mutex<HashMap<String, String>>,
     /// `resolver.incompatible-rust-versions = "fallback"`: the Rust version new picks
     /// should support. `None`: any version (`allow`).
     pub(crate) rust_limit: Mutex<Option<(u64, u64, u64)>>,
@@ -213,6 +216,7 @@ impl NativeResolver {
             sources: Mutex::new(HashMap::new()),
             patches: Mutex::new(Default::default()),
             preferred: Mutex::new(HashMap::new()),
+            git_pins: Mutex::new(HashMap::new()),
             rust_limit: Mutex::new(None),
             rust_affected: Mutex::new(Vec::new()),
             rust_relaxed: Mutex::new(HashSet::new()),
@@ -229,6 +233,7 @@ impl NativeResolver {
             sources: Mutex::new(HashMap::new()),
             patches: Mutex::new(Default::default()),
             preferred: Mutex::new(HashMap::new()),
+            git_pins: Mutex::new(HashMap::new()),
             rust_limit: Mutex::new(None),
             rust_affected: Mutex::new(Vec::new()),
             rust_relaxed: Mutex::new(HashSet::new()),
@@ -249,6 +254,21 @@ impl NativeResolver {
             }
         }
         drop(preferred);
+        self
+    }
+
+    /// Keeps the commits `lock` pins for git dependencies: a build that resolves the graph
+    /// again (a feature needs a package the lock lacks, a manifest changed) uses them instead
+    /// of asking the remote for a branch or `HEAD`, as Cargo does (#330). Not for `update`,
+    /// which moves git sources on purpose.
+    pub fn keep_git_revisions(self, lock: &CargoLock) -> Self {
+        let mut git_pins = self.git_pins.lock().unwrap();
+        for source in lock.packages.iter().filter_map(|p| p.source.as_deref()) {
+            if let Some(git) = super::git_source::GitSource::parse(source) {
+                git_pins.insert(git.unpinned(), git.precise);
+            }
+        }
+        drop(git_pins);
         self
     }
 
@@ -361,7 +381,8 @@ impl NativeResolver {
         let mut git_resolver = super::git_resolve::GitResolver::for_cache_dir(
             self.cache_dir.as_deref(),
             config.clone(),
-        );
+        )
+        .with_pins(self.git_pins.lock().unwrap().clone());
         let mut git_out = super::git_resolve::GitResolution::default();
 
         if let Ok(toml) = CargoToml::from_file(manifest_path) {

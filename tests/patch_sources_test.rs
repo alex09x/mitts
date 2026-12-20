@@ -167,3 +167,52 @@ fn a_git_patch_is_pinned_to_its_commit_and_used_for_the_build() {
     let run = Command::new(app.join("target/debug/app")).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "from git");
 }
+
+/// notchling: `members = ["crates/*"]` and `[patch.crates-io] gpui = { path = "vendor/gpui" }`.
+/// The patched package lies inside the workspace root but is not a member: Cargo's
+/// `test --workspace` leaves its tests (and dev-dependencies) out, and Mitts made it a member.
+#[test]
+fn a_path_patch_inside_the_workspace_root_is_not_a_member() {
+    let temp = TempDir::new().unwrap();
+    let cargo_home = temp.path().join("cargo_home");
+    fs::create_dir_all(&cargo_home).unwrap();
+    let ws = temp.path().join("ws");
+    write_lib(
+        &ws.join("vendor/gpuiish"),
+        "gpuiish",
+        "1.0.0",
+        "pub fn v() -> u32 { 5 }\n",
+    );
+    // A test of the patched package that does not compile: built only if it is a member.
+    fs::create_dir_all(ws.join("vendor/gpuiish/tests")).unwrap();
+    fs::write(
+        ws.join("vendor/gpuiish/tests/not_a_member.rs"),
+        "compile_error!(\"a [patch] package is not a workspace member\");\n",
+    )
+    .unwrap();
+    fs::write(
+        ws.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n\n\
+         [patch.crates-io]\ngpuiish = { path = \"vendor/gpuiish\" }\n",
+    )
+    .unwrap();
+    let app = ws.join("crates/app");
+    fs::create_dir_all(app.join("src")).unwrap();
+    fs::write(
+        app.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [dependencies]\ngpuiish = \"1\"\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("src/main.rs"),
+        "fn main() { println!(\"{}\", gpuiish::v()); }\n\
+         #[test]\nfn uses_the_patch() { assert_eq!(gpuiish::v(), 5); }\n",
+    )
+    .unwrap();
+    let cache = temp.path().join("cache");
+
+    let (ok, text) = mitts(&["test", "--workspace"], &ws, &cache, &cargo_home);
+    assert!(ok, "test --workspace builds the members only:\n{text}");
+    assert!(text.contains("uses_the_patch"), "{text}");
+}

@@ -5,7 +5,7 @@
 # Project: https://github.com/alex09x/mitts
 # SPDX-License-Identifier: MIT OR Apache-2.0
 name: Save Mitts cache
-description: Prune the Mitts store, then save it to the GitHub Actions cache. Run it after the setup action, with if always() when partial caches help.
+description: Prune the Mitts store, then save it to the GitHub Actions cache from the default or a protected branch; pull requests only restore. Run it after the setup action, with if always() when partial caches help.
 author: Alexander Panasenko
 branding:
   icon: package
@@ -16,12 +16,48 @@ inputs:
     description: Prune the store to at most this many bytes before saving, oldest objects first.
     required: false
     default: '2147483648'
+  save-on-pull-request:
+    description: Also save from pull requests of this repository. Pull requests from forks never save. By default only pushes to the default branch or to a protected branch save, and pull requests only restore.
+    required: false
+    default: 'false'
 
 runs:
   using: composite
   steps:
+    # Who may write the cache: a push (or a manual, scheduled or other non-PR run) on the
+    # default branch or a protected branch. A pull request only restores, so it cannot
+    # plant entries that later runs on main would read, and its caches do not push main's
+    # out of the repository's 10 GB budget.
+    - id: policy
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        REF_PROTECTED: ${{ github.ref_protected }}
+        DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+        SAVE_ON_PR: ${{ inputs.save-on-pull-request }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        case "$EVENT" in
+          pull_request|pull_request_target|merge_group)
+            if [ "$EVENT" = pull_request ] && [ "$SAVE_ON_PR" = true ] && [ "$HEAD_REPO" = "$REPO" ]; then
+              save=true
+            else
+              save=false; why="a $EVENT run only restores the cache"
+            fi ;;
+          *)
+            if [ "$REF_PROTECTED" = true ] || [ "$REF" = "$DEFAULT_REF" ]; then
+              save=true
+            else
+              save=false; why="$REF is neither the default branch nor protected"
+            fi ;;
+        esac
+        [ "$save" = true ] || echo "Mitts cache not saved: $why."
+        printf 'save=%s\n' "$save" >> "$GITHUB_OUTPUT"
     - id: prune
-      if: env.SETUP_MITTS_CACHE == 'true' && env.SETUP_MITTS_CACHE_HIT != 'true'
+      if: steps.policy.outputs.save == 'true' && env.SETUP_MITTS_CACHE == 'true' && env.SETUP_MITTS_CACHE_HIT != 'true'
       shell: bash
       env:
         MAX_BYTES: ${{ inputs.max-bytes }}
@@ -34,7 +70,7 @@ runs:
         case "$MAX_BYTES" in ''|*[!0-9]*) echo 'max-bytes must be a whole number' >&2; exit 2 ;; esac
         # Prune before upload so the saved cache stays bounded and free of stale entries.
         mitts gc --cache-dir "$MITTS_CACHE_DIR" --max-bytes "$MAX_BYTES"
-    - if: env.SETUP_MITTS_CACHE == 'true' && env.SETUP_MITTS_CACHE_HIT != 'true'
+    - if: steps.policy.outputs.save == 'true' && env.SETUP_MITTS_CACHE == 'true' && env.SETUP_MITTS_CACHE_HIT != 'true'
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ env.MITTS_CACHE_DIR }}

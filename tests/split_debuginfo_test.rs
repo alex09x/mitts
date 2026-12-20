@@ -247,16 +247,98 @@ fn unpacked_split_debuginfo_matches_cargo_and_survives_a_cache_hit() {
         "a cache hit restores the same debug-info files"
     );
     if !cfg!(target_os = "macos") {
-        // The objects name their `.dwo` files where they are, as with Cargo.
-        let deps = cold.dir.join("debug/deps");
+        // The objects name their `.dwo` files in the shared cache, which no target owns
+        // (#321); the files are in `deps` too, where Cargo has them.
+        let dwarf =
+            std::path::absolute(cold.dir.parent().unwrap().join("cache/split-dwarf")).unwrap();
         for built in [&cold, &warm] {
             assert!(
-                contains(&built.binary, deps.to_string_lossy().as_bytes()),
-                "the executable names the .dwo files under {deps:?}"
+                contains(&built.binary, dwarf.to_string_lossy().as_bytes()),
+                "the executable names the .dwo files under {dwarf:?}"
             );
+            assert!(!contains(
+                &built.binary,
+                cold.dir.join("debug/deps").to_string_lossy().as_bytes()
+            ));
             assert!(!contains(&built.binary, b"/mitts/out/app/app."));
         }
+        let in_cache: usize = fs::read_dir(&dwarf)
+            .unwrap()
+            .flatten()
+            .map(|unit| files_with_ext(&unit.path(), "dwo").len())
+            .sum();
+        assert_eq!(in_cache, cold.files.len());
     }
+}
+
+/// Two worktrees of one project on one cache (#321): the second reuses every unit, and a
+/// debugger on its executable still reads the library's debug info after the first
+/// worktree is gone; a GC that drops the objects takes the directories with them.
+#[test]
+fn unpacked_dwarf_units_are_shared_by_worktrees_and_outlive_the_first() {
+    if cfg!(target_os = "macos") || !supported().iter().any(|v| v == "unpacked") {
+        return;
+    }
+    let temp = TempDir::new().unwrap();
+    let cache = temp.path().join("cache");
+    let (first, second) = (temp.path().join("wt1"), temp.path().join("wt2"));
+    for wt in [&first, &second] {
+        project(wt, Some("unpacked"));
+    }
+    let out = mitts(&first, &cache, &first.join("target"), &["build"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = mitts(&second, &cache, &second.join("target"), &["build", "-v"]);
+    let log = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{log}");
+    assert!(
+        log.contains("compiled=0 cached=2"),
+        "the second worktree reuses both units: {log}"
+    );
+    fs::remove_dir_all(&first).unwrap();
+
+    // gdb loads every `.dwo` the executable names: none missing with the first worktree
+    // gone, and (the control) all of them missing once the cache directory is moved away.
+    let app = second.join("target/debug/app");
+    let dwarf = cache.join("split-dwarf");
+    let gdb_warnings = || {
+        Command::new("gdb")
+            .args(["-batch", "-nx", "-ex", "break app::main", "-ex", "run"])
+            .arg(&app)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stderr).to_string())
+    };
+    if let Some(warnings) = gdb_warnings() {
+        assert!(!warnings.contains("Could not find DWO"), "{warnings}");
+        let moved = cache.join("split-dwarf.moved");
+        fs::rename(&dwarf, &moved).unwrap();
+        let control = gdb_warnings().unwrap_or_default();
+        fs::rename(&moved, &dwarf).unwrap();
+        assert!(control.contains("Could not find DWO"), "{control}");
+        assert!(control.contains(&*dwarf.to_string_lossy()), "{control}");
+    }
+
+    assert!(fs::read_dir(&dwarf).unwrap().count() > 0);
+    let out = Command::new(env!("CARGO_BIN_EXE_mitts"))
+        .args(["gc", "--max-age-secs", "0", "--cache-dir"])
+        .arg(&cache)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_dir(&dwarf).map(|d| d.count()).unwrap_or(0),
+        0,
+        "the GC removed the objects and their split-DWARF directories"
+    );
 }
 
 #[test]

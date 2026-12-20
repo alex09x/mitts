@@ -36,6 +36,7 @@ holds its `.cargo` directory.
 | `doc.browser` | `CARGO_DOC_BROWSER` | Program for `mitts doc --open`; else `BROWSER`, else the system opener. |
 | `install.root` | `CARGO_INSTALL_ROOT` | Where `mitts install` puts `bin/`; `--root` wins. |
 | `cargo-new.vcs` | `CARGO_CARGO_NEW_VCS` | Default `--vcs` of `mitts new` / `init` (`git`, `hg`, `pijul`, `fossil` or `none`). |
+| `unstable.build-std`, `unstable.build-std-features` | | Nightly toolchains only, as in Cargo; see [`-Z build-std`](cargo-commands.md#-z-build-std). |
 | `resolver.incompatible-rust-versions` | `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS` | `fallback`: a new lock entry prefers the highest version whose `rust-version` the workspace's lowest `rust-version` (else the rustc in use) supports; `allow`: the highest version. Default `fallback` with resolver "3" (edition 2024), else `allow`. `--ignore-rust-version` means `allow`. |
 
 ## Debug info: line tables by default
@@ -64,6 +65,17 @@ debug = true
 
 For a single run: `CARGO_PROFILE_DEV_DEBUG=true mitts build`. `release` and `bench` are
 unchanged (no debug info unless set).
+
+### `split-debuginfo = "unpacked"` on Linux
+
+With unpacked split debug info, each object records the absolute path of its `.dwo` file.
+Mitts points that path at `<cache>/split-dwarf/<unit>/` in the shared cache instead of the
+target directory, so a second worktree or checkout of the same code reuses these units, and
+a debugger still finds the `.dwo` files after the first worktree is deleted. The files are
+also placed in `<profile>/deps`, where Cargo puts them. `mitts clean` leaves the cache
+directory alone; `mitts gc` removes a unit's directory together with its objects, and a
+binary built from such a unit then loses only its debug info. `packed` and macOS work as
+before.
 
 ## Accepted and ignored
 

@@ -177,6 +177,7 @@ fn test_5a_build_target_in_config_passes_target_to_rustc() {
         src_path: src_path.clone(),
         workspace_root: Some(dir.path().to_path_buf()),
         lto_bitcode_only: false,
+        is_std: false,
         for_host: false,
         ..Default::default()
     };

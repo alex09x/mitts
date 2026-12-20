@@ -399,7 +399,9 @@ impl CargoLock {
         // rewrote `version = 4` as 3).
         let mut resolver = super::resolver::NativeResolver::for_cache_dir(cache_dir)?;
         if let Some(previous) = &previous {
-            resolver = resolver.prefer_locked(previous);
+            resolver = resolver
+                .prefer_locked(previous)
+                .keep_git_revisions(previous);
         }
         let mut lock = resolver.resolve_manifest(manifest_path, offline)?;
         if let Some(previous) = &previous {

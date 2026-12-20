@@ -270,6 +270,7 @@ fn test_ambiguous_dep_spec_fails_closed_across_selection_features_and_deps() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
+        is_std: false,
     };
     let mut units = vec![
         make_unit("app@0.1.0", "app", "0.1.0", true),

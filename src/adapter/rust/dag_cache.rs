@@ -275,6 +275,11 @@ pub(super) fn restore(
             &debuginfo_outputs,
             &super::split_debuginfo::deps_dir(ctx.target_dir, ctx.opt.release),
             dest_bin.as_deref(),
+            // `.dwo` files only come from unpacked DWARF, whose objects name this directory.
+            Some(&super::split_dwarf_dir::unit_dir(
+                &crate::core::cache_root::from_cas_root(ctx.cas.root()),
+                action_key,
+            )),
         ) {
             return refuse("split debug info (.pdb/.dwp/.dSYM) could not be restored");
         }

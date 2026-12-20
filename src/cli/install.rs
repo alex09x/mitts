@@ -709,8 +709,17 @@ fn install_one(args: &InstallArgs, root: &Path, spec: &str) -> Result<()> {
             );
         }
     }
-    let suffix = if args
-        .target
+    // The triple the build compiles for: `--target`, else `CARGO_BUILD_TARGET` or
+    // `build.target` from the Cargo configuration, read as the child build reads it (from
+    // this directory). Any of them puts the executable in `<target-dir>/<triple>/`, even
+    // when the triple is the host's, as under Cargo (#328).
+    let target = args.target.clone().or_else(|| {
+        crate::adapter::rust::key_flags::resolve_explicit_target_from_args_and_dir(
+            &[],
+            Path::new("."),
+        )
+    });
+    let suffix = if target
         .as_deref()
         .map_or(cfg!(windows), |t| t.contains("windows"))
     {
@@ -812,7 +821,7 @@ fn install_one(args: &InstallArgs, root: &Path, spec: &str) -> Result<()> {
         other => other.to_string(),
     };
     let mut out_dir = build_root.clone();
-    if let Some(t) = &args.target {
+    if let Some(t) = &target {
         out_dir = out_dir.join(t);
     }
     out_dir = out_dir.join(profile_dir);
