@@ -196,12 +196,6 @@ pub fn resolve_unit_profile_for(
         top_tbl.as_ref(),
     );
 
-    let lookup_unit_val = |key: &str| -> Option<&toml::Value> {
-        pkg_tbl
-            .and_then(|t| t.get(key))
-            .or_else(|| wild_tbl.and_then(|t| t.get(key)))
-            .or_else(|| bo_tbl.and_then(|t| t.get(key)))
-    };
     // `CARGO_PROFILE_<NAME>_<KEY>`, the selected profile first, then each one it inherits.
     let profile_env = |env_suffix: &str| -> Option<String> {
         chain.iter().rev().find_map(|name| {
@@ -209,15 +203,30 @@ pub fn resolve_unit_profile_for(
             read_env_non_empty(&format!("CARGO_PROFILE_{upper}_{env_suffix}"))
         })
     };
+    let parse_env = |s: String| s.parse::<toml::Value>().unwrap_or(toml::Value::String(s));
 
+    // Package overrides first, then the build override: its environment form
+    // (`CARGO_PROFILE_<NAME>_BUILD_OVERRIDE_<KEY>`) is configuration, which wins over the
+    // manifest's, as in Cargo.
     let resolve_overridable =
         |key: &str, env_suffix: &str, inherit_top_for_host: bool| -> Option<toml::Value> {
-            if let Some(v) = lookup_unit_val(key) {
+            let package = pkg_tbl
+                .and_then(|t| t.get(key))
+                .or_else(|| wild_tbl.and_then(|t| t.get(key)));
+            if let Some(v) = package {
+                return Some(v.clone());
+            }
+            if for_host {
+                if let Some(s) = profile_env(&format!("BUILD_OVERRIDE_{env_suffix}")) {
+                    return Some(parse_env(s));
+                }
+            }
+            if let Some(v) = bo_tbl.and_then(|t| t.get(key)) {
                 return Some(v.clone());
             }
             if !for_host || inherit_top_for_host {
                 if let Some(s) = profile_env(env_suffix) {
-                    return Some(s.parse::<toml::Value>().unwrap_or(toml::Value::String(s)));
+                    return Some(parse_env(s));
                 }
                 if let Some(v) = top_tbl.and_then(|t| t.get(key)) {
                     return Some(v.clone());
