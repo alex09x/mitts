@@ -51,19 +51,42 @@ pub(super) fn save(path: &Path, state: &State) -> Result<()> {
     let mut files = Vec::new();
     let mut ids = HashMap::new();
     let mut refs = Vec::new();
+    // Most edges survive an incremental build unchanged. Translate each
+    // old ID once, even if thousands of edges use the same path and hash.
+    // Only keep live pairs; dropped headers must not accumulate forever.
+    let mut translation = None;
+    let mut intern = |pair| -> Result<u32> {
+        if let Some(&id) = ids.get(pair) {
+            return Ok(id);
+        }
+        let id = u32::try_from(files.len())?;
+        files.push(pair);
+        ids.insert(pair, id);
+        Ok(id)
+    };
     for (name, r) in &state.edges {
         let count = u32::try_from(r.discovered.len())?;
-        for pair in r.discovered.iter() {
-            let id = match ids.get(pair) {
-                Some(&id) => id,
-                None => {
-                    let id = u32::try_from(files.len())?;
-                    files.push(pair);
-                    ids.insert(pair, id);
-                    id
-                }
-            };
-            refs.push(id);
+        if let Some((table, indices)) = r.discovered.indexed() {
+            let (origin, map) =
+                translation.get_or_insert_with(|| (table, vec![None; table.files.len()]));
+            for old in indices {
+                let id = if std::ptr::eq(*origin, table) {
+                    if let Some(id) = map[old] {
+                        id
+                    } else {
+                        let id = intern(&table.files[old])?;
+                        map[old] = Some(id);
+                        id
+                    }
+                } else {
+                    intern(&table.files[old])?
+                };
+                refs.push(id);
+            }
+        } else {
+            for pair in r.discovered.iter() {
+                refs.push(intern(pair)?);
+            }
         }
         edges.push(Record {
             name,
@@ -153,6 +176,44 @@ mod tests {
             binary::write(&path, binary::STATE, LIMIT, &graph, &ids).unwrap();
             assert!(load(&path).is_none());
         }
+    }
+
+    #[test]
+    fn rewrite_reindexes_live_pairs_from_different_snapshots_and_fresh_edges() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let add = |state: &mut State, name: &str, hash: &str| {
+            state.edges.insert(
+                name.into(),
+                EdgeRecord {
+                    discovered: vec![("common.h".into(), hash.into())].into(),
+                    ..Default::default()
+                },
+            );
+        };
+        let mut first = State::default();
+        add(&mut first, "one", "v1");
+        add(&mut first, "removed", "stale-hash");
+        first.save(root).unwrap();
+        let mut old = State::load(root);
+        let mut second = State::default();
+        add(&mut second, "two", "v2");
+        second.save(root).unwrap();
+        let mut combined = State::load(root);
+        combined
+            .edges
+            .insert("one".into(), old.edges.remove("one").unwrap());
+        add(&mut combined, "three", "v1");
+        combined.save(root).unwrap();
+        let loaded = State::load(root);
+        for (name, expected) in [("one", "v1"), ("two", "v2"), ("three", "v1")] {
+            assert_eq!(
+                loaded.edges[name].discovered.iter().next().unwrap().1,
+                expected
+            );
+        }
+        let deps = &loaded.edges["one"].discovered;
+        assert_eq!(deps.indexed().unwrap().0.files.len(), 2);
     }
 
     #[test]

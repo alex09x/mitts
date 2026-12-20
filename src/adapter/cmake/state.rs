@@ -111,6 +111,7 @@ impl State {
         if self.legacy() {
             // Retire only a successfully decoded legacy graph, after rename.
             let _ = std::fs::remove_file(file.with_extension("json"));
+            let _ = std::fs::remove_file(file.with_file_name("cmake-noop.json"));
         }
         self.schema = SCHEMA;
         Ok(())

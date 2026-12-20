@@ -87,6 +87,15 @@ impl Dependencies {
         self.len() == 0
     }
 
+    pub(super) fn indexed(&self) -> Option<(&Table, impl Iterator<Item = usize> + '_)> {
+        let r = self.range.as_ref()?;
+        let width = r.table.width();
+        Some((
+            &r.table,
+            (0..r.count).map(move |i| r.table.id(r.start + i * width)),
+        ))
+    }
+
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Pair> {
         (0..self.len()).map(|i| match &self.range {
             Some(r) => {

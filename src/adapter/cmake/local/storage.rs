@@ -21,3 +21,27 @@ pub(super) fn write(build: &Path, snapshot: &Snapshot) -> Option<()> {
     let stamp = Stamp::of(&state::path(build))?;
     binary::write(&file, binary::PLAN, LIMIT, &(stamp, snapshot), &[]).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mapped_plan_includes_optional_generator_and_requires_matching_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = dir.path();
+        state::State::default().save(build).unwrap();
+        let plan = Snapshot {
+            generator: Some(state::EdgeRecord {
+                command: "configure".into(),
+                discovered: vec![("input".into(), "".into())].into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        write(build, &plan).unwrap();
+        assert_eq!(load(build).unwrap().generator, plan.generator);
+        state::State::default().save(build).unwrap();
+        assert!(load(build).is_none());
+    }
+}
