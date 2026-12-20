@@ -13,14 +13,16 @@
 
 use super::cache::{self, Store};
 use super::classify::{self, Cacheable, Kind};
+use super::freshness;
 use super::hasher::Hasher;
 use super::ninja::{Edge, Manifest};
 use super::state::{output_stamps, outputs_intact, EdgeRecord};
-use super::{depfile, freshness};
 use crate::core::hash::Sha256;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::process::{Command, Stdio};
+
+mod command;
+use command::{read_depfile, run};
 
 /// What happened to an edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,13 +194,8 @@ fn cached_edge(
         }
     }
     let matching = previous.filter(|r| r.command == command);
-    // Without --portable every key the probe could find sits under this base.
-    // An edge never built with this base anywhere cannot hit: it compiles at
-    // once and preprocesses alongside, only to store the result by its text.
-    // A previous build of this output, even with other include options, can
-    // have stored the same text.
-    // With --portable, another checkout that built this command traced it and
-    // left a search manifest under its index; without one nothing can hit.
+    // Probe before compiling when an earlier build or a portable search
+    // could supply the object. On a cold miss the probe can run alongside.
     let manifest = |key: &str| {
         shared
             .store
@@ -278,10 +275,15 @@ fn cached_edge(
     }
     let started = std::time::Instant::now();
     let (ok, log, probe) = if alongside {
+        let before = freshness::nanos(std::time::SystemTime::now());
         std::thread::scope(|scope| {
             let early = scope.spawn(|| super::preprocess::probe(edge, shared, None));
             let (ok, log) = run(shared, edge);
-            (ok, log, early.join().ok().flatten())
+            let mut probe = early.join().ok().flatten();
+            if let Some(p) = &mut probe {
+                p.started = p.started.min(before);
+            }
+            (ok, log, probe)
         })
     } else {
         let (ok, log) = run(shared, edge);
@@ -303,23 +305,25 @@ fn cached_edge(
     let Some((key, hashed)) = keyed else {
         return done(Outcome::Ran, None, log);
     };
-    // Portable compiles never consult the header-hash manifest: a depfile
-    // cannot show a new shadowing header. Their text key, which needs the
-    // traced probe, still lets this checkout reuse objects it cannot share.
+    let mut preprocessed = None;
     if let Some(store) = shared.store {
         match cache::publish(store, edge, base, &key, &hashed, &log, dir) {
             Ok(entry) => {
                 if let (Some(probe), Some(bases)) = (&probe, bases()) {
-                    super::textkey::publish(store, &entry, &bases, probe, dir, shared.hasher);
+                    let indexed =
+                        super::textkey::publish(store, &entry, &bases, probe, dir, &hashed);
+                    preprocessed = indexed.filter(|_| portable.is_none() && log.is_empty());
                 }
             }
             Err(error) => eprintln!("warning: not cached: {error:#}"),
         }
     }
-    let mut preprocessed = probe
-        .as_ref()
-        .filter(|p| log.is_empty() || p.portable.is_some())
-        .and_then(|p| super::preprocess::clock::remember(shared, edge, p, &log, &hashed));
+    let mut preprocessed = preprocessed.or_else(|| {
+        probe
+            .as_ref()
+            .filter(|p| log.is_empty() || p.portable.is_some())
+            .and_then(|p| super::preprocess::clock::remember(shared, edge, p, &log, &hashed))
+    });
     if let Some(proof) = &mut preprocessed {
         proof.diagnostics = !log.is_empty();
     }
@@ -391,86 +395,4 @@ fn done(outcome: Outcome, record: Option<EdgeRecord>, log: String) -> Done {
         log,
         uncached: None,
     }
-}
-
-fn read_depfile(dir: &Path, edge: &Edge) -> Result<Vec<String>, String> {
-    if edge.depfile.is_empty() {
-        return Ok(Vec::new());
-    }
-    let file = dir.join(&edge.depfile);
-    let text = std::fs::read_to_string(&file)
-        .map_err(|e| format!("depfile {} not readable: {e}", file.display()))?;
-    let found = depfile::prerequisites(&text).map_err(|e| format!("{e:#}"))?;
-    Ok(found
-        .into_iter()
-        .map(|p| super::ninja::canonicalize(&p))
-        .collect())
-}
-
-/// Runs the command in the build directory with stderr merged into stdout, as Ninja does.
-fn run(shared: &Shared<'_>, edge: &Edge) -> (bool, String) {
-    let dir = shared.build_dir;
-    let mut command = Command::new("/bin/sh");
-    command.current_dir(dir).stdin(Stdio::null());
-    let kind = classify::edge_kind(edge);
-    if let Some(linker) = shared.linker.filter(|_| kind == Kind::Link) {
-        if let Err(error) = linker.configure(&mut command) {
-            return (false, format!("{error}\n"));
-        }
-    }
-    // A compile, archive or link output may be a link to a read-only store object after a
-    // restore: the tool must write a new file, never into the store.
-    let replace = kind != Kind::Other;
-    for output in &edge.outputs {
-        let path = dir.join(output);
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if replace && path.is_file() {
-            shared.hasher.forget(&path);
-            let _ = std::fs::remove_file(&path);
-        }
-    }
-    if !edge.depfile.is_empty() {
-        let _ = std::fs::remove_file(dir.join(&edge.depfile));
-    }
-    if !edge.rspfile.is_empty() {
-        if let Err(e) = std::fs::write(dir.join(&edge.rspfile), &edge.rspfile_content) {
-            return (false, format!("failed to write {}: {e}\n", edge.rspfile));
-        }
-    }
-    let console = edge.pool == "console";
-    if console || shared.console {
-        command.arg("-c").arg(&edge.command);
-        let status = command.status();
-        let ok = status.as_ref().is_ok_and(|s| s.success());
-        return (ok, failure(edge, ok, String::new(), status.err()));
-    }
-    command
-        .arg("-c")
-        .arg(format!("exec 2>&1\n{}", edge.command));
-    let output = command.output();
-    let (ok, text) = match &output {
-        Ok(out) => (
-            out.status.success(),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-        ),
-        Err(_) => (false, String::new()),
-    };
-    if ok && !edge.rspfile.is_empty() {
-        let _ = std::fs::remove_file(dir.join(&edge.rspfile));
-    }
-    (ok, failure(edge, ok, text, output.err()))
-}
-
-fn failure(edge: &Edge, ok: bool, text: String, error: Option<std::io::Error>) -> String {
-    if ok {
-        return text;
-    }
-    let mut report = format!("FAILED: {}\n{}\n", edge.outputs.join(" "), edge.command);
-    if let Some(error) = error {
-        report.push_str(&format!("could not start /bin/sh: {error}\n"));
-    }
-    report.push_str(&text);
-    report
 }

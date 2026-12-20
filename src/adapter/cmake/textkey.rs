@@ -14,10 +14,9 @@
 //! preprocessing.
 
 use super::cache::{self, Store};
-use super::hasher::Hasher;
 use super::job::Shared;
 use super::ninja::Edge;
-use super::preprocess::Probe;
+use super::preprocess::{Probe, Proof};
 use super::state::{output_stamps, EdgeRecord};
 use crate::core::action_cache::ActionCacheEntry;
 use crate::core::hash::Sha256;
@@ -96,26 +95,29 @@ pub(super) fn restore(
     })
 }
 
-/// After a compile, store its result under the text key too, provided no file
-/// the probe read changed since the probe started (the compile ran later).
+/// Use the real compile's already hashed inputs. Concurrent preprocessing
+/// must have seen exactly that set, unchanged since both commands started.
 pub(super) fn publish(
     store: &Store,
     entry: &ActionCacheEntry,
     bases: &Bases<'_>,
     probe: &Probe,
     dir: &Path,
-    hasher: &Hasher,
-) {
-    let Some(text) = key(bases, probe) else {
-        return;
-    };
-    let Some((_, hashed)) = cache::result_key(bases.full, &probe.paths, dir, hasher) else {
-        return;
-    };
-    if !probe.stable(dir, &hashed) {
-        return;
+    inputs: &[(String, String)],
+) -> Option<Proof> {
+    let text = key(bases, probe)?;
+    if !probe.stable(dir, inputs) {
+        return None;
     }
+    // cache::publish records the primary output first, before the depfile.
+    let object = entry.outputs.first()?.cas_hash.clone();
     let mut alias = entry.clone();
     alias.action_key = text;
     let _ = store.ac.put(&alias);
+    Some(Proof {
+        text: probe.text.clone(),
+        object,
+        diagnostics: !entry.stdout.is_empty(),
+        local_clock: None,
+    })
 }
