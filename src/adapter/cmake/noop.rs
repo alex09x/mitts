@@ -94,7 +94,8 @@ fn context(build: &Path, options: &CmakeBuildOptions) -> String {
         toolchain::environment(),
         (
             std::env::var_os("MITTS_CMAKE_SOURCE_ROOT"),
-            std::env::var_os("MITTS_CMAKE_TRACE")
+            std::env::var_os("MITTS_CMAKE_TRACE"),
+            super::remote::destination()
         ),
     );
     Sha256::digest(text.as_bytes())

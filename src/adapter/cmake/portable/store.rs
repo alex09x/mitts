@@ -58,12 +58,15 @@ pub fn publish(
         target_scopes: Vec::new(),
     };
     store.ac.put(&entry).ok()?;
+    super::super::remote::publish(shared, edge, &entry, true);
     super::super::direct::record(shared, edge, probe, inputs, &entry.action_key);
     if log.is_empty() {
         if let Some(alias) = generated::key(shared, edge, probe, inputs) {
             let mut entry = entry;
             entry.action_key = alias;
-            let _ = store.ac.put(&entry);
+            if store.ac.put(&entry).is_ok() {
+                super::super::remote::publish(shared, edge, &entry, true);
+            }
         }
     }
     Some(proof)
@@ -93,11 +96,11 @@ pub fn restore(
     if !probe.stable(dir, &discovered) {
         return None;
     }
-    let (mut entry, expected) = match store.ac.get(&portable).ok()? {
+    let (mut entry, expected) = match super::super::remote::get(shared, edge, &portable, true) {
         Some(entry) => (entry, portable.clone()),
         None if fresh => {
             let id = generated::key(shared, edge, probe, &discovered)?;
-            (store.ac.get(&id).ok()??, id)
+            (super::super::remote::get(shared, edge, &id, true)?, id)
         }
         None => return None,
     };
@@ -136,7 +139,9 @@ pub fn restore(
     };
     if expected != portable {
         entry.action_key = portable;
-        let _ = store.ac.put(&entry);
+        if store.ac.put(&entry).is_ok() {
+            super::super::remote::publish(shared, edge, &entry, true);
+        }
     }
     let record = EdgeRecord {
         command: command_digest(edge),

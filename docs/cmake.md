@@ -25,9 +25,11 @@ cache hits and reverts work immediately.
 The first edit can require recompilation even if the change only affects
 an unused macro. On that miss Mitts indexes the new preprocessed code.
 Later edits can reuse it. Smaller builds and `--portable` builds start
-indexing on the first compile. Use `-v` to see when indexing is deferred.
+indexing on the first compile. S3 readers check the compiler inputs before
+compiling to find remote results. Use `-v` to see when indexing is deferred.
 
 The optional `--single-pass` override skips text indexing even on edits.
+With S3 reads enabled, a local miss can still need a dependency scan.
 Mitts never restores objects by preprocessed text when source columns can
 affect the result through `std::source_location`.
 
@@ -74,7 +76,7 @@ at the same path, switching branches or reverting a change can reuse the cache.
 
 ## Reuse objects in another checkout
 
-Enable `--portable` in both checkouts and use the same local cache directory.
+Enable `--portable` in both checkouts and share a local cache or an S3 prefix.
 This changes the paths visible through `__FILE__` for eligible compiles.
 
 ```sh
@@ -86,12 +88,50 @@ Mitts uses GCC's `-ffile-prefix-map` to map source and build paths to
 `/mitts/src/` and `/mitts/build/`. It checks the compiler, flags, preprocessed
 text and dependency contents in the receiving checkout, verifies the object
 digest and writes a local depfile. The log labels these hits `portable`.
-Archives and links keep their directory-specific keys.
+An archive can travel if all its inputs and names are relative and its
+command contains no checkout paths. Links keep their directory-specific keys.
 
 Start with native system GCC or G++ on Linux and an out-of-source build.
 The restrictions below for preprocessing also apply here. Unsupported
 commands and objects containing checkout paths can prevent reuse.
-This mode does not upload project objects to S3.
+
+## Share the CMake cache through S3
+
+Use [the S3 settings](s3-cache.md) for the bucket, region, prefix, endpoint
+and credentials. The default is off. On a trusted builder, run
+
+```sh
+MITTS_S3_MODE=write-only mitts cmake build --portable -v
+```
+
+On another machine with a matching toolchain and read access, run
+
+```sh
+MITTS_S3_MODE=read-only mitts cmake build --portable -v
+```
+
+Use `read-write` for both roles. `--no-cache` bypasses S3. A writer sends
+the outputs it stores for C and C++ compiles, archives and links, including
+objects, depfiles, static and shared libraries, and executables. Enabling
+writes on a warm build also publishes existing results for selected targets.
+Mitts never scans unrelated projects for uploads. The build graph, local
+file stamps and compiler search observations stay on the machine.
+
+The reader computes its own action key. On a local miss it may ask the
+compiler for a dependency list even with `--single-pass`. A portable hit
+uses the receiving checkout's dependencies. An exact hit requires matching
+paths. A new directory can therefore reuse objects and still need a link.
+The verbose summary counts action records, including alternative keys for
+identical outputs.
+
+Only share a private prefix with trusted producers and consumers. Binaries,
+depfiles and diagnostics can contain project paths or other private data.
+Anyone with write access can supply executable code. The client checks
+the action key, output layout, lengths and SHA-256 digests before making
+the local action available. Missing or invalid objects and network errors
+fall back to a local build.
+
+### Source roots
 
 For a repository with several CMake projects, set `MITTS_CMAKE_SOURCE_ROOT`
 to the absolute path of the checkout. For example, LLVM configures from

@@ -23,6 +23,7 @@ use std::path::Path;
 
 mod command;
 pub(super) mod indexing;
+mod reuse;
 use command::{read_depfile, run};
 use indexing::{Indexing, ProbeTiming};
 
@@ -130,75 +131,20 @@ fn cached_edge(
 ) -> Done {
     let dir = shared.build_dir;
     let command = command_digest(edge);
-    if super::preprocess::clock::intact(shared, edge, previous, base, &command).is_some() {
-        return done(Outcome::UpToDate, None, String::new());
-    }
     let portable = shared
         .roots
         .as_ref()
         .filter(|roots| plan.kind == Kind::Compile && roots.arguments(edge).is_some());
-    let direct = portable.and_then(|_| super::direct::lookup(shared, edge));
-    let search = || super::header_search::Search::new(dir, edge);
-    // A depfile alone cannot prove that a higher-priority header is still absent.
-    // A portable compile whose probe failed has no proof and will fail again:
-    // it keeps the depfile check, as without --portable, instead of rerunning.
-    let checked = portable.is_none()
-        || direct.is_some()
-        || previous.is_some_and(|r| r.command == command && r.preprocessed.is_none());
-    // Up to date: same key as last time and the outputs untouched since.
-    if let Some(record) = previous.filter(|r| {
-        checked
-            && r.command == command
-            && direct.as_ref().is_none_or(|p| {
-                r.preprocessed.as_ref().is_some_and(|proof| {
-                    proof.text == p.probe.text && r.discovered.iter().eq(&p.inputs)
-                })
-            })
-    }) {
-        let key_now = if direct.is_some() {
-            Some(cache::key_from_refs(base, record.discovered.iter()))
-        } else if plan.kind == Kind::Compile {
-            (cache::still_matches(record.discovered.iter(), dir, shared.hasher)
-                && search().is_some_and(|s| s.clear(record.discovered.iter())))
-            .then(|| cache::key_from_refs(base, record.discovered.iter()))
-        } else {
-            Some(base.to_string())
-        };
-        let outputs_intact = outputs_intact(dir, &record.outputs, &edge.outputs);
-        if key_now.is_some() && key_now == record.key && outputs_intact {
-            return done(Outcome::UpToDate, None, String::new());
-        }
-    }
-    if let Some(store) = shared.store.filter(|_| portable.is_none()) {
-        if let Some((key, entry, discovered)) =
-            cache::lookup(store, plan.kind, base, dir, shared.hasher)
-        {
-            if (plan.kind != Kind::Compile || search().is_some_and(|s| s.clear(&discovered)))
-                && cache::restore(store, &entry, dir, shared.hasher).is_ok()
-            {
-                let record = output_stamps(dir, &edge.outputs).map(|outputs| EdgeRecord {
-                    preprocessed: None,
-                    compile_us: previous.and_then(|r| r.compile_us),
-                    command,
-                    key: Some(key),
-                    discovered: discovered.into(),
-                    outputs,
-                    input_time: None,
-                });
-                return done(Outcome::Restored, record, entry.stdout);
-            }
-        }
-    }
-    if let Some(verified) = direct {
-        if let Some((record, log)) = super::portable::restore(
-            shared,
-            edge,
-            &verified.probe,
-            base,
-            Some((verified.key, verified.inputs)),
-        ) {
-            return done(Outcome::Direct, Some(record), log);
-        }
+    if let Some(hit) = reuse::lookup(
+        shared,
+        edge,
+        plan,
+        base,
+        previous,
+        portable,
+        command.clone(),
+    ) {
+        return hit;
     }
     let matching = previous.filter(|r| r.command == command);
     let timing = if plan.kind == Kind::Compile {
@@ -235,6 +181,13 @@ fn cached_edge(
                 }
             }
             return done(Outcome::Preprocessed, Some(updated), log);
+        }
+    }
+    if portable.is_none() || probe.as_ref().is_none_or(|p| p.portable.is_none()) {
+        if let Some((record, log)) =
+            super::remote::restore_exact(shared, edge, plan.kind, base, probe.as_ref())
+        {
+            return done(Outcome::Restored, Some(record), log);
         }
     }
     let bases = || {
@@ -308,7 +261,7 @@ fn cached_edge(
             Ok(entry) => {
                 if let (Some(probe), Some(bases)) = (&probe, bases()) {
                     let indexed =
-                        super::textkey::publish(store, &entry, &bases, probe, dir, &hashed);
+                        super::textkey::publish(shared, &entry, &bases, probe, edge, &hashed);
                     preprocessed = indexed.filter(|_| portable.is_none() && log.is_empty());
                 }
             }

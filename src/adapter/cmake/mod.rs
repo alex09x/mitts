@@ -34,6 +34,7 @@ mod packed;
 mod portable;
 mod preprocess;
 mod probes;
+mod remote;
 pub mod state;
 mod system_memo;
 mod textkey;
@@ -122,7 +123,7 @@ fn build_locked(build: &std::path::Path, options: &CmakeBuildOptions) -> Result<
     };
     noop::forget_stale(&build);
     let mut manifest = ninja::load(&build, "build.ninja")?;
-    let local = (partial.is_none() && noop::settled(&build))
+    let local = (partial.is_none() && !remote::writing() && noop::settled(&build))
         .then(|| local::check(&build, options, &manifest, jobs))
         .flatten();
     if let Some(count) = local {
@@ -140,6 +141,7 @@ fn build_locked(build: &std::path::Path, options: &CmakeBuildOptions) -> Result<
     } else {
         let root = cache_root::resolve(options.cache_dir.as_deref());
         Some(cache::Store {
+            mirror: remote::Mirror::default(),
             single_pass: options.single_pass,
             cas: ContentAddressedStore::new(root.join(cache_root::CAS_DIR))?,
             ac: ActionCache::new(root.join(cache_root::ACTION_CACHE_DIR))?,
@@ -239,7 +241,10 @@ fn build_locked(build: &std::path::Path, options: &CmakeBuildOptions) -> Result<
         state.memo = hasher.into_memo();
     }
     let total = counts.ran + counts.restored + counts.up_to_date;
-    let snapshot = if counts.failed == 0 {
+    let complete = store
+        .as_ref()
+        .is_none_or(|s| s.mirror.finished(options.verbose));
+    let snapshot = if counts.failed == 0 && complete {
         noop::save(&build, options, &manifest, &state, seen, cover, total)
     } else {
         noop::discard(&build);

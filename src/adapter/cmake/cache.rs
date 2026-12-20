@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 const SCHEMA: &str = "mitts-cmake-v2";
 
 pub struct Store {
+    pub(super) mirror: super::remote::Mirror,
     pub single_pass: bool,
     pub cas: ContentAddressedStore,
     pub ac: ActionCache,
@@ -307,6 +308,7 @@ pub fn publish(
         target_scopes: Vec::new(),
     };
     store.ac.put(&entry)?;
+    super::remote::publish(shared, edge, &entry, false);
     if key != base {
         store
             .ac

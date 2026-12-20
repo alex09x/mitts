@@ -26,8 +26,8 @@ impl Indexing {
         if shared.store.is_none_or(|store| store.single_pass) {
             return Self::Disabled;
         }
-        if shared.roots.is_some() {
-            // Cross-checkout lookup needs a search proof from the producer.
+        if shared.roots.is_some() || shared.store.is_some_and(|s| s.mirror.reads()) {
+            // Cross-checkout and remote lookups need current compiler inputs.
             return Self::Eager;
         }
         let fresh = plan.edges.iter().filter(|&&i| {
@@ -64,7 +64,7 @@ impl Indexing {
             || manifest(base)
             || portable
                 .is_some_and(|_| direct::index(shared, edge).is_none_or(|index| manifest(&index)));
-        self.timing(known)
+        self.timing(known || shared.store.is_some_and(|s| s.mirror.reads()))
     }
 
     fn timing(self, known: bool) -> ProbeTiming {

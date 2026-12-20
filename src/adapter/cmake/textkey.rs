@@ -13,7 +13,7 @@
 //! also recorded under the header-hash key so the next lookup needs no
 //! preprocessing.
 
-use super::cache::{self, Store};
+use super::cache;
 use super::job::Shared;
 use super::ninja::Edge;
 use super::preprocess::{Probe, Proof};
@@ -54,7 +54,7 @@ pub(super) fn restore(
     let (store, dir, hasher) = (shared.store?, shared.build_dir, shared.hasher);
     let base = bases.full;
     let text = key(bases, probe)?;
-    let entry = store.ac.get(&text).ok()??;
+    let entry = super::remote::get(shared, edge, &text, false)?;
     let named = |rel: &str| {
         entry
             .outputs
@@ -79,6 +79,7 @@ pub(super) fn restore(
     let mut alias = entry.clone();
     alias.action_key = key.clone();
     if store.ac.put(&alias).is_ok() {
+        super::remote::publish(shared, edge, &alias, false);
         let _ = store.ac.record_manifest_entry(base, hashed.clone(), &key);
     }
     Some(Hit {
@@ -98,22 +99,24 @@ pub(super) fn restore(
 /// Use the real compile's already hashed inputs. Concurrent preprocessing
 /// must have seen exactly that set, unchanged since both commands started.
 pub(super) fn publish(
-    store: &Store,
+    shared: &Shared<'_>,
     entry: &ActionCacheEntry,
     bases: &Bases<'_>,
     probe: &Probe,
-    dir: &Path,
+    edge: &Edge,
     inputs: &[(String, String)],
 ) -> Option<Proof> {
     let text = key(bases, probe)?;
-    if !probe.stable(dir, inputs) {
+    if !probe.stable(shared.build_dir, inputs) {
         return None;
     }
     // cache::publish records the primary output first, before the depfile.
     let object = entry.outputs.first()?.cas_hash.clone();
     let mut alias = entry.clone();
     alias.action_key = text;
-    let _ = store.ac.put(&alias);
+    if shared.store?.ac.put(&alias).is_ok() {
+        super::remote::publish(shared, edge, &alias, false);
+    }
     Some(Proof {
         text: probe.text.clone(),
         object,

@@ -13,11 +13,16 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+#[path = "s3_exchange/cmake.rs"]
+mod cmake;
+
 #[derive(Default)]
 struct Bucket {
     objects: HashMap<String, Vec<u8>>,
     requests: Vec<String>,
     fail: Option<u16>,
+    fail_blobs: bool,
 }
 
 impl Bucket {
@@ -45,7 +50,10 @@ impl Bucket {
         }
         self.requests.push(format!("{method} {path}"));
         let mut body = Vec::new();
-        let code = if let Some(code) = self.fail {
+        let code = if self.fail_blobs && path.contains("/cas/") && method == "PUT" {
+            input.read_exact(&mut vec![0; size]).unwrap();
+            403
+        } else if let Some(code) = self.fail {
             if code == 0 {
                 return; // Drop a PUT before consuming its body.
             }
