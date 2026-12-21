@@ -570,6 +570,14 @@ pub struct ExplainArgs {
     /// Write derived compilation unit ActionKeys (JSON) to a file
     #[arg(long, value_name = "FILE")]
     pub keys: Option<PathBuf>,
+
+    /// Save each unit's cache key with the features, flags, sources and dependencies it comes from
+    #[arg(long, value_name = "FILE")]
+    pub snapshot: Option<PathBuf>,
+
+    /// Compare with a saved --snapshot: which units keep their key and why the others changed
+    #[arg(long, value_name = "FILE")]
+    pub compare: Option<PathBuf>,
 }
 
 #[derive(Args, Debug, Clone, Default)]
@@ -697,6 +705,7 @@ pub mod coverage_tools;
 pub mod coverage_types;
 pub mod diagnostic;
 pub mod doc;
+pub mod explain_compare;
 pub mod external;
 pub mod fix;
 pub mod fmt;

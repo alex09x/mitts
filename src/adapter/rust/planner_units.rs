@@ -313,7 +313,7 @@ fn create_unit(
     } else if has_mixed_or_native {
         (
             target.crate_types.join(","),
-            "Uncached (contains native/dynamic library crate types; outside initial M2 pure rlib subset)".to_string(),
+            "Native or dynamic library crate type (cdylib, dylib or staticlib)".to_string(),
         )
     } else if target.kind == "test-deps" {
         (
@@ -327,14 +327,16 @@ fn create_unit(
             } else {
                 "custom-test".to_string()
             },
-            "Uncached in M1 (eligible for M2 test binary artifact cache)".to_string(),
+            "Workspace test unit: reused from this target directory's store when its key matches"
+                .to_string(),
         )
     } else {
         let kind = target.kind.clone();
         let reason = if is_workspace {
-            "Uncached in M1 (eligible for M2 workspace action cache)".to_string()
+            "Workspace unit: reused from this target directory's store when its key matches"
+                .to_string()
         } else {
-            "Uncached in M1 (eligible for M2 immutable dependency cache)".to_string()
+            "Dependency: shared through the machine-wide cache when its key matches".to_string()
         };
         (kind, reason)
     };
