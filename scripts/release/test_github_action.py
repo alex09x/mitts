@@ -151,6 +151,12 @@ class PruneFingerprintTests(unittest.TestCase):
             self.assertEqual(grown["changed"], "true")
             self.assertNotEqual(grown["key"], first["key"])
 
+    def test_an_empty_store_is_not_saved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "store"
+            (store / "objects").mkdir(parents=True)
+            self.assertEqual(self.prune(store)["changed"], "false")
+
 def policy_script():
     """The bash body of the save action's policy step."""
     text = SAVE.read_text()

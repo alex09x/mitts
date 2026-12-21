@@ -36,7 +36,7 @@ The cache key is `mitts`, the runner OS and architecture, and a fingerprint of t
 
 ## save action: `alex09x/mitts/save`
 
-Runs `mitts gc` to bound the store, then saves it under the store's fingerprint. Nothing is saved when the store is the one that was restored.
+Runs `mitts gc` to bound the store, then saves it under the store's fingerprint. Nothing is saved when the store is empty or is the one that was restored.
 
 Only trusted runs write the cache: a push, a manual or a scheduled run on the default branch or on a protected branch. Pull requests and merge queue runs restore the cache and save nothing, and the job log says why. A pull request therefore cannot plant an entry that a later build on the default branch would restore, and its caches do not push the default branch's out of the repository budget. The cache of the default branch is visible to every pull request, so pull requests still start warm.
 

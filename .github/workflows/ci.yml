@@ -29,6 +29,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A pull request that touches only the setup/save actions, their tests or documentation
+  # does not run the Mitts suite: the automation and action jobs cover it. Pushes to main
+  # and release runs always run everything.
+  changes:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+            printf '%s\n' "$files"
+            other=$(printf '%s\n' "$files" | awk 'NF && !/^(action\.yml|save\/|docs\/|scripts\/release\/test_github_action\.py$|[^\/]*\.md$)/')
+            if [ -z "$other" ]; then
+              code=false
+              echo 'Only the actions, their tests or documentation changed; the Mitts suite is skipped.'
+            fi
+          fi
+          printf 'code=%s\n' "$code" >> "$GITHUB_OUTPUT"
   automation:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
@@ -74,6 +107,8 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: gh run cancel "$RUN_ID"
   native:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -195,6 +230,8 @@ jobs:
   # a 45 minute serial tail of the native job on Linux. Shards run in parallel with the full
   # suite; together they still cover every target exactly once per operating system.
   probe:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: probe (${{ matrix.os }} ${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -301,12 +338,15 @@ jobs:
           test "$MITTS_CACHE_DIR" = "$EXPECTED_CACHE_DIR"
           smoke="$RUNNER_TEMP/action-smoke"
           mkdir -p "$smoke/src"
-          printf '[package]\nname = "action_smoke"\nversion = "0.1.0"\nedition = "2021"\n' > "$smoke/Cargo.toml"
-          printf 'fn main() { println!("ok"); }\n' > "$smoke/src/main.rs"
+          # One registry dependency, so the shared store has an entry for the cache to carry.
+          printf '%s\n' '[package]' 'name = "action_smoke"' 'version = "0.1.0"' 'edition = "2021"' \
+            '[dependencies]' 'itoa = "1"' > "$smoke/Cargo.toml"
+          printf '%s\n' 'fn main() {' '    let mut buf = itoa::Buffer::new();' \
+            '    assert_eq!(buf.format(42), "42");' '    println!("ok");' '}' > "$smoke/src/main.rs"
           cd "$smoke"
           mitts build --target-dir "$smoke/target"
           test "$("$smoke/target/debug/action_smoke")" = ok
-          test -d "$MITTS_CACHE_DIR"
+          test -n "$(find "$MITTS_CACHE_DIR" -type f -print -quit)"
       # On Linux x64, macOS and Windows this job shares the cache line of the native job,
       # which saves the full store; saving the smoke store there too would upload a second
       # entry on every push. On Linux ARM64 the line is this job's own.
@@ -455,6 +495,8 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: gh run cancel "$RUN_ID"
   windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: native (windows-2022)
     runs-on: windows-2022
     timeout-minutes: 120
@@ -530,14 +572,22 @@ jobs:
         run: gh run cancel "$RUN_ID"
   gate:
     if: always()
-    needs: [automation, native, probe, action, windows]
+    needs: [changes, automation, native, probe, action, windows]
     runs-on: ubuntu-22.04
     steps:
       - name: Require every check
         env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
           AUTOMATION: ${{ needs.automation.result }}
           NATIVE: ${{ needs.native.result }}
           PROBE: ${{ needs.probe.result }}
           ACTION: ${{ needs.action.result }}
           WINDOWS: ${{ needs.windows.result }}
-        run: test "$AUTOMATION" = success && test "$NATIVE" = success && test "$PROBE" = success && test "$ACTION" = success && test "$WINDOWS" = success
+        run: |
+          set -euo pipefail
+          test "$CHANGES" = success && test "$AUTOMATION" = success && test "$ACTION" = success
+          # The suite jobs may be skipped only when the changes job said so.
+          for result in "$NATIVE" "$PROBE" "$WINDOWS"; do
+            test "$result" = success || { test "$CODE" = false && test "$result" = skipped; }
+          done
