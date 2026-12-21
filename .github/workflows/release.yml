@@ -162,14 +162,14 @@ jobs:
       - name: Remove private credentials even after a failed signing step
         if: always()
         run: python scripts/release/apple_keychain.py cleanup
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: signed
         with:
           name: notarized-macos
           path: signed-macos/*
           if-no-files-found: error
           overwrite: true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apple-notary-evidence
           path: notary-evidence/*.json
@@ -278,7 +278,7 @@ jobs:
           TAG: ${{ needs.source.outputs.tag }}
           SOURCE_SHA: ${{ needs.source.outputs.sha }}
         run: python scripts/release/github_release.py upload "$TAG" "$SOURCE_SHA" --folder dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-checksums
           path: dist/SHA256SUMS

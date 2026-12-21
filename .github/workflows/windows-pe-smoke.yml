@@ -77,7 +77,7 @@ jobs:
           EOF
           clang --target=x86_64-pc-windows-msvc -c "$root/resource.c" -o "$root/resource.obj"
           "$linker" --coff-x64 /opt:ref /manifest:embed "/out:$root/resource.exe" "$root/resource.obj" "$fixtures/resource.res" "$fixtures/second.obj" "$fixtures/kernel32.lib"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-pe-smoke
           path: |
@@ -147,7 +147,7 @@ jobs:
             Write-Host "Linked program returned $($process.ExitCode)"
             if ($process.ExitCode -ne 45) { throw "Unexpected exit code from $linker output" }
           }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: windows-pe-reference-outputs
