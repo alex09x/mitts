@@ -8,7 +8,7 @@
  */
 use super::prepared_archive;
 #[cfg(unix)]
-use super::reject_symlinks;
+use crate::cli::package_verify::reject_symlinks;
 use std::io::Write;
 
 #[test]

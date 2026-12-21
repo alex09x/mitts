@@ -13,9 +13,11 @@ use anyhow::{Context, Result};
 use clap::Args;
 use std::path::{Path, PathBuf};
 
+use super::package_siblings::{in_dependency_order, Siblings};
+use super::package_verify::verify_archive;
 use super::{
-    package_archive, package_directory, package_lock, package_manifest, registry_metadata,
-    registry_upload,
+    package_archive, package_directory, package_external, package_inherit, package_lock,
+    package_manifest, registry_metadata, registry_upload,
 };
 
 #[derive(Args, Debug)]
@@ -194,8 +196,11 @@ fn prepared_archive(
         bail!("archive is missing a required manifest");
     };
     // The manifest Mitts would write for exactly these files.
+    let dir = manifest_path.parent().unwrap_or(Path::new("."));
     let (expected, _) =
-        package_manifest::normalize(&std::fs::read(manifest_path)?, &|path| files.contains(path))?;
+        package_manifest::normalize(&std::fs::read(manifest_path)?, dir, &|path| {
+            files.contains(path)
+        })?;
     let normalized: toml::Value = toml::from_str(&raw)?;
     if normalized != toml::from_str::<toml::Value>(std::str::from_utf8(&expected)?)? {
         bail!("normalized archive manifest differs from source");
@@ -285,14 +290,23 @@ fn selected_manifests(args: &PackageArgs) -> Result<Vec<PathBuf>> {
 }
 
 /// Cargo's refusal to package uncommitted changes: modified or untracked files under the
-/// package directory, unless `--allow-dirty`.
-fn ensure_clean(root: &Path, allow_dirty: bool) -> Result<()> {
+/// package directory, and an uncommitted readme or license file it takes from outside,
+/// unless `--allow-dirty`.
+fn ensure_clean(root: &Path, manifest: &toml::Table, allow_dirty: bool) -> Result<()> {
     if allow_dirty {
         return Ok(());
     }
+    ensure_path_clean(root, ".")?;
+    for file in package_external::files(manifest, root) {
+        ensure_path_clean(root, &file.declared)?;
+    }
+    Ok(())
+}
+
+fn ensure_path_clean(root: &Path, path: &str) -> Result<()> {
     let out = std::process::Command::new("git")
         .current_dir(root)
-        .args(["status", "--porcelain", "--untracked-files=all", "--", "."])
+        .args(["status", "--porcelain", "--untracked-files=all", "--", path])
         .output()?;
     if !out.status.success() {
         return Ok(());
@@ -338,7 +352,11 @@ fn archive_files(archive: &[u8]) -> Result<Vec<String>> {
     Ok(files)
 }
 
-fn prepare(args: &PackageArgs, manifest: &Path) -> Result<(serde_json::Value, Vec<u8>)> {
+fn prepare(
+    args: &PackageArgs,
+    manifest: &Path,
+    siblings: &Siblings,
+) -> Result<(serde_json::Value, Vec<u8>)> {
     let manifest = manifest.to_path_buf();
     let root = manifest.parent().context("manifest has no parent")?;
     let metadata = registry_metadata::from_manifest(&manifest)?;
@@ -359,6 +377,7 @@ fn prepare(args: &PackageArgs, manifest: &Path) -> Result<(serde_json::Value, Ve
         Ok(fresh.to_string_formatted().into_bytes())
     };
     let source_manifest = std::fs::read(&manifest)?;
+    let source_table = package_inherit::load(&source_manifest, root)?;
     // A `path` or `git` dependency published as a registry one: the archive's lock is
     // resolved for the manifest it carries, as Cargo resolves it (`--list` writes nothing).
     let published_lock = |existing: Option<&crate::adapter::rust::lockfile::CargoLock>| {
@@ -369,8 +388,10 @@ fn prepare(args: &PackageArgs, manifest: &Path) -> Result<(serde_json::Value, Ve
                 ..Default::default()
             },
         )?;
+        let published = package_manifest::with_published_dependencies(source_table.clone())?;
         package_lock::for_published_dependencies(
-            &source_manifest,
+            &siblings.patched(&published, &metadata)?,
+            siblings,
             &target
                 .join("package")
                 .join(format!(".{name}-{version}-lock")),
@@ -379,7 +400,7 @@ fn prepare(args: &PackageArgs, manifest: &Path) -> Result<(serde_json::Value, Ve
             existing,
         )
     };
-    let rewritten = !args.list && package_manifest::dependencies_rewritten(&source_manifest)?;
+    let rewritten = !args.list && package_manifest::dependencies_rewritten(&source_table)?;
     let lock = if lock_path.is_file() {
         let lock = crate::adapter::rust::lockfile::CargoLock::from_file(&lock_path)?;
         if rewritten {
@@ -415,13 +436,19 @@ fn prepare(args: &PackageArgs, manifest: &Path) -> Result<(serde_json::Value, Ve
         anyhow::bail!("Git checkout detected but its repository could not be inspected");
     }
     if in_git && !args.list {
-        ensure_clean(root, args.allow_dirty)?;
+        ensure_clean(root, &source_table, args.allow_dirty)?;
     }
     // `--allow-dirty` packages the working tree as it is, uncommitted changes included.
-    let archive = if in_git && !args.allow_dirty && !args.list {
+    let committed = in_git && !args.allow_dirty && !args.list;
+    let archive = if committed && package_archive::is_repository_root(root)? {
         package_archive::create_with_lock(root, name, version, Some(&lock))?
     } else if in_git {
-        // The working tree as it is, but never what Git ignores (secrets, build output).
+        // The working tree as it is, but never what Git ignores (secrets, build output). For
+        // a package below the repository root that is the committed state: `ensure_clean`
+        // has just found nothing uncommitted in it.
+        let vcs = committed
+            .then(|| package_archive::vcs_info(root))
+            .transpose()?;
         let out = std::process::Command::new("git")
             .current_dir(root)
             .args([
@@ -442,7 +469,14 @@ fn prepare(args: &PackageArgs, manifest: &Path) -> Result<(serde_json::Value, Ve
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .collect();
-        package_directory::create_skipping(root, name, version, &lock, Some(&ignored))?
+        package_directory::create_skipping(
+            root,
+            name,
+            version,
+            &lock,
+            Some(&ignored),
+            vcs.as_deref(),
+        )?
     } else {
         package_directory::create(root, name, version, &lock)?
     };
@@ -452,8 +486,9 @@ fn prepare(args: &PackageArgs, manifest: &Path) -> Result<(serde_json::Value, Ve
     if !args.quiet {
         let files: std::collections::HashSet<String> =
             archive_files(&archive)?.into_iter().collect();
-        let (_, warnings) =
-            package_manifest::normalize(&source_manifest, &|path| files.contains(path))?;
+        let (_, mut warnings) =
+            package_manifest::normalize(&source_manifest, root, &|path| files.contains(path))?;
+        warnings.extend(package_external::shadowed_warnings(&source_table, root));
         for warning in warnings {
             eprintln!("warning: {warning}");
         }
@@ -498,133 +533,19 @@ fn ensure_publish_allowed(path: &Path, registry: Option<&str>) -> Result<()> {
     }
 }
 
-fn verify_archive(
-    archive: &[u8],
-    metadata: &serde_json::Value,
-    cache_dir: Option<&Path>,
-    offline: bool,
-    args: &PackageArgs,
-) -> Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    struct Cleanup(PathBuf);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let _ = make_directories_writable(&self.0);
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let temp = std::env::temp_dir().join(format!(
-        "mitts-package-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&temp)?;
-    let _cleanup = Cleanup(temp.clone());
-    let name = metadata["name"].as_str().context("invalid package name")?;
-    let version = metadata["vers"]
-        .as_str()
-        .context("invalid package version")?;
-    let mut input = tar::Archive::new(flate2::read::GzDecoder::new(archive));
-    input.unpack(&temp)?;
-    let root = temp.join(format!("{name}-{version}"));
-    if !root.join("Cargo.lock").is_file() {
-        anyhow::bail!("package verification currently requires Cargo.lock");
-    }
-    reject_symlinks(&root)?;
-    let before = crate::core::hash::Sha256::digest_path_recursive(&root)?;
-    let mut command = std::process::Command::new(crate::core::process::own_executable()?);
-    command
-        .env_remove("CARGO_REGISTRY_TOKEN")
-        .arg("build")
-        .args(crate::adapter::rust::cargo_config_cli::child_args())
-        .arg("--locked")
-        .arg("--manifest-path")
-        .arg(root.join("Cargo.toml"))
-        .arg("--target-dir")
-        .arg(temp.join("target"))
-        .arg("--cache-dir")
-        .arg(
-            cache_dir
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| temp.join("cache")),
-        );
-    if offline {
-        command.arg("--offline");
-    }
-    if !args.features.is_empty() {
-        command.args(["--features", &args.features.join(",")]);
-    }
-    for (flag, on) in [
-        ("--all-features", args.all_features),
-        ("--no-default-features", args.no_default_features),
-        ("--keep-going", args.keep_going),
-        ("--quiet", args.quiet),
-    ] {
-        if on {
-            command.arg(flag);
-        }
-    }
-    if let Some(target) = &args.target {
-        command.args(["--target", target]);
-    }
-    if let Some(jobs) = args.jobs {
-        command.args(["--jobs", &jobs.to_string()]);
-    }
-    let status = command.status()?;
-    if !status.success() {
-        anyhow::bail!("building the extracted package failed");
-    }
-    reject_symlinks(&root)?;
-    if crate::core::hash::Sha256::digest_path_recursive(&root)? != before {
-        anyhow::bail!("building the extracted package modified its source files");
-    }
-    Ok(())
-}
-
-fn reject_symlinks(path: &Path) -> Result<()> {
-    let meta = std::fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
-        anyhow::bail!("package verification found a symbolic link");
-    }
-    if meta.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            reject_symlinks(&entry?.path())?;
-        }
-    }
-    Ok(())
-}
-
-fn make_directories_writable(path: &Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(path)?;
-    if !meta.file_type().is_dir() {
-        return Ok(());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = meta.permissions().mode();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o700))?;
-    }
-    for entry in std::fs::read_dir(path)? {
-        make_directories_writable(&entry?.path())?;
-    }
-    Ok(())
-}
-
 pub fn handle_package(args: &PackageArgs) -> i32 {
     let result = (|| -> Result<()> {
-        for manifest in selected_manifests(args)? {
-            let (metadata, archive) = prepare(args, &manifest)?;
-            if !args.no_verify && !args.list {
-                verify_archive(
-                    &archive,
-                    &metadata,
-                    args.cache_dir.as_deref(),
-                    args.offline || args.frozen,
-                    args,
-                )?;
+        let mut siblings = Siblings::default();
+        for manifest in in_dependency_order(selected_manifests(args)?)? {
+            let (metadata, archive) = prepare(args, &manifest, &siblings)?;
+            if args.list {
+                continue;
             }
+            if !args.no_verify {
+                let project = manifest.parent().unwrap_or(Path::new("."));
+                verify_archive(&archive, &metadata, project, &siblings, args)?;
+            }
+            siblings.add(&metadata, &archive)?;
         }
         Ok(())
     })();
@@ -645,10 +566,11 @@ pub fn handle_publish(args: &PublishArgs) -> i32 {
         let manifests = if args.archive.is_some() {
             vec![args.package.manifest()?]
         } else {
-            selected_manifests(&args.package)?
+            in_dependency_order(selected_manifests(&args.package)?)?
         };
+        let mut siblings = Siblings::default();
         for manifest in manifests {
-            publish_one(args, &manifest)?;
+            publish_one(args, &manifest, &mut siblings)?;
         }
         Ok(())
     })();
@@ -661,7 +583,7 @@ pub fn handle_publish(args: &PublishArgs) -> i32 {
     }
 }
 
-fn publish_one(args: &PublishArgs, manifest: &Path) -> Result<()> {
+fn publish_one(args: &PublishArgs, manifest: &Path, siblings: &mut Siblings) -> Result<()> {
     let manifest = manifest.to_path_buf();
     {
         // The registry the upload really goes to decides what `package.publish` allows: an
@@ -695,24 +617,18 @@ fn publish_one(args: &PublishArgs, manifest: &Path) -> Result<()> {
             let archive = prepared_archive(path, &manifest, &metadata)?;
             (metadata, archive)
         } else {
-            prepare(&args.package, &manifest)?
+            prepare(&args.package, &manifest, siblings)?
         };
         if !args.package.no_verify {
-            verify_archive(
-                &archive,
-                &metadata,
-                args.package.cache_dir.as_deref(),
-                args.package.offline || args.package.frozen,
-                &args.package,
-            )?;
+            verify_archive(&archive, &metadata, project_dir, siblings, &args.package)?;
         }
+        siblings.add(&metadata, &archive)?;
         if args.dry_run {
             if !args.package.quiet {
                 eprintln!("warning: aborting upload due to dry run");
             }
             return Ok(());
         }
-        let project_dir = manifest.parent().unwrap_or(Path::new("."));
         let crates_io = args
             .package
             .registry

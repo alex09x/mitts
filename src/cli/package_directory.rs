@@ -34,17 +34,19 @@ fn discover(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 pub fn create(root: &Path, name: &str, version: &str, lock: &[u8]) -> Result<Vec<u8>> {
-    create_skipping(root, name, version, lock, None)
+    create_skipping(root, name, version, lock, None, None)
 }
 
 /// The same, leaving out `ignored` paths (what Git ignores, relative to `root`) unless
 /// `include` selects them or they are the license file, as Cargo packages a dirty tree.
+/// `vcs` is the `.cargo_vcs_info.json` of a tree with nothing uncommitted.
 pub fn create_skipping(
     root: &Path,
     name: &str,
     version: &str,
     lock: &[u8],
     ignored: Option<&std::collections::HashSet<String>>,
+    vcs: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
     if name.is_empty()
         || version.is_empty()
@@ -58,7 +60,7 @@ pub fn create_skipping(
         bail!("invalid package name or version");
     }
     let manifest = std::fs::read(root.join("Cargo.toml"))?;
-    let data: toml::Value = toml::from_str(std::str::from_utf8(&manifest)?)?;
+    let data = super::package_inherit::load(&manifest, root)?;
     let package = data
         .get("package")
         .and_then(toml::Value::as_table)
@@ -131,12 +133,12 @@ pub fn create_skipping(
                     || selected.as_ref().is_some_and(|set| !set.contains(relative)))
         })
         .collect();
-    let packaged: std::collections::HashSet<String> = kept
+    let mut packaged: std::collections::HashSet<String> = kept
         .iter()
         .map(|(_, relative)| relative.replace('\\', "/"))
         .collect();
     let (normalized, _) =
-        super::package_manifest::normalize(&manifest, &|path| packaged.contains(path))?;
+        super::package_manifest::normalize(&manifest, root, &|path| packaged.contains(path))?;
     let gzip = GzBuilder::new()
         .mtime(0)
         .write(Vec::new(), Compression::default());
@@ -158,6 +160,11 @@ pub fn create_skipping(
             bytes.as_slice(),
         )?;
     }
+    if let Some(vcs) = vcs {
+        super::package_external::append_bytes(&mut archive, &prefix, ".cargo_vcs_info.json", vcs)?;
+    }
+    let external = super::package_external::files(&data, root);
+    super::package_external::append(&mut archive, &prefix, &external, &mut packaged)?;
     let canonical_root = std::fs::canonicalize(root)?;
     for (path, relative) in kept {
         let resolved = std::fs::canonicalize(&path)?;
