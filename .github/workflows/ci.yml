@@ -307,7 +307,11 @@ jobs:
           mitts build --target-dir "$smoke/target"
           test "$("$smoke/target/debug/action_smoke")" = ok
           test -d "$MITTS_CACHE_DIR"
+      # On Linux x64, macOS and Windows this job shares the cache line of the native job,
+      # which saves the full store; saving the smoke store there too would upload a second
+      # entry on every push. On Linux ARM64 the line is this job's own.
       - uses: ./save
+        if: matrix.os == 'ubuntu-22.04-arm'
         with:
           max-bytes: '1073741824'
           delete-superseded: 'true'
