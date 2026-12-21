@@ -20,10 +20,6 @@ inputs:
     description: Restore the Mitts cache. Pair it with the save action at the end of the job.
     required: false
     default: 'true'
-  cache-key:
-    description: Extra text mixed into the cache key, for example a job name.
-    required: false
-    default: ''
   cache-dir:
     description: Mitts cache root. Empty uses MITTS_CACHE_DIR, then XDG_CACHE_HOME/mitts, then ~/.cache/mitts.
     required: false
@@ -37,8 +33,8 @@ outputs:
     description: Cache root used by this job. Also exported as MITTS_CACHE_DIR.
     value: ${{ steps.dir.outputs.cache-dir }}
   cache-hit:
-    description: "true when the exact cache key was restored."
-    value: ${{ steps.restore.outputs.cache-hit }}
+    description: "true when a cache of this line was restored."
+    value: ${{ steps.restored.outputs.cache-hit }}
 
 runs:
   using: composite
@@ -75,21 +71,28 @@ runs:
     - id: key
       shell: bash
       env:
-        CACHE_KEY: mitts-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.install.outputs.version }}-${{ inputs.cache-key }}-${{ hashFiles('**/Cargo.lock') }}
+        # One cache entry per runner OS and architecture. The save action appends a
+        # fingerprint of the pruned store, because an Actions cache entry cannot be
+        # overwritten; the newest entry of the line is restored by prefix.
+        CACHE_LINE: mitts-${{ runner.os }}-${{ runner.arch }}-
         CACHE_ENABLED: ${{ inputs.cache }}
       run: |
         set -euo pipefail
-        printf 'SETUP_MITTS_CACHE_KEY=%s\n' "$CACHE_KEY" >> "$GITHUB_ENV"
+        printf 'SETUP_MITTS_CACHE_LINE=%s\n' "$CACHE_LINE" >> "$GITHUB_ENV"
         printf 'SETUP_MITTS_CACHE=%s\n' "$CACHE_ENABLED" >> "$GITHUB_ENV"
     - id: restore
       if: inputs.cache == 'true'
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.dir.outputs.cache-dir }}
-        key: ${{ env.SETUP_MITTS_CACHE_KEY }}
-        restore-keys: |
-          mitts-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.install.outputs.version }}-${{ inputs.cache-key }}-
-    - shell: bash
+        key: ${{ env.SETUP_MITTS_CACHE_LINE }}
+        restore-keys: ${{ env.SETUP_MITTS_CACHE_LINE }}
+    - id: restored
+      shell: bash
       env:
-        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
-      run: printf 'SETUP_MITTS_CACHE_HIT=%s\n' "$CACHE_HIT" >> "$GITHUB_ENV"
+        MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
+      run: |
+        set -euo pipefail
+        printf 'SETUP_MITTS_CACHE_RESTORED=%s\n' "$MATCHED" >> "$GITHUB_ENV"
+        if [ -n "$MATCHED" ]; then hit=true; else hit=false; fi
+        printf 'cache-hit=%s\n' "$hit" >> "$GITHUB_OUTPUT"

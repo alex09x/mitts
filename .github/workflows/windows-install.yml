@@ -96,6 +96,8 @@ jobs:
         with:
           msystem: ${{ matrix.msystem }}
           update: false
+          # The runner image already has these packages; a pacman cache would stay empty.
+          cache: false
           install: curl tar gawk grep sed
       - name: install.sh in MSYS2 ${{ matrix.msystem }}
         run: sh scripts/ci/windows_install_sh_test.sh site/install.sh
