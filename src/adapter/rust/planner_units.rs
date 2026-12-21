@@ -313,7 +313,7 @@ fn create_unit(
     } else if has_mixed_or_native {
         (
             target.crate_types.join(","),
-            "Native or dynamic library crate type (cdylib, dylib or staticlib)".to_string(),
+            "Crate type with native/dynamic library output (cdylib, dylib or staticlib)".to_string(),
         )
     } else if target.kind == "test-deps" {
         (

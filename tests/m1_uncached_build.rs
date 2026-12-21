@@ -350,7 +350,7 @@ crate-type = ["rlib", "cdylib"]
         .expect("find unit");
     assert!(
         unit.cache_eligibility
-            .starts_with("Native or dynamic library crate type"),
+            .starts_with("Crate type with native/dynamic library output"),
         "A mixed crate type is named as such: {}",
         unit.cache_eligibility
     );
