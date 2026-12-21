@@ -106,14 +106,14 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
         GH_REPO: ${{ github.repository }}
         REF: ${{ github.ref }}
-        SETUP_MITTS_CACHE_KEY: ${{ steps.prune.outputs.key }}
+        NEW_KEY: ${{ steps.prune.outputs.key }}
       run: |
         set -uo pipefail
         command -v gh >/dev/null || { echo '::warning::gh is not installed; superseded Mitts caches kept.'; exit 0; }
         # gh's built-in jq reads the line and the new key from the environment.
         ids=$(gh cache list --ref "$REF" --key "$SETUP_MITTS_CACHE_LINE" --limit 100 \
           --json id,key,createdAt --jq '
-            $ENV.SETUP_MITTS_CACHE_LINE as $line | $ENV.SETUP_MITTS_CACHE_KEY as $ours
+            $ENV.SETUP_MITTS_CACHE_LINE as $line | $ENV.NEW_KEY as $ours
             | (map(select(.key == $ours)) | first | .createdAt) as $new
             | if $new == null then empty else .[]
               | select(.key != $ours and .createdAt < $new and .key[0:($line | length)] == $line)

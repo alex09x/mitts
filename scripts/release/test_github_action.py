@@ -78,20 +78,78 @@ class ActionMetadataTests(unittest.TestCase):
         text = SAVE.read_text()
         self.assertLess(text.index("id: policy"), text.index("id: prune"))
         guards = re.findall(r"^\s*(?:-\s*)?if:\s*(.+)$", text, re.M)
-        self.assertEqual(len(guards), 2, guards)
-        for guard in guards:
-            self.assertIn("steps.policy.outputs.save == 'true'", guard)
+        self.assertEqual(len(guards), 3, guards)
+        # Prune runs only under the write policy; save needs prune's verdict and the
+        # superseded-cache cleanup needs a successful save, so neither runs without it.
+        self.assertIn("steps.policy.outputs.save == 'true'", guards[0])
+        self.assertIn("steps.prune.outputs.changed == 'true'", guards[1])
+        self.assertIn("steps.save.outcome == 'success'", guards[2])
 
-    def test_cache_key_covers_platform_version_and_lockfiles(self):
+    def test_cache_key_is_the_runner_and_the_store_fingerprint_only(self):
         text = SETUP.read_text()
-        for part in ("runner.os", "runner.arch", "steps.install.outputs.version", "hashFiles('**/Cargo.lock')"):
-            self.assertIn(part, text)
+        setup = text[text.index("- id: key"):text.index("- id: restored")]
+        self.assertIn("mitts-${{ runner.os }}-${{ runner.arch }}-", setup)
+        # Owner decision: no Mitts version, store version, lockfile hash or job text in the
+        # key; mitts gc retires what no longer matches.
+        for banned in ("steps.install.outputs.version", "hashFiles(", "inputs.cache-key", "mitts-v"):
+            self.assertNotIn(banned, setup)
+        self.assertIn("key=%s", SAVE.read_text())
 
     def test_documentation_describes_both_actions(self):
         docs = (ROOT / "docs" / "github-action.md").read_text()
-        for needle in ("alex09x/mitts@", "alex09x/mitts/save@", "cache-key", "max-bytes", "save-on-pull-request"):
+        for needle in ("alex09x/mitts@", "alex09x/mitts/save@", "max-bytes", "save-on-pull-request", "delete-superseded"):
             self.assertIn(needle, docs)
+        self.assertNotIn("cache-key", docs)
 
+
+def prune_script():
+    """The bash body of the save action's prune step."""
+    text = SAVE.read_text()
+    start = text.index("id: prune")
+    block = text[start:text.index("id: save")]
+    lines = list(run_blocks(block))
+    indent = min(len(line) - len(line.lstrip()) for line in lines if line.strip())
+    return "\n".join(line[indent:] for line in lines) + "\n"
+
+
+class PruneFingerprintTests(unittest.TestCase):
+    """Runs the prune step with a stand-in mitts: the key follows the store's file list."""
+
+    def prune(self, store, restored=""):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            fake = bin_dir / "mitts"
+            fake.write_text("#!/bin/sh\nexit 0\n")
+            fake.chmod(0o755)
+            out = Path(tmp) / "out"
+            out.touch()
+            env = {
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "MITTS_CACHE_DIR": str(store),
+                "MAX_BYTES": "1024",
+                "SETUP_MITTS_CACHE_LINE": "mitts-Linux-X64-",
+                "SETUP_MITTS_CACHE_RESTORED": restored,
+                "GITHUB_OUTPUT": str(out),
+            }
+            proc = subprocess.run(["bash", "-c", prune_script()], env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return dict(line.split("=", 1) for line in out.read_text().split())
+
+    def test_unchanged_store_is_not_saved_and_a_new_object_is(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "store"
+            (store / "objects").mkdir(parents=True)
+            (store / "objects" / "aa11").write_text("x")
+            first = self.prune(store)
+            self.assertEqual(first["changed"], "true")
+            self.assertRegex(first["key"], r"^mitts-Linux-X64-[0-9a-f]{16}$")
+            again = self.prune(store, restored=first["key"])
+            self.assertEqual(again, {"key": first["key"], "changed": "false"})
+            (store / "objects" / "bb22").write_text("y")
+            grown = self.prune(store, restored=first["key"])
+            self.assertEqual(grown["changed"], "true")
+            self.assertNotEqual(grown["key"], first["key"])
 
 def policy_script():
     """The bash body of the save action's policy step."""
