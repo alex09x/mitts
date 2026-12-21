@@ -42,8 +42,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.98.0
-      # Setup Mitts (GitHub Marketplace) restores the dependencies the native job last saved.
-      - uses: alex09x/mitts@v0
+      # Setup Mitts from this checkout restores the dependencies the native job last saved.
+      - uses: ./
         with:
           cache-dir: ${{ runner.temp }}/mitts-build-cache
       - name: Build Mitts test driver
@@ -97,9 +97,10 @@ jobs:
           toolchain: 1.98.0
           components: rustfmt, clippy, llvm-tools-preview
           targets: wasm32-unknown-unknown
-      # Setup Mitts (GitHub Marketplace): the latest stable release and the cache of the
+      # Setup Mitts from this checkout, so CI never runs an older action than the one it
+      # tests: the latest stable release and the cache of the
       # driver's dependencies, saved at the end of this job (the isolated suite has its own).
-      - uses: alex09x/mitts@v0
+      - uses: ./
         with:
           cache-dir: ${{ runner.temp }}/mitts-ci-cache
       - name: Use the installed Mitts
@@ -175,7 +176,7 @@ jobs:
         working-directory: source
         run: git diff --exit-code -- Cargo.toml Cargo.lock
       # The driver and Clippy reuse what this run compiled on the next run of this OS.
-      - uses: alex09x/mitts/save@v0
+      - uses: ./save
         if: always()
         with:
           delete-superseded: 'true'
@@ -230,7 +231,7 @@ jobs:
           components: rustfmt, clippy, llvm-tools-preview
           targets: wasm32-unknown-unknown
       # Restores the driver cache the native job of this OS saved; shards do not save.
-      - uses: alex09x/mitts@v0
+      - uses: ./
         with:
           cache-dir: ${{ runner.temp }}/mitts-ci-cache
       - name: Use the installed Mitts
@@ -479,7 +480,7 @@ jobs:
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
       # The released Windows Mitts through Setup Mitts, with the driver cache this job saves.
-      - uses: alex09x/mitts@v0
+      - uses: ./
         with:
           cache-dir: ${{ runner.temp }}/mitts-ci-cache
       - name: Build the exact-source Mitts driver natively (MSVC)
@@ -515,7 +516,7 @@ jobs:
         if: always()
         working-directory: source
         run: git diff --exit-code -- Cargo.toml Cargo.lock
-      - uses: alex09x/mitts/save@v0
+      - uses: ./save
         if: always()
         with:
           delete-superseded: 'true'
