@@ -269,13 +269,14 @@ of the job. Linux x86-64 and ARM64, macOS on Apple Silicon, Windows x86-64.
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.32
+  - uses: alex09x/mitts@v0
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.32
+  - uses: alex09x/mitts/save@v0
     if: always()
 ```
 
 Inputs, outputs, the cache key and limits: [docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md).
+Marketplace listing: [Setup Mitts](https://github.com/marketplace/actions/setup-mitts).
 
 ## How it works
 

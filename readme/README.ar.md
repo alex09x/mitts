@@ -214,13 +214,14 @@ mitts search | info | login | logout | owner | yank | report | version
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.32
+  - uses: alex09x/mitts@v0
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.32
+  - uses: alex09x/mitts/save@v0
     if: always()
 ```
 
 المدخلات والمخرجات ومفتاح الذاكرة المؤقتة والقيود: [docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md).
+صفحة الإجراء في GitHub Marketplace: [Setup Mitts](https://github.com/marketplace/actions/setup-mitts).
 
 <a id="how-it-works"></a>
 ## كيف يعمل
