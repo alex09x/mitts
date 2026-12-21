@@ -85,7 +85,10 @@ runs:
         fp=$(cd "$MITTS_CACHE_DIR" && find . -type f | LC_ALL=C sort | $sum | cut -c1-16)
         key="$SETUP_MITTS_CACHE_LINE$fp"
         printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
-        if [ "$key" = "${SETUP_MITTS_CACHE_RESTORED:-}" ]; then
+        if [ -z "$(cd "$MITTS_CACHE_DIR" && find . -type f -print -quit)" ]; then
+          echo 'Mitts store is empty; nothing to save.'
+          printf 'changed=false\n' >> "$GITHUB_OUTPUT"
+        elif [ "$key" = "${SETUP_MITTS_CACHE_RESTORED:-}" ]; then
           echo "Mitts store unchanged since $key was restored; nothing to save."
           printf 'changed=false\n' >> "$GITHUB_OUTPUT"
         else
