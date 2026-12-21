@@ -20,10 +20,6 @@ inputs:
     description: Restore the Mitts cache. Pair it with the save action at the end of the job.
     required: false
     default: 'true'
-  cache-key:
-    description: Extra text mixed into the cache key, for example a job name.
-    required: false
-    default: ''
   cache-dir:
     description: Mitts cache root. Empty uses MITTS_CACHE_DIR, then XDG_CACHE_HOME/mitts, then ~/.cache/mitts.
     required: false
@@ -75,17 +71,14 @@ runs:
     - id: key
       shell: bash
       env:
-        # One cache entry per line: runner OS, architecture and cache-key. The save action
-        # appends a fingerprint of the pruned store, because an Actions cache entry cannot be
+        # One cache entry per runner OS and architecture. The save action appends a
+        # fingerprint of the pruned store, because an Actions cache entry cannot be
         # overwritten; the newest entry of the line is restored by prefix.
-        CACHE_RUNNER: mitts-${{ runner.os }}-${{ runner.arch }}
-        CACHE_KEY_TEXT: ${{ inputs.cache-key }}
+        CACHE_LINE: mitts-${{ runner.os }}-${{ runner.arch }}-
         CACHE_ENABLED: ${{ inputs.cache }}
       run: |
         set -euo pipefail
-        line="$CACHE_RUNNER-"
-        [ -z "$CACHE_KEY_TEXT" ] || line="$line$CACHE_KEY_TEXT-"
-        printf 'SETUP_MITTS_CACHE_LINE=%s\n' "$line" >> "$GITHUB_ENV"
+        printf 'SETUP_MITTS_CACHE_LINE=%s\n' "$CACHE_LINE" >> "$GITHUB_ENV"
         printf 'SETUP_MITTS_CACHE=%s\n' "$CACHE_ENABLED" >> "$GITHUB_ENV"
     - id: restore
       if: inputs.cache == 'true'

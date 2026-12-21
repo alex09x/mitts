@@ -42,7 +42,6 @@ jobs:
       # Setup Mitts (GitHub Marketplace) restores the dependencies the native job last saved.
       - uses: alex09x/mitts@v0
         with:
-          cache-key: driver
           cache-dir: ${{ runner.temp }}/mitts-build-cache
       - name: Build Mitts test driver
         run: |
@@ -91,7 +90,6 @@ jobs:
       # driver's dependencies, saved at the end of this job (the isolated suite has its own).
       - uses: alex09x/mitts@v0
         with:
-          cache-key: driver
           cache-dir: ${{ runner.temp }}/mitts-ci-cache
       - name: Use the installed Mitts
         run: |
@@ -211,7 +209,6 @@ jobs:
       # Restores the driver cache the native job of this OS saved; shards do not save.
       - uses: alex09x/mitts@v0
         with:
-          cache-key: driver
           cache-dir: ${{ runner.temp }}/mitts-ci-cache
       - name: Use the installed Mitts
         run: |
@@ -262,8 +259,6 @@ jobs:
           toolchain: 1.98.0
       - id: mitts
         uses: ./
-        with:
-          cache-key: action-smoke
       - name: Installed Mitts builds a crate through the restored cache root
         shell: bash
         env:
@@ -416,7 +411,6 @@ jobs:
       # The released Windows Mitts through Setup Mitts, with the driver cache this job saves.
       - uses: alex09x/mitts@v0
         with:
-          cache-key: driver
           cache-dir: ${{ runner.temp }}/mitts-ci-cache
       - name: Build the exact-source Mitts driver natively (MSVC)
         working-directory: source

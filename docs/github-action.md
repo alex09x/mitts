@@ -18,7 +18,7 @@ Pin the action to a release tag or to a full commit SHA. The setup action instal
 
 Mitts keeps its own content-addressed store and action cache in one directory (by default `~/.cache/mitts`). That directory is the whole cache: Mitts does not need the Cargo registry or `target/` to be restored, so a Cargo-oriented cache action only adds weight.
 
-Each job keeps one cache entry per line: `mitts`, the runner OS and architecture and your `cache-key` text if you set one, followed by a fingerprint of the store, for example `mitts-Linux-X64-3f9c0a1b2d4e5f60` or `mitts-Linux-X64-driver-3f9c0a1b2d4e5f60`. If some jobs of a repository set `cache-key` and others do not, set it on all of them: a job without one restores by the shorter prefix and may pick up another job's entry. The setup action restores the newest entry of the line by prefix. The save action runs `mitts gc`, which bounds the store and drops entries an older Mitts layout left behind, and then fingerprints the sorted list of store files. Store objects are named by their content, so the fingerprint changes exactly when the store does: an unchanged store is not uploaded, and a changed one is saved under its new fingerprint. Neither the lockfile nor the Mitts version is part of the key, because every entry inside the store is already keyed by its own inputs; a store entry that no longer matches is never reused and ages out under `mitts gc`.
+The cache key is `mitts`, the runner OS and architecture, and a fingerprint of the store, for example `mitts-Linux-X64-3f9c0a1b2d4e5f60`. All jobs of one OS and architecture share that line, just as builds on one machine share its store. The setup action restores the newest entry of the line by prefix. The save action runs `mitts gc`, which bounds the store and drops entries an older Mitts layout left behind, and then fingerprints the sorted list of store files. Store objects are named by their content, so the fingerprint changes exactly when the store does: an unchanged store is not uploaded, and a changed one is saved under its new fingerprint. Neither the lockfile nor the Mitts version is part of the key, because every entry inside the store is already keyed by its own inputs; a store entry that no longer matches is never reused and ages out under `mitts gc`.
 
 ## setup action: `alex09x/mitts`
 
@@ -26,7 +26,6 @@ Each job keeps one cache entry per line: `mitts`, the runner OS and architecture
 |---|---|---|
 | `version` | latest stable | Release to install, `vX.Y.Z` or `X.Y.Z`. |
 | `cache` | `true` | Restore the cache. Set `false` to only install. |
-| `cache-key` | empty | Extra text for the key, for example a job name. Use it when jobs build different things. |
 | `cache-dir` | platform default | Cache root. Order when empty: `MITTS_CACHE_DIR`, `XDG_CACHE_HOME/mitts`, `~/.cache/mitts`. |
 
 | Output | Meaning |
@@ -45,7 +44,7 @@ Only trusted runs write the cache: a push, a manual or a scheduled run on the de
 |---|---|---|
 | `max-bytes` | 2 GiB | Prune the store to at most this size before saving, oldest objects first. |
 | `save-on-pull-request` | `false` | Also save from `pull_request` runs whose branch is in this repository. Forks never save. GitHub scopes such a cache to the pull request. |
-| `delete-superseded` | `false` | After a successful save, delete the older entries of the same line on the same branch, so the line keeps one entry. Needs `permissions: actions: write` in the job. |
+| `delete-superseded` | `false` | After a successful save, delete the older entries of the same OS and architecture on the same branch, so the line keeps one entry. Needs `permissions: actions: write` in the job. |
 | `token` | `github.token` | Token used to list and delete superseded caches. |
 
 Use `if: always()` to keep the work of a failed build, which still speeds up the retry. The save action must run after the setup action in the same job.

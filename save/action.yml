@@ -21,7 +21,7 @@ inputs:
     required: false
     default: 'false'
   delete-superseded:
-    description: After a successful save, delete the older caches of the same line (runner, cache-key and branch), so the line keeps one entry. The job needs the permission actions write.
+    description: After a successful save, delete the older caches of the same runner OS, architecture and branch, so each keeps one entry. The job needs the permission actions write.
     required: false
     default: 'false'
   token:
