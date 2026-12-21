@@ -16,8 +16,11 @@ on:
         type: string
         default: ''
 
+# actions: write lets a failed job cancel the whole run and the save steps delete
+# superseded caches on main.
 permissions:
   contents: read
+  actions: write
 
 # A newer push to the same pull request supersedes the older run. Pushes to main and reused
 # release runs get a unique group, so they are never cancelled or queued behind each other.
@@ -58,11 +61,19 @@ jobs:
           python scripts/check_readme_translations.py
       - name: Validate GitHub Actions syntax
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+      # A failed job cancels the whole run, so a red pull request or push reports at once
+      # instead of waiting for jobs that can no longer turn it green. Runs called from the
+      # release workflow are left to it.
+      - name: Cancel the run after a failure
+        if: failure() && (github.event_name == 'pull_request' || github.event_name == 'push')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
   native:
-    # actions: write lets the save step delete this line's superseded caches on main.
-    permissions:
-      contents: read
-      actions: write
     strategy:
       fail-fast: false
       matrix:
@@ -168,6 +179,18 @@ jobs:
         if: always()
         with:
           delete-superseded: 'true'
+      # A failed job cancels the whole run, so a red pull request or push reports at once
+      # instead of waiting for jobs that can no longer turn it green. Runs called from the
+      # release workflow are left to it.
+      - name: Cancel the run after a failure
+        if: failure() && (github.event_name == 'pull_request' || github.event_name == 'push')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
   # The per-target isolation probe builds and runs every test target alone, which used to be
   # a 45 minute serial tail of the native job on Linux. Shards run in parallel with the full
   # suite; together they still cover every target exactly once per operating system.
@@ -236,13 +259,21 @@ jobs:
         if: always()
         working-directory: source
         run: git diff --exit-code -- Cargo.toml Cargo.lock
+      # A failed job cancels the whole run, so a red pull request or push reports at once
+      # instead of waiting for jobs that can no longer turn it green. Runs called from the
+      # release workflow are left to it.
+      - name: Cancel the run after a failure
+        if: failure() && (github.event_name == 'pull_request' || github.event_name == 'push')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
   # The published setup and save actions, run from this checkout exactly as a consumer would.
   action:
     name: action (${{ matrix.os }})
-    # actions: write lets the save step delete this line's superseded caches on main.
-    permissions:
-      contents: read
-      actions: write
     strategy:
       fail-fast: false
       matrix:
@@ -280,6 +311,18 @@ jobs:
         with:
           max-bytes: '1073741824'
           delete-superseded: 'true'
+      # A failed job cancels the whole run, so a red pull request or push reports at once
+      # instead of waiting for jobs that can no longer turn it green. Runs called from the
+      # release workflow are left to it.
+      - name: Cancel the run after a failure
+        if: failure() && (github.event_name == 'pull_request' || github.event_name == 'push')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
   # Real RISC-V hardware: RISE RISC-V Runners (https://ci.riseproject.dev), free for open
   # source. The x86_64 job cross-builds the exact-source Mitts driver; the riscv64 job runs
   # the end-to-end smoke set with it on a physical board. Not part of the gate: the shared
@@ -335,6 +378,18 @@ jobs:
           name: mitts-riscv64-driver
           path: ${{ runner.temp }}/driver/mitts
           if-no-files-found: error
+      # A failed job cancels the whole run, so a red pull request or push reports at once
+      # instead of waiting for jobs that can no longer turn it green. Runs called from the
+      # release workflow are left to it.
+      - name: Cancel the run after a failure
+        if: failure() && (github.event_name == 'pull_request' || github.event_name == 'push')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
   riscv64:
     needs: riscv-driver
     # Shared hardware outside GitHub: only code this repository's own writers pushed runs
@@ -383,12 +438,20 @@ jobs:
         if: always()
         working-directory: source
         run: git diff --exit-code -- Cargo.toml Cargo.lock
+      # A failed job cancels the whole run, so a red pull request or push reports at once
+      # instead of waiting for jobs that can no longer turn it green. Runs called from the
+      # release workflow are left to it.
+      - name: Cancel the run after a failure
+        if: failure() && (github.event_name == 'pull_request' || github.event_name == 'push')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
   windows:
     name: native (windows-2022)
-    # actions: write lets the save step delete this line's superseded caches on main.
-    permissions:
-      contents: read
-      actions: write
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -449,6 +512,18 @@ jobs:
         if: always()
         with:
           delete-superseded: 'true'
+      # A failed job cancels the whole run, so a red pull request or push reports at once
+      # instead of waiting for jobs that can no longer turn it green. Runs called from the
+      # release workflow are left to it.
+      - name: Cancel the run after a failure
+        if: failure() && (github.event_name == 'pull_request' || github.event_name == 'push')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
   gate:
     if: always()
     needs: [automation, native, probe, action, windows]
