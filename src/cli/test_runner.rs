@@ -226,7 +226,12 @@ pub fn execute_test_binaries_with_plan(
             }
             if failure_code.is_none() {
                 failure_code = Some(status.code().unwrap_or(101));
-                failed_harness = Some(desc.clone());
+                failed_harness = Some(
+                    match crate::adapter::rust::runtime_library_path::abnormal_exit(status.code()) {
+                        Some(exit) => format!("{desc} ({exit})"),
+                        None => desc.clone(),
+                    },
+                );
             }
             if !args.no_fail_fast {
                 break;
