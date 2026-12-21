@@ -59,6 +59,20 @@ pub fn handle_explain(args: &ExplainArgs) -> i32 {
             return 1;
         }
     }
+    match crate::cli::explain_compare::run(
+        args.snapshot.as_deref(),
+        args.compare.as_deref(),
+        args.json,
+        &opt,
+        &explanation,
+    ) {
+        Ok(true) => return 0,
+        Ok(false) => {}
+        Err(err) => {
+            Ui::report_error(&err);
+            return 1;
+        }
+    }
     if args.json {
         match serde_json::to_string_pretty(&explanation) {
             Ok(json_str) => {
@@ -112,8 +126,7 @@ pub fn handle_explain(args: &ExplainArgs) -> i32 {
         }
         println!("     Eligibility: {}", unit.cache_eligibility);
     }
-    println!("\nActive Milestone: M3 (Fast parallel fetcher & Cargo.lock resolution)");
-    println!("Cache Policy:     Immutable CAS, Action Cache, and Global Source Store");
+    println!("\nCache Policy:     Immutable CAS, Action Cache, and Global Source Store");
     println!("Coexistence:      Ordinary Cargo target/ and rust-analyzer untouched");
     0
 }
