@@ -49,6 +49,16 @@
 
 ---
 
+Linux 또는 macOS에 설치한 뒤 아무 Cargo 프로젝트나 빌드하세요.
+
+```sh
+curl -fsSL https://mittsbuild.com/install.sh | sh
+cd your-cargo-project
+mitts build
+```
+
+Windows 및 자세한 내용: [빠른 시작](#quick-start).
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts와 Cargo가 새 git 워크트리 두 개에서 delta의 같은 커밋을 나란히 빌드합니다. Mitts는 10.4초, Cargo는 26.8초에 끝납니다">
 </p>
@@ -419,17 +429,17 @@ Mitts는 Cargo와 동일한 기본 출력 경로를 사용합니다. 공유 아�
 
 ## 인용
 
-Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.5.32 버전의 DOI는 [10.5281/zenodo.25401875](https://doi.org/10.5281/zenodo.25401875)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
+Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.6.3 버전의 DOI는 [10.5281/zenodo.25478651](https://doi.org/10.5281/zenodo.25478651)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
 
 ```bibtex
-@software{panasenko_2026_25401875,
+@software{panasenko_2026_25478651,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.32},
-  doi       = {10.5281/zenodo.25401875},
-  url       = {https://doi.org/10.5281/zenodo.25401875}
+  version   = {0.6.3},
+  doi       = {10.5281/zenodo.25478651},
+  url       = {https://doi.org/10.5281/zenodo.25478651}
 }
 ```
 

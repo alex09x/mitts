@@ -49,6 +49,16 @@
 
 ---
 
+Установите на Linux или macOS и соберите любой Cargo-проект:
+
+```sh
+curl -fsSL https://mittsbuild.com/install.sh | sh
+cd your-cargo-project
+mitts build
+```
+
+Windows и подробности: [Быстрый старт](#quick-start).
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts и Cargo собирают один и тот же коммит delta рядом, в двух свежих git worktree: Mitts заканчивает за 10,4 секунды, Cargo за 26,8 секунды">
 </p>
@@ -542,17 +552,17 @@ Mitts использует те же стандартные пути вывод�
 
 ## Цитирование
 
-Чтобы сослаться на Mitts, используйте архивированный релиз. Концептуальный DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) всегда ведёт к последней версии; DOI версии 0.5.32 — [10.5281/zenodo.25401875](https://doi.org/10.5281/zenodo.25401875). Кнопка GitHub «Cite this repository» читает [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Чтобы сослаться на Mitts, используйте архивированный релиз. Концептуальный DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) всегда ведёт к последней версии; DOI версии 0.6.3 — [10.5281/zenodo.25478651](https://doi.org/10.5281/zenodo.25478651). Кнопка GitHub «Cite this repository» читает [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25401875,
+@software{panasenko_2026_25478651,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.32},
-  doi       = {10.5281/zenodo.25401875},
-  url       = {https://doi.org/10.5281/zenodo.25401875}
+  version   = {0.6.3},
+  doi       = {10.5281/zenodo.25478651},
+  url       = {https://doi.org/10.5281/zenodo.25478651}
 }
 ```
 

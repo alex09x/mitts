@@ -43,6 +43,16 @@
 
 ---
 
+Install on Linux or macOS, then build any Cargo project:
+
+```sh
+curl -fsSL https://mittsbuild.com/install.sh | sh
+cd your-cargo-project
+mitts build
+```
+
+Windows and the details: [Quick start](#quick-start).
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts and Cargo build the same commit of delta side by side in two fresh git worktrees: Mitts finishes in 10.4 seconds, Cargo in 26.8 seconds">
 </p>
@@ -545,19 +555,19 @@ Architecture decisions: [docs/decisions](https://github.com/alex09x/mitts/blob/m
 
 To cite Mitts, use the archived release. The concept DOI
 [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) always resolves to the
-latest version; the version DOI of 0.5.32 is
-[10.5281/zenodo.25401875](https://doi.org/10.5281/zenodo.25401875). GitHub's
+latest version; the version DOI of 0.6.3 is
+[10.5281/zenodo.25478651](https://doi.org/10.5281/zenodo.25478651). GitHub's
 "Cite this repository" reads [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25401875,
+@software{panasenko_2026_25478651,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.32},
-  doi       = {10.5281/zenodo.25401875},
-  url       = {https://doi.org/10.5281/zenodo.25401875}
+  version   = {0.6.3},
+  doi       = {10.5281/zenodo.25478651},
+  url       = {https://doi.org/10.5281/zenodo.25478651}
 }
 ```
 

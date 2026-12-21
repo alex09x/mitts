@@ -51,6 +51,20 @@
 
 ---
 
+ثبّته على Linux أو macOS ثم ابنِ أي مشروع Cargo:
+
+<div dir="ltr">
+
+```sh
+curl -fsSL https://mittsbuild.com/install.sh | sh
+cd your-cargo-project
+mitts build
+```
+
+</div>
+
+نظام Windows والتفاصيل: [البدء السريع](#quick-start).
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="يبني Mitts وCargo الإيداع نفسه من delta جنبًا إلى جنب في شجرتي عمل git جديدتين: ينتهي Mitts في 10.4 ثانية وCargo في 26.8 ثانية">
 </p>
@@ -464,19 +478,19 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 <a id="citation"></a>
 ## الاستشهاد
 
-للاستشهاد بـ Mitts، استخدم الإصدار المؤرشف. يشير معرّف DOI المفاهيمي <bdi>[10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)</bdi> دائماً إلى أحدث إصدار؛ ومعرّف DOI للإصدار 0.5.32 هو <bdi>[10.5281/zenodo.25401875](https://doi.org/10.5281/zenodo.25401875)</bdi>. تقرأ ميزة «Cite this repository» في GitHub الملف <bdi>[CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)</bdi>.
+للاستشهاد بـ Mitts، استخدم الإصدار المؤرشف. يشير معرّف DOI المفاهيمي <bdi>[10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)</bdi> دائماً إلى أحدث إصدار؛ ومعرّف DOI للإصدار 0.6.3 هو <bdi>[10.5281/zenodo.25478651](https://doi.org/10.5281/zenodo.25478651)</bdi>. تقرأ ميزة «Cite this repository» في GitHub الملف <bdi>[CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)</bdi>.
 
 <div dir="ltr">
 
 ```bibtex
-@software{panasenko_2026_25401875,
+@software{panasenko_2026_25478651,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.32},
-  doi       = {10.5281/zenodo.25401875},
-  url       = {https://doi.org/10.5281/zenodo.25401875}
+  version   = {0.6.3},
+  doi       = {10.5281/zenodo.25478651},
+  url       = {https://doi.org/10.5281/zenodo.25478651}
 }
 ```
 
