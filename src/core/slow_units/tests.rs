@@ -18,6 +18,12 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The moment `after` the unit started. Notices are checked at such moments instead of
+/// after a sleep: a sleep on a busy machine can overrun into the next multiple.
+fn moment(guard: &UnitGuard, after: Duration) -> Instant {
+    ACTIVE.lock().unwrap()[&guard.0].started + after
+}
+
 #[test]
 fn thresholds_parse_like_durations() {
     let s = Duration::from_secs;
@@ -85,27 +91,28 @@ fn the_progress_line_names_the_longest_running_first() {
 #[test]
 fn a_slow_unit_is_announced_once_per_threshold_with_its_command_first() {
     let _serial = serial();
-    let threshold = Duration::from_millis(40);
+    let s = Duration::from_secs;
     let guard = start(
         "slowpkg slowpkg (lib)".into(),
         "rustc --crate-name slowpkg src/lib.rs".into(),
         "codegen-units=1".into(),
     );
-    assert!(due_notices(threshold).is_empty(), "not slow yet");
-    std::thread::sleep(Duration::from_millis(50));
-    let first = due_notices(threshold);
+    let notices = |after| due_notices_at(s(40), moment(&guard, s(after)));
+    assert!(notices(39).is_empty(), "not slow yet");
+    let first = notices(40);
     assert_eq!(first.len(), 1, "{first:?}");
     assert!(
-        first[0].starts_with("⏳ slowpkg slowpkg (lib) still running after 0s (codegen-units=1)")
+        first[0].starts_with("⏳ slowpkg slowpkg (lib) still running after 40s (codegen-units=1)"),
+        "{first:?}"
     );
     assert!(first[0].contains("\n   rustc --crate-name slowpkg src/lib.rs"));
-    assert!(
-        due_notices(threshold).is_empty(),
-        "announced once per multiple"
-    );
-    std::thread::sleep(Duration::from_millis(45));
-    let second = due_notices(threshold);
+    assert!(notices(79).is_empty(), "announced once per multiple");
+    let second = notices(80);
     assert_eq!(second.len(), 1, "{second:?}");
+    assert!(
+        second[0].contains("still running after 1m20s"),
+        "{second:?}"
+    );
     assert!(
         !second[0].contains("rustc"),
         "the command is printed once: {second:?}"
@@ -133,33 +140,36 @@ fn phases_split_the_time_into_front_end_and_code_generation() {
 #[test]
 fn a_unit_with_phases_says_which_phase_it_is_in() {
     let _serial = serial();
-    let threshold = Duration::from_millis(40);
+    let s = Duration::from_secs;
     let guard = start(
         "lib lib (lib)".into(),
         "rustc --crate-name lib".into(),
         "codegen-units=1".into(),
     );
+    let front_end = || ACTIVE.lock().unwrap()[&guard.0].front_end;
     guard.track_phases();
-    std::thread::sleep(Duration::from_millis(50));
-    let first = due_notices(threshold);
+    let first = due_notices_at(s(40), moment(&guard, s(50)));
     assert_eq!(first.len(), 1, "{first:?}");
     assert!(
         first[0].starts_with(
-            "⏳ lib lib (lib) still running after 0s: still in the front end \
+            "⏳ lib lib (lib) still running after 50s: still in the front end \
              (parsing, macros, type checking) (codegen-units=1)"
         ),
         "{first:?}"
     );
     guard.front_end_done();
-    std::thread::sleep(Duration::from_millis(45));
-    let second = due_notices(threshold);
+    // A second report of the front end's end keeps the first time.
+    let reported = front_end();
+    assert!(reported.is_some());
+    guard.front_end_done();
+    assert_eq!(front_end(), reported);
+    ACTIVE.lock().unwrap().get_mut(&guard.0).unwrap().front_end = Some(s(60));
+    let second = due_notices_at(s(40), moment(&guard, s(95)));
     assert_eq!(second.len(), 1, "{second:?}");
     assert!(
-        second[0].contains(": front end 0s, code generation 0s"),
+        second[0].contains(": front end 1m00s, code generation 35s"),
         "{second:?}"
     );
-    // A second report of the front end's end keeps the first time.
-    guard.front_end_done();
     drop(guard);
 }
 

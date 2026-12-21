@@ -13,7 +13,8 @@
 # Every test that builds is expected to use its own cache root; this runner is
 # the guard that proves no test reached the default store, which resolves to
 # $MITTS_CACHE_DIR, $XDG_CACHE_HOME/mitts or ~/.cache/mitts. It gives the whole
-# run a throwaway HOME and XDG_CACHE_HOME, drops inherited MITTS_* variables,
+# run a throwaway HOME and XDG_CACHE_HOME, drops inherited MITTS_* variables and
+# CMake compiler launchers (compiles behind ccache are not cached: docs/cmake.md),
 # keeps the real Cargo and rustup homes so no sources are re-downloaded, reports
 # which stores (if any) still appeared under the throwaway home, and fails if
 # anything in the real default store changed during the run.
@@ -56,7 +57,7 @@ command=("${MITTS_CI_BIN:-mitts}" "${MITTS_TEST_COMMAND:-test}" --workspace --ca
 
 drop=()
 while IFS='=' read -r name _; do
-  case $name in MITTS_*) drop+=("-u" "$name") ;; esac
+  case $name in MITTS_* | CMAKE_C_COMPILER_LAUNCHER | CMAKE_CXX_COMPILER_LAUNCHER) drop+=("-u" "$name") ;; esac
 done < <(env)
 
 cd "$repo"

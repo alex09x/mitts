@@ -1,0 +1,25 @@
+# Mitts Build — dependency updates.
+# Copyright (c) 2026 Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+# Project: https://github.com/alex09x/mitts
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Minor and patch updates come as one pull request a week, so they cost one CI run. Major
+# updates come one by one. There is no `cargo` ecosystem here: Dependabot updates a lockfile
+# by running Cargo, which this repository's automation does not do (AGENTS.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: [/, /save]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    labels: [infra]
+    groups:
+      actions:
+        update-types: [minor, patch]
+    ignore:
+      # This repository's own action. CI follows the public v0 tag on purpose.
+      - dependency-name: alex09x/mitts
+      - dependency-name: alex09x/mitts/save

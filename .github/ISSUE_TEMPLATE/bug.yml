@@ -1,0 +1,48 @@
+# Mitts Build — bug report form.
+# Copyright (c) 2026 Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+# Project: https://github.com/alex09x/mitts
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: Bug report
+description: Something fails, or behaves differently from Cargo
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and full output
+      description: Add `-v` or `-vv` to see every rustc command. Remove anything private.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `mitts --version` and `rustc -vV`, plus your OS and architecture.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: project
+    attributes:
+      label: A project that shows it
+      description: A small reproduction, or a public repository and commit.
+  - type: dropdown
+    id: cargo
+    attributes:
+      label: Does Cargo behave differently on the same project and command?
+      options:
+        - "Yes"
+        - "No"
+        - Not checked
+    validations:
+      required: true

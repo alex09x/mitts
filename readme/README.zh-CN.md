@@ -48,6 +48,16 @@
 
 ---
 
+在 Linux 或 macOS 上安装，然后构建任意 Cargo 项目：
+
+```sh
+curl -fsSL https://mittsbuild.com/install.sh | sh
+cd your-cargo-project
+mitts build
+```
+
+Windows 与详细说明：[快速开始](#quick-start)。
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts 和 Cargo 在两个全新的 git worktree 中并排构建 delta 的同一个提交：Mitts 用时 10.4 秒，Cargo 用时 26.8 秒">
 </p>
@@ -417,17 +427,17 @@ Mitts 使用与 Cargo 相同的默认输出路径。其共享工件存储保持�
 
 ## 引用
 
-引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.5.32 的版本 DOI 为 [10.5281/zenodo.25401875](https://doi.org/10.5281/zenodo.25401875)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
+引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.6.3 的版本 DOI 为 [10.5281/zenodo.25478651](https://doi.org/10.5281/zenodo.25478651)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
 
 ```bibtex
-@software{panasenko_2026_25401875,
+@software{panasenko_2026_25478651,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.32},
-  doi       = {10.5281/zenodo.25401875},
-  url       = {https://doi.org/10.5281/zenodo.25401875}
+  version   = {0.6.3},
+  doi       = {10.5281/zenodo.25478651},
+  url       = {https://doi.org/10.5281/zenodo.25478651}
 }
 ```
 

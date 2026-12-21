@@ -248,10 +248,15 @@ pub fn format_elapsed(elapsed: Duration) -> String {
 /// The lines due now: a process past `n` multiples of `threshold` is announced once for
 /// each new multiple, with its command the first time.
 pub fn due_notices(threshold: Duration) -> Vec<String> {
+    due_notices_at(threshold, Instant::now())
+}
+
+/// [`due_notices`] as of `now`.
+fn due_notices_at(threshold: Duration, now: Instant) -> Vec<String> {
     let mut lines = Vec::new();
     let mut active = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
     for unit in active.values_mut() {
-        let elapsed = unit.started.elapsed();
+        let elapsed = now.saturating_duration_since(unit.started);
         let multiple = (elapsed.as_nanos() / threshold.as_nanos().max(1)) as u32;
         if multiple <= unit.announced {
             continue;

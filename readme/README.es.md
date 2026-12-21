@@ -49,6 +49,16 @@
 
 ---
 
+Instálalo en Linux o macOS y compila cualquier proyecto de Cargo:
+
+```sh
+curl -fsSL https://mittsbuild.com/install.sh | sh
+cd your-cargo-project
+mitts build
+```
+
+Windows y los detalles: [Inicio rápido](#quick-start).
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/alex09x/mitts/main/site/media/mitts-vs-cargo.gif" width="920" alt="Mitts y Cargo compilan el mismo commit de delta lado a lado en dos worktrees de git nuevos: Mitts termina en 10,4 segundos y Cargo en 26,8 segundos">
 </p>
@@ -432,17 +442,17 @@ Decisiones de arquitectura: [docs/decisions](https://github.com/alex09x/mitts/bl
 <a id="citation"></a>
 ## Cómo citar
 
-Para citar Mitts, usa la versión archivada. El DOI de concepto [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) siempre apunta a la última versión; el DOI de la versión 0.5.32 es [10.5281/zenodo.25401875](https://doi.org/10.5281/zenodo.25401875). La opción «Cite this repository» de GitHub lee [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Para citar Mitts, usa la versión archivada. El DOI de concepto [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) siempre apunta a la última versión; el DOI de la versión 0.6.3 es [10.5281/zenodo.25478651](https://doi.org/10.5281/zenodo.25478651). La opción «Cite this repository» de GitHub lee [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25401875,
+@software{panasenko_2026_25478651,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.5.32},
-  doi       = {10.5281/zenodo.25401875},
-  url       = {https://doi.org/10.5281/zenodo.25401875}
+  version   = {0.6.3},
+  doi       = {10.5281/zenodo.25478651},
+  url       = {https://doi.org/10.5281/zenodo.25478651}
 }
 ```
 
