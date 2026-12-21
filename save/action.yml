@@ -81,11 +81,18 @@ runs:
         mitts gc --cache-dir "$MITTS_CACHE_DIR" --max-bytes "$MAX_BYTES"
         # Store objects are named by their content, so the sorted file list changes exactly
         # when the store does. It names the new entry; an unchanged store is not uploaded.
+        # Left out: the toolchain and env! memos (keyed on the compiler's mtime and the
+        # checkout path, so a fresh runner names them anew every run), the jobserver and
+        # lock files. They are not cache content, and counting them uploaded the whole
+        # store again on every run.
         if command -v sha256sum >/dev/null; then sum=sha256sum; else sum='shasum -a 256'; fi
-        fp=$(cd "$MITTS_CACHE_DIR" && find . -type f | LC_ALL=C sort | $sum | cut -c1-16)
+        files=$(cd "$MITTS_CACHE_DIR" && find . -type f \
+          ! -path './toolchain/*' ! -path './env_macros/*' ! -path './jobserver/*' \
+          ! -path '*/locks/*' ! -name '.gc.lock' ! -name '.auto-gc' | LC_ALL=C sort)
+        fp=$(printf '%s\n' "$files" | $sum | cut -c1-16)
         key="$SETUP_MITTS_CACHE_LINE$fp"
         printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
-        if [ -z "$(cd "$MITTS_CACHE_DIR" && find . -type f -print -quit)" ]; then
+        if [ -z "$files" ]; then
           echo 'Mitts store is empty; nothing to save.'
           printf 'changed=false\n' >> "$GITHUB_OUTPUT"
         elif [ "$key" = "${SETUP_MITTS_CACHE_RESTORED:-}" ]; then

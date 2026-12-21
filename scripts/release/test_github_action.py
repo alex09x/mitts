@@ -157,6 +157,38 @@ class PruneFingerprintTests(unittest.TestCase):
             (store / "objects").mkdir(parents=True)
             self.assertEqual(self.prune(store)["changed"], "false")
 
+    def test_machine_local_memos_and_locks_do_not_change_the_key(self):
+        # A runner installs a fresh toolchain and checks out to its own path, so the probe
+        # and env! memos and the lock files get new names on every run. They are not cache
+        # content: a store that differs only in them is the same store.
+        memos = [
+            "toolchain/rustc-vV-1111.json",
+            "env_macros/2222.json",
+            "jobserver/slots/slot_7.lock",
+            "v2/x86_64-unknown-linux-gnu/abcd/locks/33/44.lock",
+            ".gc.lock",
+            ".auto-gc",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "store"
+            for name in memos:
+                (store / name).parent.mkdir(parents=True, exist_ok=True)
+                (store / name).write_text("m")
+            self.assertEqual(self.prune(store)["changed"], "false")
+            cas = store / "v2/x86_64-unknown-linux-gnu/abcd/cas/aa/aa11"
+            cas.parent.mkdir(parents=True)
+            cas.write_text("x")
+            first = self.prune(store)
+            self.assertEqual(first["changed"], "true")
+            for name in memos:
+                path = store / name
+                if path.parent == store:
+                    path.write_text("rewritten")
+                else:
+                    (path.parent / ("next-" + path.name)).write_text("m")
+            again = self.prune(store, restored=first["key"])
+            self.assertEqual(again, {"key": first["key"], "changed": "false"})
+
 def policy_script():
     """The bash body of the save action's policy step."""
     text = SAVE.read_text()
