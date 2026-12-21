@@ -60,6 +60,10 @@ jobs:
       - name: Validate GitHub Actions syntax
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
   native:
+    # actions: write lets the save step delete this line's superseded caches on main.
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
@@ -164,6 +168,8 @@ jobs:
       # The driver and Clippy reuse what this run compiled on the next run of this OS.
       - uses: alex09x/mitts/save@v0
         if: always()
+        with:
+          delete-superseded: 'true'
   # The per-target isolation probe builds and runs every test target alone, which used to be
   # a 45 minute serial tail of the native job on Linux. Shards run in parallel with the full
   # suite; together they still cover every target exactly once per operating system.
@@ -236,6 +242,10 @@ jobs:
   # The published setup and save actions, run from this checkout exactly as a consumer would.
   action:
     name: action (${{ matrix.os }})
+    # actions: write lets the save step delete this line's superseded caches on main.
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
@@ -274,6 +284,7 @@ jobs:
       - uses: ./save
         with:
           max-bytes: '1073741824'
+          delete-superseded: 'true'
   # Real RISC-V hardware: RISE RISC-V Runners (https://ci.riseproject.dev), free for open
   # source. The x86_64 job cross-builds the exact-source Mitts driver; the riscv64 job runs
   # the end-to-end smoke set with it on a physical board. Not part of the gate: the shared
@@ -379,6 +390,10 @@ jobs:
         run: git diff --exit-code -- Cargo.toml Cargo.lock
   windows:
     name: native (windows-2022)
+    # actions: write lets the save step delete this line's superseded caches on main.
+    permissions:
+      contents: read
+      actions: write
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -438,6 +453,8 @@ jobs:
         run: git diff --exit-code -- Cargo.toml Cargo.lock
       - uses: alex09x/mitts/save@v0
         if: always()
+        with:
+          delete-superseded: 'true'
   gate:
     if: always()
     needs: [automation, native, probe, action, windows]

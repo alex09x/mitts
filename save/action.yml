@@ -20,6 +20,14 @@ inputs:
     description: Also save from pull requests of this repository. Pull requests from forks never save. By default only pushes to the default branch or to a protected branch save, and pull requests only restore.
     required: false
     default: 'false'
+  delete-superseded:
+    description: After a successful save, delete the older caches of the same line (runner, cache-key and branch), so the line keeps one entry. The job needs the permission actions write.
+    required: false
+    default: 'false'
+  token:
+    description: Token for deleting superseded caches.
+    required: false
+    default: ${{ github.token }}
 
 runs:
   using: composite
@@ -57,21 +65,66 @@ runs:
         [ "$save" = true ] || echo "Mitts cache not saved: $why."
         printf 'save=%s\n' "$save" >> "$GITHUB_OUTPUT"
     - id: prune
-      if: steps.policy.outputs.save == 'true' && env.SETUP_MITTS_CACHE == 'true' && env.SETUP_MITTS_CACHE_HIT != 'true'
+      if: steps.policy.outputs.save == 'true' && env.SETUP_MITTS_CACHE == 'true'
       shell: bash
       env:
         MAX_BYTES: ${{ inputs.max-bytes }}
       run: |
         set -euo pipefail
-        [ -n "${SETUP_MITTS_CACHE_KEY:-}" ] && [ -d "${MITTS_CACHE_DIR:-}" ] || {
+        [ -n "${SETUP_MITTS_CACHE_LINE:-}" ] && [ -d "${MITTS_CACHE_DIR:-}" ] || {
           echo 'Run the setup action first; nothing to save.' >&2
           exit 1
         }
         case "$MAX_BYTES" in ''|*[!0-9]*) echo 'max-bytes must be a whole number' >&2; exit 2 ;; esac
-        # Prune before upload so the saved cache stays bounded and free of stale entries.
+        # Prune before upload so the saved cache stays bounded and free of stale entries,
+        # including layouts an older Mitts wrote.
         mitts gc --cache-dir "$MITTS_CACHE_DIR" --max-bytes "$MAX_BYTES"
-    - if: steps.policy.outputs.save == 'true' && env.SETUP_MITTS_CACHE == 'true' && env.SETUP_MITTS_CACHE_HIT != 'true'
+        # Store objects are named by their content, so the sorted file list changes exactly
+        # when the store does. It names the new entry; an unchanged store is not uploaded.
+        if command -v sha256sum >/dev/null; then sum=sha256sum; else sum='shasum -a 256'; fi
+        fp=$(cd "$MITTS_CACHE_DIR" && find . -type f | LC_ALL=C sort | $sum | cut -c1-16)
+        key="$SETUP_MITTS_CACHE_LINE$fp"
+        printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+        if [ "$key" = "${SETUP_MITTS_CACHE_RESTORED:-}" ]; then
+          echo "Mitts store unchanged since $key was restored; nothing to save."
+          printf 'changed=false\n' >> "$GITHUB_OUTPUT"
+        else
+          printf 'changed=true\n' >> "$GITHUB_OUTPUT"
+        fi
+    - id: save
+      if: steps.prune.outputs.changed == 'true'
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ env.MITTS_CACHE_DIR }}
-        key: ${{ env.SETUP_MITTS_CACHE_KEY }}
+        key: ${{ steps.prune.outputs.key }}
+    # Every save writes a new immutable entry, so without this the line keeps one entry per
+    # store state until GitHub evicts it. Only older entries of this exact line (the line
+    # prefix plus a fingerprint) on this ref go.
+    - if: steps.save.outcome == 'success' && inputs.delete-superseded == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        REF: ${{ github.ref }}
+        SETUP_MITTS_CACHE_KEY: ${{ steps.prune.outputs.key }}
+      run: |
+        set -uo pipefail
+        command -v gh >/dev/null || { echo '::warning::gh is not installed; superseded Mitts caches kept.'; exit 0; }
+        # gh's built-in jq reads the line and the new key from the environment.
+        ids=$(gh cache list --ref "$REF" --key "$SETUP_MITTS_CACHE_LINE" --limit 100 \
+          --json id,key,createdAt --jq '
+            $ENV.SETUP_MITTS_CACHE_LINE as $line | $ENV.SETUP_MITTS_CACHE_KEY as $ours
+            | (map(select(.key == $ours)) | first | .createdAt) as $new
+            | if $new == null then empty else .[]
+              | select(.key != $ours and .createdAt < $new and .key[0:($line | length)] == $line)
+              | select(.key[($line | length):] | test("^[0-9a-f]{16}$"))
+              | "\(.id) \(.key)" end') \
+          || { echo '::warning::Could not list caches; superseded Mitts caches kept.'; exit 0; }
+        [ -n "$ids" ] || { echo 'No superseded Mitts caches.'; exit 0; }
+        while read -r id key; do
+          if gh cache delete "$id" >/dev/null; then
+            echo "Deleted superseded cache $key"
+          else
+            echo "::warning::Could not delete cache $key; the job needs permission actions write."
+          fi
+        done <<<"$ids"

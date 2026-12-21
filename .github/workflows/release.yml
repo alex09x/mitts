@@ -69,6 +69,10 @@ jobs:
   validate:
     if: needs.prior-ci.outputs.reused != 'true'
     needs: [source, prior-ci]
+    # The called CI's save steps delete superseded caches, which needs actions: write.
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.source.outputs.sha }}
