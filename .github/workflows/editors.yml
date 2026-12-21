@@ -60,7 +60,7 @@ jobs:
         with:
           cache: 'false'
       - id: editor
-        uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1.6.1
+        uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1.6.2
         with:
           version: stable
           neovim: ${{ matrix.editor == 'neovim' }}
@@ -272,7 +272,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Tests, plugin zip and its checks
         env:
           MITTS_JB_E2E: '1'
