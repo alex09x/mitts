@@ -57,6 +57,7 @@ pub(super) fn for_test(args: &TestArgs) -> RustBuildOptions {
         all_bins: args.bins || args.all_targets,
         lib_only: args.lib || args.all_targets,
         doc_only: args.doc,
+        doctest_plan: false,
         exclude: args.exclude.clone(),
         example_targets: args.example.clone(),
         test_all_examples: all_examples,

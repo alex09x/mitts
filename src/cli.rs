@@ -111,13 +111,7 @@ pub enum Commands {
     Publish(PublishArgs),
 
     /// Prune old or unreferenced CAS objects according to storage quotas
-    Gc {
-        #[command(flatten)]
-        args: GcArgs,
-        /// Prune only pre-v2 local build artifacts while the cache is idle
-        #[arg(long, conflicts_with_all = ["max_bytes", "max_age_secs"])]
-        legacy: bool,
-    },
+    Gc(GcArgs),
 
     /// Remove generated artifacts and fast build lock for the workspace
     Clean(CleanArgs),
@@ -576,6 +570,14 @@ pub struct ExplainArgs {
     /// Write derived compilation unit ActionKeys (JSON) to a file
     #[arg(long, value_name = "FILE")]
     pub keys: Option<PathBuf>,
+
+    /// Save each unit's cache key with the features, flags, sources and dependencies it comes from
+    #[arg(long, value_name = "FILE")]
+    pub snapshot: Option<PathBuf>,
+
+    /// Compare with a saved --snapshot: which units keep their key and why the others changed
+    #[arg(long, value_name = "FILE")]
+    pub compare: Option<PathBuf>,
 }
 
 #[derive(Args, Debug, Clone, Default)]
@@ -703,6 +705,7 @@ pub mod coverage_tools;
 pub mod coverage_types;
 pub mod diagnostic;
 pub mod doc;
+pub mod explain_compare;
 pub mod external;
 pub mod fix;
 pub mod fmt;

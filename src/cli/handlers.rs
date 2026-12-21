@@ -59,6 +59,20 @@ pub fn handle_explain(args: &ExplainArgs) -> i32 {
             return 1;
         }
     }
+    match crate::cli::explain_compare::run(
+        args.snapshot.as_deref(),
+        args.compare.as_deref(),
+        args.json,
+        &opt,
+        &explanation,
+    ) {
+        Ok(true) => return 0,
+        Ok(false) => {}
+        Err(err) => {
+            Ui::report_error(&err);
+            return 1;
+        }
+    }
     if args.json {
         match serde_json::to_string_pretty(&explanation) {
             Ok(json_str) => {
@@ -112,8 +126,7 @@ pub fn handle_explain(args: &ExplainArgs) -> i32 {
         }
         println!("     Eligibility: {}", unit.cache_eligibility);
     }
-    println!("\nActive Milestone: M3 (Fast parallel fetcher & Cargo.lock resolution)");
-    println!("Cache Policy:     Immutable CAS, Action Cache, and Global Source Store");
+    println!("\nCache Policy:     Immutable CAS, Action Cache, and Global Source Store");
     println!("Coexistence:      Ordinary Cargo target/ and rust-analyzer untouched");
     0
 }
@@ -219,37 +232,18 @@ pub fn handle_fetch(args: &FetchArgs) -> i32 {
     }
 }
 
-pub fn handle_legacy_gc(args: &GcArgs) -> i32 {
-    prune(args, true)
-}
-
 pub fn handle_gc(args: &GcArgs) -> i32 {
-    prune(args, false)
-}
-
-fn prune(args: &GcArgs, legacy: bool) -> i32 {
-    let opts = if legacy {
-        GcOptions {
-            max_bytes: Some(0),
-            max_age: Some(std::time::Duration::ZERO),
-        }
-    } else {
-        GcOptions {
-            max_bytes: args.max_bytes,
-            max_age: args.max_age_secs.map(std::time::Duration::from_secs),
-        }
+    let opts = GcOptions {
+        max_bytes: args.max_bytes,
+        max_age: args.max_age_secs.map(std::time::Duration::from_secs),
     };
     // The private stores of uncached builds whose process has exited.
     let cache_root = crate::core::cache_root::resolve(args.cache_dir.as_deref());
-    let swept = if legacy {
-        0
-    } else {
-        crate::core::ephemeral_store::sweep_dead(&cache_root)
-    };
+    let swept = crate::core::ephemeral_store::sweep_dead(&cache_root);
     if swept > 0 {
         println!("mitts: removed {swept} private store(s) left by uncached builds");
     }
-    match crate::core::gc::prune_root(&cache_root, &opts, legacy) {
+    match crate::core::gc::prune_root(&cache_root, &opts, false) {
         Ok(report) => {
             println!(
                 "mitts: GC completed — {} examined, {} pruned ({} bytes freed, {} bytes retained){}",

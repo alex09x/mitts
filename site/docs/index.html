@@ -196,7 +196,7 @@ deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code><
 </dl></section><section id="fast-path"><h3>The no-op fast path</h3>
 <p>After a successful build Mitts writes <code>target/mitts/build-&lt;profile&gt;.lock</code>: the toolchain, the package selection, the features, and stat snapshots (path, size, mtime) of <code>Cargo.lock</code>, the manifests, the source files and directories, and the outputs.</p>
 <p>On the next build, if every snapshot still matches, Mitts skips planning and keying and returns at once. Directory snapshots catch added and removed files. Any mismatch falls through to the normal keyed build, so the fast path can only skip work the full protocol would also skip. It is local to one workspace and never shared. With an explicit <code>--cache-dir</code> it is off unless <code>MITTS_FAST_LOCK=1</code>.</p></section><section id="gc"><h3>Size limit and garbage collection</h3>
-<p>All targets and toolchains share one size limit. When the cache exceeds the limit, Mitts first evicts eligible objects from the pre-0.6 layout. You can also run <code>mitts gc --legacy</code> while the cache is idle to remove old local artifacts. It leaves v2 partitions, sources and S3 alone.</p>
+<p>All targets and toolchains share one size limit. Since 0.6.1, the first build that finds the cache idle removes old 0.5 artifacts automatically. It keeps v2 artifacts, downloaded sources and private project stores. It leaves S3 untouched.</p>
 <ul>
 <li>Within v2, older versions of tests and binaries go first. The version of each target used last stays.</li>
 <li>Then the least recently used objects. A cache hit counts as a use.</li>
@@ -426,15 +426,14 @@ impure-proc-macros = [&quot;sqlx-macros&quot;, &quot;askama_derive&quot;, &quot;
     if: always()</code></pre><!--/email_off-->
 <p>Pin the action to a release tag or a full commit SHA. The setup action installs the release you ask for with the installer that ships in the same ref, and the installer checks the archive against the published SHA-256 sums.</p>
 <h4>What gets cached</h4>
-<p>The whole Mitts cache directory (store and action cache, by default <code>~/.cache/mitts</code>), and nothing else: the Cargo registry and <code>target/</code> do not need restoring. The key is <code>mitts-v1</code>, the runner OS and architecture, the Mitts version, your <code>cache-key</code> text and a hash of every <code>Cargo.lock</code>. On a miss the newest cache with the same prefix is restored, so a changed dependency set rebuilds only what changed.</p>
+<p>The whole Mitts cache directory (store and action cache, by default <code>~/.cache/mitts</code>), and nothing else: the Cargo registry and <code>target/</code> do not need restoring. The key is <code>mitts</code>, the runner OS and architecture and a fingerprint of the store after <code>mitts gc</code>; the newest entry of that line is restored by prefix, and an unchanged store is not uploaded again.</p>
 <h4>Setup action: <code>alex09x/mitts</code></h4>
 <table class="ref"><thead><tr><th>Input</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
 <tr><td class="flag"><code>version</code></td><td>latest stable</td><td>Release to install, <code>vX.Y.Z</code> or <code>X.Y.Z</code>.</td></tr>
 <tr><td class="flag"><code>cache</code></td><td><code>true</code></td><td>Restore the cache. <code>false</code> only installs.</td></tr>
-<tr><td class="flag"><code>cache-key</code></td><td>empty</td><td>Extra text in the key, for example a job name, when jobs build different things.</td></tr>
 <tr><td class="flag"><code>cache-dir</code></td><td>platform default</td><td>Cache root. When empty: <code>MITTS_CACHE_DIR</code>, <code>XDG_CACHE_HOME/mitts</code>, <code>~/.cache/mitts</code>.</td></tr>
 </tbody></table>
-<p>Outputs: <code>version</code>, <code>cache-dir</code> (also exported as <code>MITTS_CACHE_DIR</code> for the rest of the job) and <code>cache-hit</code> (<code>true</code> when the exact key was restored).</p>
+<p>Outputs: <code>version</code>, <code>cache-dir</code> (also exported as <code>MITTS_CACHE_DIR</code> for the rest of the job) and <code>cache-hit</code> (<code>true</code> when an entry of this cache line was restored).</p>
 <h4>Save action: <code>alex09x/mitts/save</code></h4>
 <p>Runs <code>mitts gc</code> to bound the store, then saves it; nothing is saved after an exact hit. <code>max-bytes</code> (default 2&nbsp;GiB) is the size the store is pruned to first, oldest objects first. Use <code>if: always()</code> to keep the work of a failed build, and run it after the setup action in the same job.</p>
 <p class="hint">Runners: Linux x86-64 and ARM64, macOS on Apple Silicon. A Rust toolchain and a native linker must already be present. GitHub keeps 10&nbsp;GB of caches per repository; lower <code>max-bytes</code> when workflows share that budget.</p>

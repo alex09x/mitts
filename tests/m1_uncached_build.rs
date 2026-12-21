@@ -227,8 +227,8 @@ fn test_explain_effective_plan() {
     let bin_unit = bin_unit.unwrap();
     assert_eq!(bin_unit.target_name, "hello-rust");
     assert!(
-        bin_unit.cache_eligibility.contains("Uncached in M1"),
-        "Eligibility must state uncached in M1: {}",
+        bin_unit.cache_eligibility.starts_with("Workspace unit:"),
+        "A workspace binary is reused from the target directory's store: {}",
         bin_unit.cache_eligibility
     );
 
@@ -240,8 +240,8 @@ fn test_explain_effective_plan() {
     let dep_unit = dep_unit.unwrap();
     assert_eq!(dep_unit.target_name, "itoa");
     assert!(
-        dep_unit.cache_eligibility.contains("eligible for M2"),
-        "Eligibility must indicate M2 cache eligibility: {}",
+        dep_unit.cache_eligibility.starts_with("Dependency:"),
+        "A registry dependency is shared through the machine-wide cache: {}",
         dep_unit.cache_eligibility
     );
 
@@ -350,8 +350,8 @@ crate-type = ["rlib", "cdylib"]
         .expect("find unit");
     assert!(
         unit.cache_eligibility
-            .contains("outside initial M2 pure rlib subset"),
-        "Mixed crate type must be marked uncached for initial M2: {}",
+            .starts_with("Crate type with native/dynamic library output"),
+        "A mixed crate type is named as such: {}",
         unit.cache_eligibility
     );
 }

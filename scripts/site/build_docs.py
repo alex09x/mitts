@@ -111,15 +111,14 @@ CI = """
 <!--email_off-->""" + pre("steps:\n  - uses: actions/checkout@v4\n  - uses: dtolnay/rust-toolchain@stable\n  - uses: alex09x/mitts@v{VERSION}\n  - run: mitts test\n  - uses: alex09x/mitts/save@v{VERSION}\n    if: always()") + """<!--/email_off-->
 <p>Pin the action to a release tag or a full commit SHA. The setup action installs the release you ask for with the installer that ships in the same ref, and the installer checks the archive against the published SHA-256 sums.</p>
 <h4>What gets cached</h4>
-<p>The whole Mitts cache directory (store and action cache, by default <code>~/.cache/mitts</code>), and nothing else: the Cargo registry and <code>target/</code> do not need restoring. The key is <code>mitts-v1</code>, the runner OS and architecture, the Mitts version, your <code>cache-key</code> text and a hash of every <code>Cargo.lock</code>. On a miss the newest cache with the same prefix is restored, so a changed dependency set rebuilds only what changed.</p>
+<p>The whole Mitts cache directory (store and action cache, by default <code>~/.cache/mitts</code>), and nothing else: the Cargo registry and <code>target/</code> do not need restoring. The key is <code>mitts</code>, the runner OS and architecture and a fingerprint of the store after <code>mitts gc</code>; the newest entry of that line is restored by prefix, and an unchanged store is not uploaded again.</p>
 <h4>Setup action: <code>alex09x/mitts</code></h4>
 <table class="ref"><thead><tr><th>Input</th><th>Default</th><th>Meaning</th></tr></thead><tbody>
 <tr><td class="flag"><code>version</code></td><td>latest stable</td><td>Release to install, <code>vX.Y.Z</code> or <code>X.Y.Z</code>.</td></tr>
 <tr><td class="flag"><code>cache</code></td><td><code>true</code></td><td>Restore the cache. <code>false</code> only installs.</td></tr>
-<tr><td class="flag"><code>cache-key</code></td><td>empty</td><td>Extra text in the key, for example a job name, when jobs build different things.</td></tr>
 <tr><td class="flag"><code>cache-dir</code></td><td>platform default</td><td>Cache root. When empty: <code>MITTS_CACHE_DIR</code>, <code>XDG_CACHE_HOME/mitts</code>, <code>~/.cache/mitts</code>.</td></tr>
 </tbody></table>
-<p>Outputs: <code>version</code>, <code>cache-dir</code> (also exported as <code>MITTS_CACHE_DIR</code> for the rest of the job) and <code>cache-hit</code> (<code>true</code> when the exact key was restored).</p>
+<p>Outputs: <code>version</code>, <code>cache-dir</code> (also exported as <code>MITTS_CACHE_DIR</code> for the rest of the job) and <code>cache-hit</code> (<code>true</code> when an entry of this cache line was restored).</p>
 <h4>Save action: <code>alex09x/mitts/save</code></h4>
 <p>Runs <code>mitts gc</code> to bound the store, then saves it; nothing is saved after an exact hit. <code>max-bytes</code> (default 2&nbsp;GiB) is the size the store is pruned to first, oldest objects first. Use <code>if: always()</code> to keep the work of a failed build, and run it after the setup action in the same job.</p>
 <p class="hint">Runners: Linux x86-64 and ARM64, macOS on Apple Silicon. A Rust toolchain and a native linker must already be present. GitHub keeps 10&nbsp;GB of caches per repository; lower <code>max-bytes</code> when workflows share that budget.</p>
