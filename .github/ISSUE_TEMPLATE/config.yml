@@ -1,0 +1,14 @@
+# Mitts Build — issue forms: links shown next to them.
+# Copyright (c) 2026 Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+# Project: https://github.com/alex09x/mitts
+# SPDX-License-Identifier: MIT OR Apache-2.0
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/alex09x/mitts/security/advisories/new
+    about: Report it privately, not in a public issue.
+  - name: Question
+    url: https://github.com/alex09x/mitts/discussions
+    about: Ask in Discussions.
