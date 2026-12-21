@@ -195,13 +195,14 @@ Cargo設定内の `[env]` は、Cargoの `force` および `relative` ルール�
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.32
+  - uses: alex09x/mitts@v0
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.32
+  - uses: alex09x/mitts/save@v0
     if: always()
 ```
 
 入力、出力、キャッシュキー、制限: [docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md)。
+GitHub Marketplace のページ: [Setup Mitts](https://github.com/marketplace/actions/setup-mitts).
 
 <a id="how-it-works"></a>
 ## 仕組み

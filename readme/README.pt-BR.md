@@ -260,13 +260,14 @@ Este repositório também é uma GitHub Action, **Setup Mitts**: instala uma ver
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.32
+  - uses: alex09x/mitts@v0
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.32
+  - uses: alex09x/mitts/save@v0
     if: always()
 ```
 
 Entradas, saídas, a chave de cache e os limites: [docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md).
+Página no GitHub Marketplace: [Setup Mitts](https://github.com/marketplace/actions/setup-mitts).
 
 <a id="how-it-works"></a>
 ## Como funciona

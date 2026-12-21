@@ -191,13 +191,14 @@ Cargo 配置中的 `[env]` 会应用到 rustc、build script 以及 `mitts run` 
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.32
+  - uses: alex09x/mitts@v0
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.32
+  - uses: alex09x/mitts/save@v0
     if: always()
 ```
 
 输入、输出、缓存键和限制：[docs/github-action.md](https://github.com/alex09x/mitts/blob/main/docs/github-action.md)。
+GitHub Marketplace 页面：[Setup Mitts](https://github.com/marketplace/actions/setup-mitts).
 
 <a id="how-it-works"></a>
 ## 工作原理

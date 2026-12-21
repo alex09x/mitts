@@ -107,9 +107,9 @@ CONFIG = """
 
 CI = """
 <section id="github-actions"><h2>GitHub Actions</h2>
-<p>Two small composite actions install a verified release and keep the build cache between runs.</p>
-<!--email_off-->""" + pre("steps:\n  - uses: actions/checkout@v4\n  - uses: dtolnay/rust-toolchain@stable\n  - uses: alex09x/mitts@v{VERSION}\n  - run: mitts test\n  - uses: alex09x/mitts/save@v{VERSION}\n    if: always()") + """<!--/email_off-->
-<p>Pin the action to a release tag or a full commit SHA. The setup action installs the release you ask for with the installer that ships in the same ref, and the installer checks the archive against the published SHA-256 sums.</p>
+<p>Two small composite actions install a verified release and keep the build cache between runs. They are listed on the GitHub Marketplace as <a href="https://github.com/marketplace/actions/setup-mitts">Setup Mitts</a>.</p>
+<!--email_off-->""" + pre("steps:\n  - uses: actions/checkout@v4\n  - uses: dtolnay/rust-toolchain@stable\n  - uses: alex09x/mitts@v0\n  - run: mitts test\n  - uses: alex09x/mitts/save@v0\n    if: always()") + """<!--/email_off-->
+<p><code>@v0</code> follows the latest 0.x release. For a fixed version, pin a release tag (<code>@v{VERSION}</code>) or a full commit SHA. The setup action installs the release you ask for with the installer that ships in the same ref, and the installer checks the archive against the published SHA-256 sums.</p>
 <h4>What gets cached</h4>
 <p>The whole Mitts cache directory (store and action cache, by default <code>~/.cache/mitts</code>), and nothing else: the Cargo registry and <code>target/</code> do not need restoring. The key is <code>mitts</code>, the runner OS and architecture and a fingerprint of the store after <code>mitts gc</code>; the newest entry of that line is restored by prefix, and an unchanged store is not uploaded again.</p>
 <h4>Setup action: <code>alex09x/mitts</code></h4>

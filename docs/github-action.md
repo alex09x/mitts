@@ -1,18 +1,18 @@
 # Mitts in GitHub Actions
 
-Two small composite actions install a verified Mitts release and keep its build cache between runs.
+Two small composite actions install a verified Mitts release and keep its build cache between runs. They are listed on the GitHub Marketplace as [Setup Mitts](https://github.com/marketplace/actions/setup-mitts).
 
 ```yaml
 steps:
   - uses: actions/checkout@v4
   - uses: dtolnay/rust-toolchain@stable
-  - uses: alex09x/mitts@v0.5.32
+  - uses: alex09x/mitts@v0
   - run: mitts test
-  - uses: alex09x/mitts/save@v0.5.32
+  - uses: alex09x/mitts/save@v0
     if: always()
 ```
 
-Pin the action to a release tag or to a full commit SHA. The setup action installs the release you ask for with the installer that ships in the same ref, and the installer checks the archive against the published SHA-256 sums before it installs.
+`@v0` follows the latest 0.x release. For a fixed version, pin a release tag (`@v0.6.3`) or a full commit SHA. The setup action installs the release you ask for with the installer that ships in the same ref, and the installer checks the archive against the published SHA-256 sums before it installs.
 
 ## What gets cached
 
