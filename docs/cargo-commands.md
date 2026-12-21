@@ -27,6 +27,19 @@ Cargo's do. Options every command takes: `--config`, `--color`, `-C DIR`, `-Z`,
 Commands Mitts adds: `explain` (the plan and why each unit is or is not cached),
 `coverage` / `llvm-cov`, `gc` (prune the shared cache), `shim` (see below).
 
+To see why a build reused one unit and rebuilt another, save the key inputs of one plan and
+compare a second plan with them:
+
+```sh
+mitts explain --features local-web --snapshot base.json
+mitts explain --features local-web,preserve_order --compare base.json
+```
+
+Each unit is `same` (its key matches, so the artifact can be reused), `changed`, `added` or
+`removed`. A changed unit lists what differs: features, dependencies, dependencies whose own
+key changed, key flags such as the optimization level, and edited, added or removed source
+files. Add `--json` for a machine-readable report.
+
 ## A `cargo` that runs Mitts
 
 `mitts shim` creates `cargo` (`cargo.exe` on Windows) in `$CARGO_HOME/mitts-shim`, or in

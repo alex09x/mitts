@@ -325,7 +325,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.98.0
-      - id: mitts
+      # This job tests the action itself, so it runs alex09x/mitts from the commit under test:
+      # with @v0 a pull request that changes action.yml would be checked against the old one.
+      - name: Setup Mitts (alex09x/mitts from this commit)
+        id: mitts
         uses: ./
       - name: Installed Mitts builds a crate through the restored cache root
         shell: bash
@@ -350,7 +353,8 @@ jobs:
       # On Linux x64, macOS and Windows this job shares the cache line of the native job,
       # which saves the full store; saving the smoke store there too would upload a second
       # entry on every push. On Linux ARM64 the line is this job's own.
-      - uses: ./save
+      - name: Save Mitts cache (alex09x/mitts/save from this commit)
+        uses: ./save
         if: matrix.os == 'ubuntu-22.04-arm'
         with:
           max-bytes: '1073741824'
