@@ -236,6 +236,9 @@ pub struct RustBuildOptions {
     pub all_bins: bool,
     pub lib_only: bool,
     pub doc_only: bool,
+    /// Set on the doctest planner's own plan of the library and its unit tests: the plain
+    /// library stays a root under `lib_only` there, since doctests link it. Never from the CLI.
+    pub doctest_plan: bool,
     pub exclude: Vec<String>,
     /// `--keep-going`: a failed unit skips only the units that depend on it; the rest still runs
     /// and the build fails at the end. Not part of any key: it does not change what a unit produces.

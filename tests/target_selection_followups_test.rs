@@ -302,3 +302,34 @@ fn bench_and_test_names_are_not_interchangeable() {
     assert!(!out.status.success(), "{all}");
     assert!(all.contains("no test target named `speed`"), "{all}");
 }
+
+/// `test --lib` builds the library's unit tests only, as Cargo does. Mitts also built the
+/// plain library and the binaries; on a large crate that was a second full compile of the
+/// library next to its tests (both fail here if built).
+#[test]
+fn test_lib_builds_neither_the_plain_library_nor_the_binaries() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("ws");
+    write(&root, "Cargo.toml", PKG);
+    write(
+        &root,
+        "src/lib.rs",
+        "#[cfg(not(test))]\ncompile_error!(\"PLAIN_LIBRARY_BUILT\");\n\
+         #[cfg(test)]\nmod t { #[test] fn unit() {} }\n",
+    );
+    write(
+        &root,
+        "src/main.rs",
+        "compile_error!(\"BINARY_BUILT\");\nfn main() {}\n",
+    );
+    let out = mitts(&root, temp.path(), &["test", "--lib", "--no-run"]);
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert!(
+        !all.contains("PLAIN_LIBRARY_BUILT") && !all.contains("BINARY_BUILT"),
+        "{all}"
+    );
+    // Without `--lib` the plain library is still built (doctests and the binary need it).
+    let out = mitts(&root, temp.path(), &["test", "--no-run"]);
+    assert!(text(&out).contains("PLAIN_LIBRARY_BUILT"), "{}", text(&out));
+}
