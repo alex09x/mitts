@@ -78,11 +78,14 @@ runs:
         # One cache entry per line: runner OS, architecture and cache-key. The save action
         # appends a fingerprint of the pruned store, because an Actions cache entry cannot be
         # overwritten; the newest entry of the line is restored by prefix.
-        CACHE_LINE: mitts-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-
+        CACHE_RUNNER: mitts-${{ runner.os }}-${{ runner.arch }}
+        CACHE_KEY_TEXT: ${{ inputs.cache-key }}
         CACHE_ENABLED: ${{ inputs.cache }}
       run: |
         set -euo pipefail
-        printf 'SETUP_MITTS_CACHE_LINE=%s\n' "$CACHE_LINE" >> "$GITHUB_ENV"
+        line="$CACHE_RUNNER-"
+        [ -z "$CACHE_KEY_TEXT" ] || line="$line$CACHE_KEY_TEXT-"
+        printf 'SETUP_MITTS_CACHE_LINE=%s\n' "$line" >> "$GITHUB_ENV"
         printf 'SETUP_MITTS_CACHE=%s\n' "$CACHE_ENABLED" >> "$GITHUB_ENV"
     - id: restore
       if: inputs.cache == 'true'
