@@ -167,7 +167,9 @@ For every unit whose dependencies are ready:
 Build scripts are compiled and executed by Mitts and their results are cached.
 
 - **Base key:** the build script's sources, package, features, target, profile,
-  tracked environment and build-dependency keys.
+  tracked environment and build-dependency keys. On Linux also the versions of the C and
+  C++ compilers a script would find and of glibc, so one cache can serve several
+  distributions without mixing their C objects.
 - **Execution entry:** the directives it printed (`rustc-cfg`, `rustc-link-lib`,
   `rustc-env`, …), its `OUT_DIR`, and the freshness evidence it declared:
   content hashes of `rerun-if-changed` paths and values of
