@@ -79,7 +79,7 @@ pub struct CoverageArgs {
     #[arg(long)]
     pub ignore_filename_regex: Option<String>,
 
-    /// Filter tests by name or substring
+    /// Filter tests by name or substring; `report` alone reports the last run's profiles, runs nothing
     #[arg(value_name = "TESTNAME")]
     pub filter: Option<String>,
 
@@ -139,6 +139,10 @@ pub struct CoverageArgs {
     #[arg(long)]
     pub no_run: bool,
 
+    /// Run the tests and save their profiles for `llvm-cov report`; runs add up until then
+    #[arg(long, conflicts_with = "no_run")]
+    pub no_report: bool,
+
     /// Run all tests regardless of failure (default is fail-fast)
     #[arg(long)]
     pub no_fail_fast: bool,
@@ -197,9 +201,18 @@ pub struct CoverageArgs {
     /// Arguments passed to test binaries after `--` (for example, test-name filters)
     #[arg(last = true)]
     pub test_args: Vec<String>,
+
+    /// These are the arguments of `mitts test --coverage`, where `report` is a test name
+    #[arg(skip)]
+    pub from_test: bool,
 }
 
 impl CoverageArgs {
+    /// `mitts llvm-cov report`: only make a report of the saved profiles.
+    pub fn reports_saved_run(&self) -> bool {
+        !self.from_test && self.filter.as_deref() == Some("report")
+    }
+
     /// True when stdout carries only the JSON report, so a consumer can parse it: no banner,
     /// stage lines or output of the instrumented tests may reach it (they go to stderr).
     pub fn json_report_on_stdout(&self) -> bool {
@@ -242,6 +255,7 @@ impl CoverageArgs {
             verbose: args.verbose,
             config: args.config.clone(),
             test_args: args.test_args.clone(),
+            from_test: true,
             ..Default::default()
         }
     }

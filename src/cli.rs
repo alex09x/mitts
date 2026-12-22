@@ -701,6 +701,7 @@ pub mod clippy;
 pub mod cmake;
 pub mod color;
 pub mod coverage;
+pub mod coverage_report;
 pub mod coverage_tools;
 pub mod coverage_types;
 pub mod diagnostic;

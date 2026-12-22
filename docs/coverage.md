@@ -44,3 +44,21 @@ mitts llvm-cov --workspace --json --summary-only --output-path target/coverage-r
 segment. `--html` writes a directory, so it uses `--output-dir` instead. Combining
 `--output-path` with `--html`, with no format, or with more than one format is a usage error
 (exit code 2).
+
+## Several reports from one test run
+
+`--no-report` runs the tests and only saves their profiles. Each `report` after it writes one
+format from them and runs no tests, as with cargo-llvm-cov:
+
+```sh
+mitts llvm-cov --no-report --workspace
+mitts llvm-cov report --lcov --output-path lcov.info
+mitts llvm-cov report --summary-only
+```
+
+Runs with `--no-report` add up until a report is made, so tests of different packages or features
+can go into one report. `report` takes the profiles from the target directory: give it the same
+`--target-dir`, if any. It is an error when there are no saved profiles or a test executable of the
+run is gone.
+
+The summary table has colors only on a terminal; `--color` and `NO_COLOR` apply to it.
