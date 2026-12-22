@@ -68,6 +68,7 @@ pub mod http_routing;
 pub mod inputs;
 pub mod key;
 pub mod key_flags;
+pub mod library_example;
 pub mod link_choice;
 pub mod link_timing;
 pub mod lockfile;

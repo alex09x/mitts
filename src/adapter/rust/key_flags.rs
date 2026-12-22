@@ -252,7 +252,7 @@ pub fn compute_unit_flags_with_ws(
     // from the manifest's list (`lib` becomes `rlib`), so the manifest's own text in
     // `CRATE_KIND` does not change when the derivation does; entries built before such a change
     // would be restored without the rlib. A plain library passes none and keeps its key.
-    let crate_types = super::compiler_args::crate_types::for_unit_kind(&unit.kind);
+    let crate_types = super::compiler_args::crate_types::of(unit);
     if !crate_types.is_empty() {
         u_flags.push(format!("CRATE_TYPES={}", crate_types.join(",")));
         // From 0.5.33 a registry or git library with native types gets `-C extra-filename`, which

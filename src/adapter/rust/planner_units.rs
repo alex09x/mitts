@@ -300,10 +300,16 @@ fn create_unit(
         })
         .cloned()
         .collect();
-    let has_mixed_or_native = target
-        .crate_types
-        .iter()
-        .any(|k| matches!(k.as_str(), "cdylib" | "dylib" | "staticlib"));
+    let library_example = if target.kind == "example" && target.crate_types != ["bin"] {
+        target.crate_types.clone()
+    } else {
+        Vec::new()
+    };
+    let has_mixed_or_native = target.kind != "example"
+        && target
+            .crate_types
+            .iter()
+            .any(|k| matches!(k.as_str(), "cdylib" | "dylib" | "staticlib"));
 
     let (kind_str, eligibility) = if has_untracked_env {
         (
@@ -367,6 +373,7 @@ fn create_unit(
         lto_bitcode_only: false,
         is_std: false,
         tested: super::crate_names::tested_by(target, pkg_toml),
+        library_example,
     }
 }
 

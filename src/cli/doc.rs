@@ -286,7 +286,8 @@ fn run(args: &DocArgs, single: bool) -> Result<i32> {
         } else if matches!(
             unit.kind.as_str(),
             "bin" | "example" | "test" | "custom-test"
-        ) {
+        ) && unit.library_example.is_empty()
+        {
             "bin"
         } else {
             "lib"

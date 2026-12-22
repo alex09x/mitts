@@ -260,6 +260,15 @@ fn copy_final_artifacts(
         let exe = if windows { ".exe" } else { "" };
         match unit.kind.as_str() {
             "bin" => files.push(format!("{}{exe}", unit.target_name)),
+            "example" if !unit.library_example.is_empty() => {
+                let host = crate::adapter::rust::compiler_resolve::resolve_host_triple();
+                let triple = opt.target_triple.as_deref().unwrap_or(host);
+                files.extend(
+                    crate::adapter::rust::library_example::files(unit, triple)
+                        .iter()
+                        .map(|file| file.to_string_lossy().into_owned()),
+                );
+            }
             "example" => files.push(format!("examples/{}{exe}", unit.target_name)),
             _ => {
                 let mut crate_types = vec![unit.kind.clone()];

@@ -171,6 +171,12 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
                 action_outputs.push(dest.to_path_buf());
             }
         }
+    } else if !unit.library_example.is_empty() && args.output.metadata_output.is_none() {
+        let (outputs, paths, sources) =
+            super::library_example::publish(ctx, unit, args.staging_dir)?;
+        cached_outputs.extend(outputs);
+        action_outputs.extend(paths);
+        link_output_sources = sources;
     } else {
         let (outputs, paths, sources) =
             multi_crate_outputs::publish_link_outputs(&args, &artifact_key, &clean_crate)?;

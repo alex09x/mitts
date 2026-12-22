@@ -124,7 +124,8 @@ impl<'a> RustcInvocation<'a> {
             if let Some(cwd) = &working_dir {
                 super::dep_info::absolute::absolutize_dir(self.out_dir, cwd);
             }
-            let is_bin = self.unit.kind == "bin" || self.unit.kind == "example";
+            let is_bin = matches!(self.unit.kind.as_str(), "bin" | "example")
+                && self.unit.library_example.is_empty();
             let is_test = self.unit.kind == "test" || self.unit.kind == "custom-test";
             let is_check_or_clippy_ws = self.unit.is_workspace
                 && (self.mode == BuildMode::Check || self.mode == BuildMode::Clippy);

@@ -8,6 +8,25 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+/// The `--crate-type` values of `unit`: those of an example that is a library, else
+/// [`for_unit_kind`].
+pub(crate) fn of(unit: &crate::adapter::rust::types::PlannedCompilationUnit) -> Vec<&str> {
+    if unit.library_example.is_empty() {
+        return for_unit_kind(&unit.kind);
+    }
+    let mut types = Vec::new();
+    for crate_type in &unit.library_example {
+        let crate_type = match crate_type.as_str() {
+            "lib" => "rlib",
+            other => other,
+        };
+        if !types.contains(&crate_type) {
+            types.push(crate_type);
+        }
+    }
+    types
+}
+
 /// The `--crate-type` values of a library unit that also builds a native library, or none for a
 /// plain library (rustc then defaults to an rlib). `lib` in a manifest's `crate-type` list is
 /// the Rust library, an rlib; it must be passed on as such, or the unit builds no rlib and

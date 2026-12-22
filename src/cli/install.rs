@@ -683,7 +683,9 @@ fn install_one(args: &InstallArgs, root: &Path, spec: &str) -> Result<()> {
         .iter()
         .filter(|t| {
             if examples {
-                t.kind == "example" && (args.examples || args.example.contains(&t.name))
+                t.kind == "example"
+                    && t.crate_types == ["bin"]
+                    && (args.examples || args.example.contains(&t.name))
             } else {
                 t.kind == "bin" && (args.bin.is_empty() || args.bin.contains(&t.name))
             }

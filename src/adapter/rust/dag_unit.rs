@@ -33,11 +33,12 @@ pub(crate) fn execute_unit(
     let is_executable = matches!(
         unit.kind.as_str(),
         "bin" | "example" | "test" | "custom-test"
-    ) && !(unit.is_workspace
-        && matches!(
-            ctx.opt.mode,
-            crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
-        ));
+    ) && unit.library_example.is_empty()
+        && !(unit.is_workspace
+            && matches!(
+                ctx.opt.mode,
+                crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
+            ));
     let admission = admission::prepare(
         unit,
         action_key,

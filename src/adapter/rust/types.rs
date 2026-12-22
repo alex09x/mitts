@@ -112,6 +112,9 @@ pub struct PlannedCompilationUnit {
     /// Set for unit tests, whose `target_name` is one Mitts gives them (see `crate_names`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested: Option<Tested>,
+    /// The crate types of an example that is a library (see `library_example`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_example: Vec<String>,
 }
 
 /// The library or binary a unit test belongs to, by its name in the manifest.

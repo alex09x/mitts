@@ -101,6 +101,7 @@ pub(super) fn restore(
     }
 
     let needs_linkable_lib = !is_bin
+        && unit.library_example.is_empty()
         && (unit.for_host
             || !matches!(
                 ctx.opt.mode,
@@ -253,6 +254,14 @@ pub(super) fn restore(
                         );
                     }
                     break;
+                }
+            }
+        } else if !unit.library_example.is_empty() {
+            for out in &entry.outputs {
+                if super::library_example::is_file(out)
+                    && super::library_example::place(ctx, out).is_err()
+                {
+                    return refuse("the example could not be placed in the target directory");
                 }
             }
         } else if super::build_deps::is_importable_crate_unit(unit)

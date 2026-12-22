@@ -24,6 +24,7 @@ struct SelectedRunTarget {
     pkg_dir: PathBuf,
     bin_name: String,
     is_example: bool,
+    is_library: bool,
 }
 
 fn resolve_run_target(
@@ -110,6 +111,7 @@ fn resolve_run_target(
                     pkg_dir: p_dir.clone(),
                     bin_name: t.name,
                     is_example: t.kind == "example",
+                    is_library: t.crate_types != ["bin"],
                 });
             }
         }
@@ -131,6 +133,12 @@ fn resolve_run_target(
             .filter(|target| target.is_example && &target.bin_name == requested)
             .collect();
         return match matches.len() {
+            1 if matches[0].is_library => {
+                eprintln!(
+                    "error: example target `{requested}` is a library and cannot be executed"
+                );
+                Err(101)
+            }
             1 => Ok(matches.into_iter().next().unwrap()),
             0 => {
                 eprintln!("error: no example target named `{requested}`");

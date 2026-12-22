@@ -121,10 +121,12 @@ pub(super) fn build_compiler_command_with_linker(
     cmd.args(["--edition", edition]);
 
     let is_build_script = matches!(inv.unit.kind.as_str(), "custom-build" | "build-script");
-    let is_bin = matches!(inv.unit.kind.as_str(), "bin" | "example") || is_build_script;
+    let is_bin = matches!(inv.unit.kind.as_str(), "bin" | "example")
+        && inv.unit.library_example.is_empty()
+        || is_build_script;
     let is_test = inv.unit.kind == "test" || inv.unit.kind == "custom-test";
     let is_proc_macro = inv.unit.kind == "proc-macro";
-    let native_crate_types = crate_types::for_unit_kind(&inv.unit.kind);
+    let native_crate_types = crate_types::of(inv.unit);
     let is_check_only = (inv.mode == BuildMode::Check || inv.mode == BuildMode::Clippy)
         && (!inv.unit.for_host || (inv.mode == BuildMode::Clippy && is_build_script));
 
@@ -329,7 +331,12 @@ pub(super) fn build_compiler_command_with_linker(
         for f in &dir.flags {
             cmd.args(f.split_whitespace());
         }
-        for a in dir.link_args_for(&inv.unit.kind, &inv.unit.target_name) {
+        // `rustc-link-arg-examples` is for examples that are programs.
+        let link_kind = match inv.unit.library_example.is_empty() {
+            true => inv.unit.kind.as_str(),
+            false => "library example",
+        };
+        for a in dir.link_args_for(link_kind, &inv.unit.target_name) {
             cmd.args(["-C", &format!("link-arg={a}")]);
         }
     }
