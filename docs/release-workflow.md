@@ -163,8 +163,10 @@ to public installation checks. Native packaging runs before any permanent tag;
 the tag inside each build runner is local-only until every target passes.
 
 Read the workflow run and all native/public-install results before reporting
-completion. The workflow creates no provenance attestation; BUILD.txt and
-checksums record the tested source/compiler and download integrity.
+completion. BUILD.txt and checksums record the tested source/compiler and download
+integrity. From 0.6.7 every archive also has a signed build provenance attestation, made
+before the assets are attached. The public-install job verifies the attestation, then
+creates a project and runs it with the installed binary.
 
 ## Registry publication and installation
 

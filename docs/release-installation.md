@@ -74,6 +74,18 @@ atomically. A failed download, checksum or version check preserves the old
 installation. Checksums detect corrupt/mismatched downloads; they are not a
 claim of independent publisher authentication.
 
+From 0.6.7 the archives of all platforms have a signed build provenance attestation: it
+says which workflow of this repository built the file, from which commit. The GitHub CLI
+checks it:
+
+```sh
+gh release download v0.6.7 --repo alex09x/mitts --pattern '*-x86_64-unknown-linux-gnu.tar.gz'
+gh attestation verify mitts-v0.6.7-x86_64-unknown-linux-gnu.tar.gz --repo alex09x/mitts
+```
+
+The macOS binary is also signed with a Developer ID and notarized by Apple:
+`codesign --verify --strict -R=notarized --check-notarization ~/.cargo/bin/mitts`.
+
 ## Packaging and publication gates
 
 1. Use an isolated worktree. Resolve the existing release tag to its commit;
