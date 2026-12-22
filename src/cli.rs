@@ -736,6 +736,7 @@ mod package_lock;
 mod package_manifest;
 mod package_patterns;
 mod package_siblings;
+mod package_specs;
 mod package_targets;
 mod package_verify;
 pub mod profile_flag;
