@@ -82,11 +82,18 @@ fn target_specific_dependencies_of_every_kind_count() {
         );
         assert!(!compatible(&path), "{table}");
     }
-    // Optional and path dependencies are not checked here, as before.
+    // Cargo locks a member with every feature on, so an optional dependency counts too.
     let path = manifest(
         dir.path(),
         "Cargo.toml",
-        &format!("{PKG}\n[dev-dependencies]\nryu = {{ version = \"1\", optional = true }}\nlocal = {{ path = \"local\" }}\n"),
+        &format!("{PKG}\n[dependencies]\nryu = {{ version = \"1\", optional = true }}\n"),
+    );
+    assert!(!compatible(&path));
+    // A path without a package is an error of the build, not an old lock.
+    let path = manifest(
+        dir.path(),
+        "Cargo.toml",
+        &format!("{PKG}\n[dev-dependencies]\nlocal = {{ path = \"local\" }}\n"),
     );
     assert!(compatible(&path));
 }

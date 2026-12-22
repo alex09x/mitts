@@ -81,5 +81,5 @@ nvim --headless -u NONE -i NONE -S editors/vim/test/run.vim
 ```
 
 The result is in `editors/vim/test/result.txt`. With `MITTS_VIM_E2E=1` the tests also run
-`:Mitts! check` on a broken project. CI runs both editors on Linux, macOS and Windows
-(`.github/workflows/editors.yml`).
+`:Mitts! check` on a broken project.
+CI does not run these tests: run them after changing the integration.

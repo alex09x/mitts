@@ -86,7 +86,11 @@ fn test_m8_adapter_lockfile_and_fetch() {
     )
     .unwrap();
     fs::write(src.join("lib.rs"), "pub fn x() {}\n").unwrap();
-    fs::write(&lock_path, "# Cargo.lock\nversion = 3\n").unwrap();
+    fs::write(
+        &lock_path,
+        "# Cargo.lock\nversion = 3\n\n[[package]]\nname = \"fetch-test-pkg\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
 
     // 1. resolve_lockfile
     let lock = RustAdapter::resolve_lockfile(&manifest, true, None).unwrap();

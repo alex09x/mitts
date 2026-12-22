@@ -169,6 +169,19 @@ pub fn key_inputs(platform: &ScriptPlatform) -> Vec<(String, String)> {
             rustdoc_version(&super::compiler_resolve::resolve_rustdoc()),
         ));
     }
+    // `[env]` holds only what the environment does not already decide.
+    let config = super::cargo_config::load_cargo_config_env(&platform.config_dir);
+    let var = |name: &str| {
+        let configured = config.iter().find(|(key, _)| key == name);
+        configured
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var(name).ok())
+            .filter(|value| !value.trim().is_empty())
+    };
+    if let Some(native) = super::native_toolchain::identity(&platform.host, &platform.target, &var)
+    {
+        env.push(("NATIVE_TOOLCHAIN".to_string(), native));
+    }
     env
 }
 

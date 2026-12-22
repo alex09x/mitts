@@ -48,7 +48,13 @@ runs:
         set -euo pipefail
         # The installer is the one shipped with this action's own ref and verifies the
         # release archive against its published SHA-256 sums before installing.
-        sh "$GITHUB_ACTION_PATH/site/install.sh"
+        # Runners sometimes lose the download, so it gets three attempts.
+        for attempt in 1 2 3; do
+          if sh "$GITHUB_ACTION_PATH/site/install.sh"; then break; fi
+          [ "$attempt" -lt 3 ] || { echo 'Mitts could not be installed after 3 attempts.' >&2; exit 1; }
+          echo "Mitts installation failed (attempt $attempt of 3); trying again." >&2
+          sleep $((attempt * ${SETUP_MITTS_RETRY_SECONDS:-10}))
+        done
         printf '%s\n' "$MITTS_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
         version=$("$MITTS_INSTALL_ROOT/bin/mitts" --version | awk '{print $2}')
         printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"

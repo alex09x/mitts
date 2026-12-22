@@ -14,6 +14,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
+/// A TOML string without its quotes, of either kind.
+fn unquoted(value: &str) -> String {
+    value.trim().trim_matches(['"', '\'']).to_string()
+}
+
 /// Represents a package entry in Cargo.lock.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CargoLockPackage {
@@ -68,10 +73,10 @@ impl CargoLock {
                     in_dependencies = false;
                     continue;
                 }
-                let dep_token = trimmed.trim_matches(',').trim().trim_matches('"');
+                let dep_token = unquoted(trimmed.trim_matches(','));
                 if !dep_token.is_empty() {
                     if let Some(ref mut pkg) = cur_pkg {
-                        pkg.dependencies.push(dep_token.to_string());
+                        pkg.dependencies.push(dep_token);
                     }
                 }
                 continue;
@@ -85,19 +90,19 @@ impl CargoLock {
                     version = val.parse().unwrap_or(3);
                 } else if let Some(ref mut pkg) = cur_pkg {
                     match key {
-                        "name" => pkg.name = val.trim_matches('"').to_string(),
-                        "version" => pkg.version = val.trim_matches('"').to_string(),
-                        "source" => pkg.source = Some(val.trim_matches('"').to_string()),
-                        "checksum" => pkg.checksum = Some(val.trim_matches('"').to_string()),
+                        "name" => pkg.name = unquoted(val),
+                        "version" => pkg.version = unquoted(val),
+                        "source" => pkg.source = Some(unquoted(val)),
+                        "checksum" => pkg.checksum = Some(unquoted(val)),
                         "dependencies" => {
                             if val == "[" {
                                 in_dependencies = true;
                             } else if val.starts_with('[') && val.ends_with(']') {
                                 let inner = &val[1..val.len() - 1];
                                 for item in inner.split(',') {
-                                    let d = item.trim().trim_matches('"');
+                                    let d = unquoted(item);
                                     if !d.is_empty() {
-                                        pkg.dependencies.push(d.to_string());
+                                        pkg.dependencies.push(d);
                                     }
                                 }
                             }
@@ -197,26 +202,27 @@ impl CargoLock {
                     })
                 })
                 .collect();
-            if !self.manifest_dependencies_locked(&toml, &patched) {
+            if !self.manifest_dependencies_locked(&toml, &patched, true) {
                 return Ok(false);
             }
             let root_dir = manifest_path.parent().unwrap_or(Path::new("."));
             // A broken member (bad manifest, duplicate name, bad pattern) is an error here:
             // calling the lock stale would hide it behind "--locked: incompatible", or let a
             // resolve without that member overwrite Cargo.lock.
-            let members = toml.discover_workspace_members(root_dir)?;
-            for (_, dir) in members {
+            let mut local = vec![(root_dir.to_path_buf(), toml.clone(), true)];
+            for (_, dir) in toml.discover_workspace_members(root_dir)? {
                 let member_manifest = dir.join("Cargo.toml");
                 if member_manifest == manifest_path {
                     continue;
                 }
                 let member = super::manifest::CargoToml::from_file(&member_manifest)
                     .with_context(|| format!("workspace member {}", member_manifest.display()))?;
-                if !self.manifest_dependencies_locked(&member, &patched) {
+                if !self.manifest_dependencies_locked(&member, &patched, true) {
                     return Ok(false);
                 }
+                local.push((dir, member, true));
             }
-            return Ok(true);
+            return Ok(self.path_packages_locked(root_dir, &toml, &patched, local));
         }
         let manifest_content = fs::read_to_string(manifest_path)?;
         let direct_deps = extract_manifest_dependencies(&manifest_content);
@@ -230,24 +236,26 @@ impl CargoLock {
         Ok(true)
     }
 
-    /// Whether every non-optional, non-path dependency of `toml`, of any kind and for any
-    /// target, has a locked package that satisfies it.
-    fn manifest_dependencies_locked(
+    /// Whether every non-path dependency of `toml`, of any kind and for any
+    /// target, has a locked package that satisfies it. Dev-dependencies are locked only for
+    /// workspace members. Path packages: see `path_packages_locked`.
+    pub(super) fn manifest_dependencies_locked(
         &self,
         toml: &super::manifest::CargoToml,
         patched: &HashSet<String>,
+        is_member: bool,
     ) -> bool {
         let targets = toml.target.values();
         let all = toml
             .dependencies
             .iter()
             .chain(&toml.build_dependencies)
-            .chain(&toml.dev_dependencies)
+            .chain(toml.dev_dependencies.iter().filter(|_| is_member))
             .chain(targets.flat_map(|spec| {
                 spec.dependencies
                     .iter()
                     .chain(&spec.build_dependencies)
-                    .chain(&spec.dev_dependencies)
+                    .chain(spec.dev_dependencies.iter().filter(|_| is_member))
             }));
         // The package's own lock entry lists every dependency it declares (optional ones
         // too: a member is locked with every feature on). A dependency added to the manifest
@@ -260,13 +268,18 @@ impl CargoLock {
                 .find(|e| e.name == p.name && e.source.is_none())
         });
         for (dep_name, dep_val) in all {
+            // A member is locked with every feature on, a package outside the workspace with
+            // the features it is used with: there an optional dependency may be missing.
+            let optional = matches!(dep_val, super::manifest::TomlDependency::Detailed(d)
+                if d.optional == Some(true));
+            if optional && !is_member {
+                continue;
+            }
             if !self.dependency_locked(dep_name, dep_val, patched) {
                 return false;
             }
             let listed_as = match dep_val {
                 super::manifest::TomlDependency::Simple(_) => Some(dep_name.as_str()),
-                // Optional dependencies are not checked here, as above.
-                super::manifest::TomlDependency::Detailed(d) if d.optional == Some(true) => None,
                 // An inherited dependency may be renamed in the workspace table, and a path
                 // package is named by its own manifest: both out of sight here.
                 super::manifest::TomlDependency::Detailed(d)
@@ -300,7 +313,7 @@ impl CargoLock {
         let (pkg_name, requirement) = match dep_val {
             super::manifest::TomlDependency::Simple(req) => (dep_name, Some(req.as_str())),
             super::manifest::TomlDependency::Detailed(d) => {
-                if d.optional.unwrap_or(false) || d.path.is_some() {
+                if d.path.is_some() {
                     return true;
                 }
                 if let Some(url) = d.git.as_deref() {

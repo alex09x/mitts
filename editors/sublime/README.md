@@ -24,5 +24,5 @@ MITTS_SUBLIME_E2E=1 python3 editors/sublime/test/check.py   # plus a real `mitts
 
 They check the build file's JSON and apply its `file_regex` to captured Mitts output
 and to the output of a real `mitts check` on a broken project. Sublime Text itself is
-not started, so its build panel is not tested. CI runs them on Linux, macOS and Windows
-(`.github/workflows/editors.yml`).
+not started, so its build panel is not tested.
+CI does not run these tests: run them after changing the integration.
