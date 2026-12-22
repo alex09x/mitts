@@ -53,10 +53,16 @@ fn package(root: &Path) {
 }
 
 fn mitts(root: &Path, args: &[&str]) -> (Output, String) {
+    mitts_with(root, "0", args)
+}
+
+/// `lock`: whether the fast build lock may answer (`MITTS_FAST_LOCK`).
+fn mitts_with(root: &Path, lock: &str, args: &[&str]) -> (Output, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
         .args(args)
         .current_dir(root)
         .env("MITTS_CACHE_DIR", root.join("cache"))
+        .env("MITTS_FAST_LOCK", lock)
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
@@ -136,14 +142,7 @@ fn examples_that_are_libraries_build_under_their_plain_names() {
     // What someone removed comes back, from the cache and without the fast build lock too.
     for lock in ["1", "0"] {
         fs::remove_file(examples.join(&plug)).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
-            .args(["build", "--examples"])
-            .current_dir(root)
-            .env("MITTS_CACHE_DIR", root.join("cache"))
-            .env("MITTS_FAST_LOCK", lock)
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr);
+        let (_, text) = mitts_with(root, lock, &["build", "--examples"]);
         assert!(text.contains("compiled=0"), "{text}");
         assert!(examples.join(&plug).is_file(), "lock {lock}\n{text}");
     }
