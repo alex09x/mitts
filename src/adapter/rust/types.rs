@@ -113,6 +113,9 @@ pub struct PlannedCompilationUnit {
     /// and for examples and benchmarks compiled as tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested: Option<Tested>,
+    /// `mitts test` compiles the unit otherwise than `mitts build` (see `test_compile`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tested_otherwise: bool,
     /// The crate types of an example that is a library (see `library_example`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library_example: Vec<String>,
@@ -155,12 +158,13 @@ impl PlannedCompilationUnit {
     }
 
     /// The mode the unit is keyed and compiled in: for `clippy`, rustc compiles a unit that is
-    /// only a dependency exactly as for `check`.
+    /// only a dependency exactly as for `check`, and for `test` it compiles a unit as for
+    /// `build` unless the profiles differ.
     pub fn effective_mode(&self, mode: BuildMode) -> BuildMode {
-        if mode == BuildMode::Clippy && !self.is_primary_target() {
-            BuildMode::Check
-        } else {
-            mode
+        match mode {
+            BuildMode::Clippy if !self.is_primary_target() => BuildMode::Check,
+            BuildMode::Test if !self.tested_otherwise => BuildMode::Build,
+            _ => mode,
         }
     }
 

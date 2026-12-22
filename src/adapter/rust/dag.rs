@@ -249,6 +249,7 @@ mod tests {
             lto_bitcode_only: false,
             is_std: false,
             tested: None,
+            tested_otherwise: false,
             library_example: Vec::new(),
         };
         let u2 = PlannedCompilationUnit {
@@ -271,6 +272,7 @@ mod tests {
             lto_bitcode_only: false,
             is_std: false,
             tested: None,
+            tested_otherwise: false,
             library_example: Vec::new(),
         };
 

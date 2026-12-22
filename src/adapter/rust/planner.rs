@@ -399,8 +399,14 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
             anyhow::bail!(message);
         }
     }
-    if opt.mode == super::types::BuildMode::Build {
-        super::lto_plan::assign(&mut units, opt.release, Some(ws_root.as_path()))?;
+    match opt.mode {
+        super::types::BuildMode::Build => {
+            super::lto_plan::assign(&mut units, opt.release, Some(ws_root.as_path()))?
+        }
+        super::types::BuildMode::Test => {
+            super::test_compile::assign(&mut units, opt.release, &ws_root)?
+        }
+        _ => {}
     }
     let t_deps = std::time::Instant::now();
     let s_deps = super::compiler_resolve::rustc_subproc_stats();
