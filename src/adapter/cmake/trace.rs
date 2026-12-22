@@ -165,7 +165,11 @@ fn parse(mut reader: impl BufRead) -> Option<Observations> {
             } else if flags.starts_with("O_RDONLY") && before.starts_with("open") {
                 opened = Some((pid, value, name.to_owned()));
                 continue;
-            } else if flags.contains("S_IFREG") || before == "access(" {
+            // 64-bit ARM and RISC-V have no `access`: libc calls `faccessat` there.
+            } else if flags.contains("S_IFREG")
+                || before == "access("
+                || before.starts_with("faccessat")
+            {
                 Access::File
             } else {
                 return None;
@@ -230,6 +234,21 @@ mod tests {
             let wrong = log.replace("5 newfstatat(3", other);
             assert_eq!(parse(&wrong).unwrap()[path], Access::File);
         }
+    }
+
+    // From GCC 13 on 64-bit ARM (#369).
+    #[test]
+    fn faccessat_is_read_like_access() {
+        let log = "5 faccessat(AT_FDCWD, \"/usr/bin/g++\", X_OK) = 0\n\
+                   5 faccessat(AT_FDCWD, \"/etc/ld.so.preload\", R_OK) = -1 ENOENT (No such file or directory)\n\
+                   5 faccessat2(AT_FDCWD, \"/usr/lib/gcc/13/\", F_OK, AT_EACCESS) = 0\n\
+                   5 openat(AT_FDCWD, \"/dev/stderr\", O_WRONLY) = 3\n\
+                   5 +++ exited with 0 +++\n4 +++ exited with 0 +++\n";
+        let files = parse(log).unwrap();
+        assert_eq!(files["/usr/bin/g++"], Access::File);
+        assert_eq!(files["/etc/ld.so.preload"], Access::Missing);
+        assert_eq!(files["/usr/lib/gcc/13/"], Access::Directory);
+        assert!(parse(&log.replace("X_OK) = 0", "X_OK) = -1 EACCES (x)")).is_none());
     }
 
     #[test]

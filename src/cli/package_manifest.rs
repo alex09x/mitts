@@ -14,6 +14,7 @@
 //! without one is left out; a target whose source file is not in the package is dropped.
 
 use anyhow::{bail, Context, Result};
+use std::path::Path;
 
 const SECTIONS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 const SOURCE_KEYS: [&str; 5] = ["path", "git", "branch", "tag", "rev"];
@@ -48,7 +49,7 @@ pub fn published_dependency(
 }
 
 /// The dependency tables of a manifest: its own and those under each `[target.*]`.
-fn dependency_tables(table: &mut toml::Table) -> Vec<(&'static str, &mut toml::Table)> {
+pub(super) fn dependency_tables(table: &mut toml::Table) -> Vec<(&'static str, &mut toml::Table)> {
     fn sections<'a>(
         owner: &'a mut toml::Table,
         found: &mut Vec<(&'static str, &'a mut toml::Table)>,
@@ -90,22 +91,20 @@ fn publish_dependencies(table: &mut toml::Table) -> Result<()> {
 
 /// Whether publishing changes a dependency of this manifest (a `path` or `git` given way to
 /// `version`, a dev-dependency left out): its package then needs a lock of its own.
-pub fn dependencies_rewritten(manifest: &[u8]) -> Result<bool> {
-    let mut table: toml::Table = toml::from_str(std::str::from_utf8(manifest)?)?;
-    let before = table.clone();
+pub fn dependencies_rewritten(before: &toml::Table) -> Result<bool> {
+    let mut table = before.clone();
     publish_dependencies(&mut table)?;
     let deps_of = |t: &toml::Table| {
         let mut t = t.clone();
         t.retain(|key, _| key == "target" || SECTIONS.contains(&key));
         t
     };
-    Ok(deps_of(&before) != deps_of(&table))
+    Ok(deps_of(before) != deps_of(&table))
 }
 
-/// The manifest with only its dependencies published (no target is dropped), for resolving
-/// the package's own lock.
-pub fn with_published_dependencies(manifest: &[u8]) -> Result<String> {
-    let mut table: toml::Table = toml::from_str(std::str::from_utf8(manifest)?)?;
+/// The manifest (nothing left to inherit) with only its dependencies published (no target
+/// is dropped), for resolving the package's own lock.
+pub fn with_published_dependencies(mut table: toml::Table) -> Result<String> {
     for section in ["workspace", "patch", "replace"] {
         table.remove(section);
     }
@@ -113,14 +112,16 @@ pub fn with_published_dependencies(manifest: &[u8]) -> Result<String> {
     Ok(toml::to_string(&table)?)
 }
 
-/// The normalized `Cargo.toml` of a package whose archive holds the files `included` says
-/// it does (paths relative to the package root, `/`-separated), and a warning for each
-/// target left out.
+/// The normalized `Cargo.toml` of the package in `dir`, whose archive holds the files
+/// `included` says it does (paths relative to the package root, `/`-separated), and a
+/// warning for each target left out.
 pub fn normalize(
     manifest: &[u8],
+    dir: &Path,
     included: &dyn Fn(&str) -> bool,
 ) -> Result<(Vec<u8>, Vec<String>)> {
-    let mut table: toml::Table = toml::from_str(std::str::from_utf8(manifest)?)?;
+    let mut table = super::package_inherit::load(manifest, dir)?;
+    super::package_external::point_to_copies(&mut table, dir);
     for section in ["workspace", "patch", "replace"] {
         table.remove(section);
     }

@@ -20,27 +20,37 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
 
-fn rustc_sysroot_lib() -> Option<PathBuf> {
-    static SYSROOT_LIB: OnceLock<Option<PathBuf>> = OnceLock::new();
-    SYSROOT_LIB
-        .get_or_init(|| {
-            let rustc = super::compiler::resolve_rustc();
-            let out = Command::new(rustc)
-                .arg("--print")
-                .arg("sysroot")
-                .output()
-                .ok()?;
-            if !out.status.success() {
-                return None;
+/// Where the toolchain keeps its own dynamic libraries: the target's libdir (std since about
+/// Rust 1.83, and `rustc_driver` from `rustc-dev` on Windows), then `lib`, and before both
+/// `bin` on Windows, which holds the compiler's DLLs.
+fn toolchain_dirs() -> &'static [PathBuf] {
+    static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    DIRS.get_or_init(|| {
+        let out = Command::new(super::compiler::resolve_rustc())
+            .args(["--print", "sysroot", "--print", "target-libdir"])
+            .output();
+        match out {
+            Ok(out) if out.status.success() => {
+                dirs_in(&String::from_utf8_lossy(&out.stdout), cfg!(windows))
             }
-            let sysroot = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if sysroot.is_empty() {
-                None
-            } else {
-                Some(PathBuf::from(sysroot).join("lib"))
-            }
-        })
-        .clone()
+            _ => Vec::new(),
+        }
+    })
+}
+
+/// The directories for the two lines rustc prints: its sysroot and its target libdir.
+fn dirs_in(printed: &str, windows: bool) -> Vec<PathBuf> {
+    let mut lines = printed.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(sysroot) = lines.next().map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    if windows {
+        dirs.push(sysroot.join("bin"));
+    }
+    dirs.extend(lines.next().map(PathBuf::from));
+    dirs.push(sysroot.join("lib"));
+    dirs
 }
 
 /// The directories a program built by `plan` loads its dynamic libraries from, in order.
@@ -79,9 +89,9 @@ fn library_dirs(plan: &BuildPlan, release: bool) -> Vec<PathBuf> {
             }
         }
     }
-    if let Some(sys_lib) = rustc_sysroot_lib() {
-        if !lib_dirs.contains(&sys_lib) {
-            lib_dirs.push(sys_lib);
+    for dir in toolchain_dirs() {
+        if !lib_dirs.contains(dir) {
+            lib_dirs.push(dir.clone());
         }
     }
     lib_dirs
@@ -124,6 +134,49 @@ pub fn apply(cmd: &mut Command, plan: &BuildPlan, release: bool) {
         }
         if let Ok(joined) = std::env::join_paths(paths) {
             cmd.env(var_name, joined);
+        }
+    }
+}
+
+/// What an exit status says when it is not the program's own answer: on Windows an NTSTATUS
+/// such as `0xC0000135`, of which a shell shows only the low byte (53).
+pub fn abnormal_exit(code: Option<i32>) -> Option<String> {
+    let status = code? as u32;
+    if !cfg!(windows) || status < 0xC000_0000 {
+        return None;
+    }
+    let name = match status {
+        0xC000_0005 => ", STATUS_ACCESS_VIOLATION",
+        0xC000_00FD => ", STATUS_STACK_OVERFLOW",
+        0xC000_0135 => ", STATUS_DLL_NOT_FOUND: a DLL the program needs is not on PATH",
+        0xC000_0139 => ", STATUS_ENTRYPOINT_NOT_FOUND",
+        0xC000_0409 => ", STATUS_STACK_BUFFER_OVERRUN",
+        _ => "",
+    };
+    Some(format!("exit code {status:#010X}{name}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_target_libdir_is_searched_everywhere_and_bin_on_windows() {
+        let printed = "/tc\n/tc/lib/rustlib/t/lib\n";
+        let expected = ["/tc/bin", "/tc/lib/rustlib/t/lib", "/tc/lib"].map(PathBuf::from);
+        assert_eq!(dirs_in(printed, true), expected);
+        assert_eq!(dirs_in(printed, false), expected[1..]);
+        assert!(dirs_in("", true).is_empty());
+    }
+
+    #[test]
+    fn only_a_windows_status_is_abnormal() {
+        assert_eq!(abnormal_exit(Some(101)), None);
+        assert_eq!(abnormal_exit(None), None);
+        let missing_dll = abnormal_exit(Some(0xC000_0135_u32 as i32));
+        assert_eq!(missing_dll.is_some(), cfg!(windows));
+        if let Some(text) = missing_dll {
+            assert!(text.contains("0xC0000135, STATUS_DLL_NOT_FOUND"), "{text}");
         }
     }
 }

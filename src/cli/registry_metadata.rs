@@ -66,9 +66,22 @@ fn dependencies(table: &toml::Table, target: Option<&str>, out: &mut Vec<Value>)
     Ok(())
 }
 
+/// The package's readme: the declared one, else the first default name that exists.
+pub fn readme<'a>(package: &'a toml::Table, package_dir: &Path) -> Result<Option<&'a str>> {
+    Ok(match package.get("readme") {
+        None => ["README.md", "README.txt", "README"]
+            .into_iter()
+            .find(|name| package_dir.join(name).is_file()),
+        Some(toml::Value::Boolean(false)) => None,
+        Some(toml::Value::Boolean(true)) => Some("README.md"),
+        Some(toml::Value::String(value)) => Some(value.as_str()),
+        _ => bail!("unsupported readme setting"),
+    })
+}
+
 pub fn from_manifest(path: &Path) -> Result<Value> {
-    let raw = std::fs::read_to_string(path)?;
-    let manifest: toml::Table = toml::from_str(&raw)?;
+    let package_dir = path.parent().unwrap_or(Path::new("."));
+    let manifest = super::package_inherit::load(&std::fs::read(path)?, package_dir)?;
     let package = manifest
         .get("package")
         .and_then(toml::Value::as_table)
@@ -117,28 +130,14 @@ pub fn from_manifest(path: &Path) -> Result<Value> {
                 .unwrap_or(toml::Value::Table(Default::default())),
         )?,
     );
-    let package_dir = path.parent().unwrap_or(Path::new("."));
-    let readme = match package.get("readme") {
-        None => ["README.md", "README.txt", "README"]
-            .into_iter()
-            .find(|name| package_dir.join(name).is_file()),
-        Some(toml::Value::Boolean(false)) => None,
-        Some(toml::Value::Boolean(true)) => Some("README.md"),
-        Some(toml::Value::String(value)) => Some(value.as_str()),
-        _ => bail!("unsupported readme setting"),
-    };
-    if let Some(readme) = readme {
-        let relative = Path::new(readme);
-        if relative
-            .components()
-            .any(|part| !matches!(part, std::path::Component::Normal(_)))
-        {
-            bail!("readme must be inside the package directory");
-        }
-        let readme_path = package_dir.join(relative);
+    if let Some(readme) = readme(package, package_dir)? {
+        let readme_path = package_dir.join(readme);
         if readme_path.is_file() {
-            if !std::fs::canonicalize(&readme_path)?
-                .starts_with(std::fs::canonicalize(package_dir)?)
+            // One declared outside is copied into the archive; a link inside that leads
+            // outside is not.
+            if !super::package_external::is_external(readme, package_dir)
+                && !std::fs::canonicalize(&readme_path)?
+                    .starts_with(std::fs::canonicalize(package_dir)?)
             {
                 bail!("readme resolves outside the package directory");
             }

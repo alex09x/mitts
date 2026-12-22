@@ -417,6 +417,11 @@ pub fn handle_run(args: &RunArgs) -> i32 {
                     }
                     #[cfg(not(unix))]
                     {
+                        let abnormal =
+                            crate::adapter::rust::runtime_library_path::abnormal_exit(st.code());
+                        if let Some(exit) = abnormal {
+                            eprintln!("mitts: {} failed: {exit}", binary.display());
+                        }
                         st.code().unwrap_or(1)
                     }
                 }

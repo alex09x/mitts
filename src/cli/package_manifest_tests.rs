@@ -11,7 +11,8 @@
 use super::{dependencies_rewritten, normalize};
 
 fn normalized(manifest: &str, files: &[&str]) -> (toml::Table, Vec<String>) {
-    let (bytes, warnings) = normalize(manifest.as_bytes(), &|p| files.contains(&p)).unwrap();
+    let dir = std::path::Path::new(".");
+    let (bytes, warnings) = normalize(manifest.as_bytes(), dir, &|p| files.contains(&p)).unwrap();
     (
         toml::from_str(std::str::from_utf8(&bytes).unwrap()).unwrap(),
         warnings,
@@ -69,7 +70,7 @@ fn a_path_or_git_dependency_with_a_version_is_published_as_a_registry_dependency
         [dev-dependencies]\nhelper={path='helper'}\nfixture={git='https://example.com/f',tag='v1'}\n\
         tested={path='tested',version='2'}\n\
         [target.'cfg(unix)'.build-dependencies]\ngen={git='https://example.com/g',branch='main',version='0.3'}\n";
-    assert!(dependencies_rewritten(manifest.as_bytes()).unwrap());
+    assert!(dependencies_rewritten(&toml::from_str(manifest).unwrap()).unwrap());
     let (table, warnings) = normalized(manifest, &["src/lib.rs"]);
     assert!(warnings.is_empty());
     let inner = table["dependencies"]["inner-sys"].as_table().unwrap();
@@ -89,7 +90,7 @@ fn a_path_or_git_dependency_with_a_version_is_published_as_a_registry_dependency
 fn a_path_dependency_without_a_version_is_refused_by_name() {
     let manifest =
         "[package]\nname='outer'\nversion='1.0.0'\n[dependencies]\nlocal={path='local'}\n";
-    let error = normalize(manifest.as_bytes(), &|_| true)
+    let error = normalize(manifest.as_bytes(), std::path::Path::new("."), &|_| true)
         .unwrap_err()
         .to_string();
     assert!(
@@ -101,5 +102,5 @@ fn a_path_dependency_without_a_version_is_refused_by_name() {
 #[test]
 fn registry_only_dependencies_are_left_as_they_are() {
     let manifest = "[package]\nname='plain'\nversion='1.0.0'\n[dependencies]\nserde={version='1',features=['derive']}\n";
-    assert!(!dependencies_rewritten(manifest.as_bytes()).unwrap());
+    assert!(!dependencies_rewritten(&toml::from_str(manifest).unwrap()).unwrap());
 }

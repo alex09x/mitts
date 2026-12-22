@@ -82,11 +82,13 @@ pub fn compatible(lock: &CargoLock, manifest: &Path, name: &str, version: &str) 
 }
 
 /// The lock of a package whose `path` or `git` dependencies are published as registry
-/// ones: resolved for the published manifest, keeping `existing` versions where they fit.
-/// The manifest is resolved in `scratch` (under the target directory, so the project's
-/// `.cargo/config.toml` still applies), which is removed afterwards.
+/// ones: resolved for the `published` manifest (patched with its `siblings`), keeping
+/// `existing` versions where they fit. The manifest is resolved in `scratch` (under the
+/// target directory, so the project's `.cargo/config.toml` still applies), which is removed
+/// afterwards.
 pub fn for_published_dependencies(
-    manifest: &[u8],
+    published: &str,
+    siblings: &super::package_siblings::Siblings,
     scratch: &Path,
     cache_dir: Option<&Path>,
     offline: bool,
@@ -101,19 +103,17 @@ pub fn for_published_dependencies(
     let _ = std::fs::remove_dir_all(scratch);
     std::fs::create_dir_all(scratch)?;
     let _remove = Remove(scratch);
-    let published = scratch.join("Cargo.toml");
-    std::fs::write(
-        &published,
-        super::package_manifest::with_published_dependencies(manifest)?,
-    )?;
+    let manifest = scratch.join("Cargo.toml");
+    std::fs::write(&manifest, published)?;
     let mut resolver = crate::adapter::rust::resolver::NativeResolver::for_cache_dir(cache_dir)?;
     if let Some(lock) = existing {
         resolver = resolver.prefer_locked(lock);
     }
-    let mut fresh = resolver.resolve_manifest(&published, offline)?;
+    let mut fresh = resolver.resolve_manifest(&manifest, offline)?;
     if let Some(lock) = existing {
         fresh.version = lock.version;
     }
+    siblings.publish_in(&mut fresh);
     Ok(fresh.to_string_formatted().into_bytes())
 }
 

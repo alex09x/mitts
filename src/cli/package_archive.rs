@@ -28,6 +28,22 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+/// Whether the package is the repository's top directory.
+pub fn is_repository_root(root: &Path) -> Result<bool> {
+    let top = String::from_utf8(git(root, &["rev-parse", "--show-toplevel"])?)?;
+    Ok(std::fs::canonicalize(top.trim())? == std::fs::canonicalize(root)?)
+}
+
+/// `.cargo_vcs_info.json` for the package in `root`, wherever in the repository it is.
+pub fn vcs_info(root: &Path) -> Result<Vec<u8>> {
+    let sha = String::from_utf8(git(root, &["rev-parse", "HEAD"])?)?;
+    let path = String::from_utf8(git(root, &["rev-parse", "--show-prefix"])?)?;
+    Ok(serde_json::to_vec(&serde_json::json!({
+        "git": {"sha1": sha.trim()},
+        "path_in_vcs": path.trim().trim_end_matches('/'),
+    }))?)
+}
+
 /// Whether a working file has the committed content, line endings aside: a checkout with
 /// `core.autocrlf` holds the committed text with CRLF and is not a modification.
 fn same_text(committed: &[u8], working: &[u8]) -> bool {
@@ -70,9 +86,8 @@ pub fn create_with_lock(
     {
         bail!("invalid package name or version");
     }
-    let top = String::from_utf8(git(root, &["rev-parse", "--show-toplevel"])?)?;
-    if std::fs::canonicalize(top.trim())? != std::fs::canonicalize(root)? {
-        bail!("packaging a nested workspace member is not yet supported");
+    if !is_repository_root(root)? {
+        bail!("the package is not the root of its Git repository");
     }
     if !git(root, &["status", "--porcelain", "--untracked-files=all"])?.is_empty() {
         bail!("packaging requires a clean Git checkout");
@@ -85,8 +100,8 @@ pub fn create_with_lock(
         bail!("packaging repositories with submodules is not yet supported");
     }
     let names = String::from_utf8(git(root, &["ls-tree", "-r", "--name-only", "-z", "HEAD"])?)?;
-    let manifest_text = std::fs::read_to_string(root.join("Cargo.toml"))?;
-    let manifest_data: toml::Value = toml::from_str(&manifest_text)?;
+    let manifest_text = std::fs::read(root.join("Cargo.toml"))?;
+    let manifest_data = super::package_inherit::load(&manifest_text, root)?;
     let package_data = manifest_data
         .get("package")
         .and_then(toml::Value::as_table)
@@ -365,8 +380,10 @@ pub fn create_with_lock(
         )?;
     }
     let manifest = manifest.context("missing root Cargo.toml")?;
+    let external = super::package_external::files(&manifest_data, root);
+    super::package_external::append(&mut archive, &prefix, &external, &mut packaged)?;
     let (normalized, _) =
-        super::package_manifest::normalize(&manifest, &|path| packaged.contains(path))?;
+        super::package_manifest::normalize(&manifest, root, &|path| packaged.contains(path))?;
     let mut header = tar::Header::new_gnu();
     header.set_size(normalized.len() as u64);
     header.set_mode(0o644);
@@ -389,7 +406,7 @@ pub fn create_with_lock(
     if !same_text(&manifest, &std::fs::read(root.join("Cargo.toml"))?) {
         bail!("working manifest differs from the committed package manifest");
     }
-    let parsed: toml::Value = toml::from_str(std::str::from_utf8(&manifest)?)?;
+    let parsed = super::package_inherit::load(&manifest, root)?;
     let package = parsed
         .get("package")
         .and_then(toml::Value::as_table)

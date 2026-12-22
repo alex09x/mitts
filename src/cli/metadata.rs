@@ -564,6 +564,24 @@ fn package_json(entry: &PackageEntry, registries: &RegistryConfig) -> Result<Val
         }));
     }
     let dependencies = package_dependencies(&entry.manifest, package_dir, registries);
+    // The fields Mitts itself never reads are not in the typed manifest.
+    let raw = std::fs::read(&entry.manifest_path)
+        .map_err(anyhow::Error::from)
+        .and_then(|text| super::package_inherit::load(&text, package_dir))
+        .with_context(|| format!("failed to read {}", entry.manifest_path.display()))?;
+    let raw_package = raw.get("package").and_then(toml::Value::as_table);
+    let field = |name: &str| raw_package.and_then(|package| package.get(name));
+    let readme = raw_package
+        .map(|package| super::registry_metadata::readme(package, package_dir))
+        .transpose()?
+        .flatten();
+    let list = |name: &str| field(name).map_or_else(|| json!([]), |value| json!(value));
+    // As Cargo: `null` without a restriction, `[]` for `publish = false`, else the registries.
+    let publish = match field("publish") {
+        None | Some(toml::Value::Boolean(true)) => Value::Null,
+        Some(toml::Value::Boolean(false)) => json!([]),
+        Some(registries) => json!(registries),
+    };
     Ok(json!({
         "id": entry.cargo_id,
         "name": entry.name,
@@ -575,13 +593,20 @@ fn package_json(entry: &PackageEntry, registries: &RegistryConfig) -> Result<Val
         "repository": package.and_then(|p| p.repository.clone()),
         "authors": package.and_then(|p| p.authors.clone()).unwrap_or_default(),
         "license": package.and_then(|p| p.license.clone()),
-        "readme": package.and_then(|p| p.readme.clone()),
+        "readme": readme,
         "links": package.and_then(|p| p.links.clone()),
         "edition": package.and_then(|p| p.edition.clone()).unwrap_or_else(|| "2015".to_string()),
         "features": entry.manifest.features,
         "dependencies": dependencies,
         "targets": target_values,
-        "metadata": Value::Null,
+        "categories": list("categories"),
+        "keywords": list("keywords"),
+        "documentation": field("documentation"),
+        "license_file": field("license-file"),
+        "default_run": field("default-run"),
+        "rust_version": package.and_then(|p| p.rust_version.clone()),
+        "publish": publish,
+        "metadata": field("metadata"),
     }))
 }
 
