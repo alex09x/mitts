@@ -9,6 +9,7 @@
  */
 
 mod aliases;
+pub(crate) mod check_entry;
 mod executable;
 mod inputs;
 mod keys;
@@ -330,18 +331,7 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
             exit_code: 0,
             target_scopes: vec![crate::core::action_cache::target_scope(&unit.manifest_path)],
         };
-        let has_linkable = |outs: &[CachedOutput]| {
-            outs.iter()
-                .any(|o| super::artifact_kind::is_linkable(&o.relative_path) || wasm::is_module(o))
-        };
-        let should_put = has_linkable(&entry.outputs)
-            || !ctx
-                .ac
-                .get(&entry.action_key)
-                .ok()
-                .flatten()
-                .is_some_and(|existing| has_linkable(&existing.outputs));
-        if should_put && ctx.ac.put(&entry).is_ok() {
+        if check_entry::publish(ctx.ac, &entry) {
             super::remote::upload(ctx, unit, &entry);
         }
 
