@@ -100,20 +100,23 @@ pub(super) fn restore(
         return Ok(false);
     }
 
-    let needs_linkable_lib = !is_bin
-        && unit.library_example.is_empty()
-        && (unit.for_host
-            || !matches!(
-                ctx.opt.mode,
-                crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
-            ));
+    // A check of a unit for the target needs no more than its metadata.
+    let metadata_only = !is_bin
+        && !unit.for_host
+        && matches!(
+            ctx.opt.mode,
+            crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
+        );
+    let needs_library = !is_bin && !metadata_only && unit.library_example.is_empty();
+    // Nothing links a crate that is only a static library, but it has to be there.
+    let only_static = unit.kind.split(',').all(|kind| kind.trim() == "staticlib");
     let in_store = |o: &crate::core::action_cache::CachedOutput| {
         fs::metadata(ctx.cas.object_path(&o.cas_hash)).is_ok_and(|m| m.len() == o.file_size)
     };
     let found = super::dag_unit_publish::check_entry::find(
         ctx.ac,
         candidate_keys,
-        !is_bin && !needs_linkable_lib,
+        metadata_only,
         |entry| entry.outputs.iter().all(in_store),
     );
     let (effective_key, mut matched_entry) = match found {
@@ -193,11 +196,11 @@ pub(super) fn restore(
     let module_only = module.is_some() && unit.kind == "cdylib";
     let mut valid = module_only
         || !entry.outputs.is_empty()
-            && (!needs_linkable_lib
-                || entry
-                    .outputs
-                    .iter()
-                    .any(|o| super::artifact_kind::is_linkable(&o.relative_path)));
+            && (!needs_library
+                || entry.outputs.iter().any(|o| match only_static {
+                    true => super::artifact_kind::is_static(&o.relative_path),
+                    false => super::artifact_kind::is_linkable(&o.relative_path),
+                }));
     for out in &entry.outputs {
         if fs::metadata(ctx.cas.object_path(&out.cas_hash))
             .map(|m| m.len() != out.file_size)

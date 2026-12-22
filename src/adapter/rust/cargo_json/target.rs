@@ -160,5 +160,13 @@ pub fn of_unit(unit: &PlannedCompilationUnit) -> Value {
         (None, _) => (Kind::Library, &unit.target_name),
     };
     let edition = unit.edition.as_deref().unwrap_or("2015");
-    describe(&manifest, kind, name, &unit.src_path, edition)
+    let mut value = describe(&manifest, kind, name, &unit.src_path, edition);
+    // `mitts rustc --crate-type` wins over the manifest.
+    let is_plain = matches!(unit.kind.as_str(), "lib" | "proc-macro");
+    if kind == Kind::Library && unit.tested.is_none() && !is_plain {
+        let types: Vec<&str> = unit.kind.split(',').map(str::trim).collect();
+        value["kind"] = json!(types);
+        value["crate_types"] = json!(types);
+    }
+    value
 }

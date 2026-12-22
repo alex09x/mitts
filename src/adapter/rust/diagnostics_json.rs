@@ -90,7 +90,7 @@ mod tests {
         let wrapped = wrap(&unit(), DIAGNOSTIC);
         let record: Value = serde_json::from_str(wrapped.trim_end()).unwrap();
         assert_eq!(record["reason"], "compiler-message");
-        assert_eq!(record["package_id"], "demo@0.1.0");
+        assert_eq!(record["package_id"], "path+file:///w/demo#0.1.0");
         assert_eq!(record["manifest_path"], "/w/demo/Cargo.toml");
         assert_eq!(record["target"]["name"], "demo");
         assert_eq!(record["target"]["kind"], json!(["lib"]));

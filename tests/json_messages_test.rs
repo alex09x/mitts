@@ -189,6 +189,14 @@ fn every_target_is_reported_as_cargo_reports_it() {
         &["check", "--release"],
         &["test", "--no-run"],
         &["rustc", "-p", "my-kit", "--lib"],
+        &[
+            "rustc",
+            "-p",
+            "my-kit",
+            "--lib",
+            "--crate-type",
+            "staticlib",
+        ],
         &["rustc", "-p", "my-kit", "--bin", "my-tool"],
     ] {
         let expected = said(&records(&cargo, &theirs, args));
