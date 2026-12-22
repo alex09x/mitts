@@ -327,9 +327,12 @@ pub fn compute_unit_flags_with_ws(
         format!("CARGO_CRATE_NAME={}", unit.target_name),
         format!("CRATE_KIND={}", unit.kind),
     ]);
-    let bin_name = super::unit_env::cargo_bin_name(unit);
+    let bin_name = super::crate_names::cargo_bin_name(unit);
     if let Some(name) = &bin_name {
         u_flags.push(format!("CARGO_BIN_NAME={name}"));
+    }
+    if let Some(name) = super::crate_names::corrected_name(unit) {
+        u_flags.push(format!("UNIT_TEST_CRATE={name}"));
     }
     u_flags.push(format!(
         "CARGO_PRIMARY_PACKAGE={}",
@@ -376,7 +379,7 @@ pub fn compute_unit_flags_with_ws(
             let patch = unit.version.split('.').nth(2).unwrap_or("0");
             format!("ENV_MACRO:CARGO_PKG_VERSION_PATCH={}", patch)
         } else if var == "CARGO_CRATE_NAME" {
-            let name = super::unit_env::crate_name(unit);
+            let name = super::crate_names::crate_name(unit);
             format!("ENV_MACRO:CARGO_CRATE_NAME={name}")
         } else if let (true, Some(name)) = (var == "CARGO_BIN_NAME", &bin_name) {
             format!("ENV_MACRO:CARGO_BIN_NAME={name}")

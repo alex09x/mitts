@@ -127,6 +127,37 @@ fn objects_with_a_key_are_versions_by_their_compile_too() {
     assert!(deps.join(format!("app-{K3}.aaa.s1.rcgu.o")).exists());
 }
 
+/// What a version before 0.6.9 left of a program's unit tests goes once they are built again.
+#[test]
+fn files_of_the_crate_app_bin_test_are_old_versions_of_the_programs_tests() {
+    let dir = tempfile::tempdir().unwrap();
+    let deps = dir.path().join("debug/deps");
+    let old = ["app_bin_test.aaa.s1.rcgu.o", "app_bin_test.pdb"].map(str::to_string);
+    let new = [
+        format!("app-bintest-{K1}.aaa.s2.rcgu.o"),
+        format!("app-bintest-{K1}.pdb"),
+    ];
+    // The program's own, another program's tests, and an integration test's.
+    let others = [
+        "app.aaa.s1.rcgu.o",
+        "app.pdb",
+        "tool_bin_test.aaa.s1.rcgu.o",
+        "tool_bin_test.pdb",
+        "it.pdb",
+    ]
+    .map(str::to_string);
+    let all: Vec<String> = old.iter().chain(&new).chain(&others).cloned().collect();
+    files(&deps, &all);
+
+    prune_dir(&deps, &new.iter().cloned().collect());
+    for name in &old {
+        assert!(!deps.join(name).exists(), "{name}");
+    }
+    for name in new.iter().chain(&others) {
+        assert!(deps.join(name).exists(), "{name}");
+    }
+}
+
 /// Cargo's objects in the same target carry no key either: a crate Cargo built there keeps
 /// all of them.
 #[test]

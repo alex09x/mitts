@@ -248,6 +248,7 @@ mod tests {
             workspace_root: None,
             lto_bitcode_only: false,
             is_std: false,
+            tested: None,
         };
         let u2 = PlannedCompilationUnit {
             package_id: "pkg2".to_string(),
@@ -268,6 +269,7 @@ mod tests {
             workspace_root: None,
             lto_bitcode_only: false,
             is_std: false,
+            tested: None,
         };
 
         let explanation = EffectivePlanExplanation {

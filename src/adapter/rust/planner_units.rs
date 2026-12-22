@@ -366,6 +366,7 @@ fn create_unit(
         workspace_root: ws_root.map(|p| p.to_path_buf()),
         lto_bitcode_only: false,
         is_std: false,
+        tested: super::crate_names::tested_by(target, pkg_toml),
     }
 }
 

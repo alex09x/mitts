@@ -56,7 +56,7 @@ impl<'a> RustcInvocation<'a> {
     where
         F: FnOnce(&Path),
     {
-        let (mut cmd, clean_crate, is_pipelined_lib) =
+        let (mut cmd, executable, is_pipelined_lib) =
             super::compiler_args::build_compiler_command_with_linker(&self, native_linker)?;
 
         let working_dir = cmd.get_current_dir().map(Path::to_path_buf);
@@ -129,15 +129,15 @@ impl<'a> RustcInvocation<'a> {
             let is_check_or_clippy_ws = self.unit.is_workspace
                 && (self.mode == BuildMode::Check || self.mode == BuildMode::Clippy);
             if (is_bin || is_test) && !is_check_or_clippy_ws {
-                // rustc names the executable after the crate, with the target's suffix
-                // (`.exe` on Windows, `.wasm` on WebAssembly, `.js` with Emscripten).
-                let plain = self.out_dir.join(&clean_crate);
+                // rustc adds the target's suffix (`.exe` on Windows, `.wasm` on
+                // WebAssembly, `.js` with Emscripten).
+                let plain = self.out_dir.join(&executable);
                 let bin_path = if plain.is_file() {
                     plain
                 } else {
                     super::artifact_kind::EXE_SUFFIXES
                         .iter()
-                        .map(|s| self.out_dir.join(format!("{clean_crate}{s}")))
+                        .map(|s| self.out_dir.join(format!("{executable}{s}")))
                         .find(|p| p.is_file())
                         .unwrap_or(plain)
                 };

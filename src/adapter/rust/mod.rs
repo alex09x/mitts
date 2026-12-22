@@ -32,6 +32,7 @@ pub mod compiler_args;
 mod compiler_remap;
 pub mod compiler_resolve;
 pub mod compiler_wrappers;
+pub mod crate_names;
 pub mod credential_provider;
 pub mod dag;
 pub mod dag_cache;

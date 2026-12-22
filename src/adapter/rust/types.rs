@@ -109,6 +109,16 @@ pub struct PlannedCompilationUnit {
     /// never shares an id with the project's own copy of it.
     #[serde(default)]
     pub is_std: bool,
+    /// Set for unit tests, whose `target_name` is one Mitts gives them (see `crate_names`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tested: Option<Tested>,
+}
+
+/// The library or binary a unit test belongs to, by its name in the manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tested {
+    Library(String),
+    Binary(String),
 }
 
 impl PlannedCompilationUnit {
