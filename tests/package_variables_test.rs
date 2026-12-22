@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const VARIABLES: [&str; 15] = [
@@ -110,6 +110,12 @@ fn workspace(root: &Path) {
     }
 }
 
+/// The directory without the `\\?\` that `canonicalize` puts before it on Windows.
+fn resolved(dir: &Path) -> PathBuf {
+    let dir = fs::canonicalize(dir).unwrap();
+    PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\"))
+}
+
 /// What the packages saw under `tool`, with the workspace's own path taken out.
 fn seen(tool: &str, base: &Path) -> BTreeSet<String> {
     let root = base.join("ws");
@@ -138,6 +144,7 @@ fn seen(tool: &str, base: &Path) -> BTreeSet<String> {
             assert!(output.status.success(), "{tool} {args:?} {package}\n{text}");
         }
     }
+    // Escaped as in the values, which are written with `{:?}`.
     let root = format!("{:?}", root.to_string_lossy());
     fs::read_to_string(file)
         .unwrap()
@@ -169,7 +176,7 @@ fn packages_see_what_cargo_shows_them() {
         return;
     }
     let temp = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(temp.path()).unwrap();
+    let base = resolved(temp.path());
     let expected = seen(&cargo, &base.join("c"));
     let actual = seen(env!("CARGO_BIN_EXE_mitts"), &base.join("m"));
     // Five places in two packages, without the one line left out for each build script.
@@ -187,7 +194,7 @@ fn packages_see_what_cargo_shows_them() {
 #[test]
 fn the_manifest_path_is_this_checkouts() {
     let temp = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(temp.path()).unwrap();
+    let base = resolved(temp.path());
     for checkout in ["one", "two"] {
         let root = base.join(checkout);
         write(
