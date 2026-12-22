@@ -63,7 +63,7 @@ fn test_m8_compiler_invocation_test_mode_and_dest_binary() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let inv = RustcInvocation {
@@ -127,7 +127,7 @@ fn test_m8_compiler_store_source_fallback() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let inv = RustcInvocation {

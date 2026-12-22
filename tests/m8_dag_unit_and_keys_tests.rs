@@ -81,7 +81,7 @@ fn test_m8_compute_unit_flags_comprehensive_env_macros() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let flags = compute_unit_flags(&unit_bin, &pkg_dir, &[], BuildMode::Build).unwrap();
@@ -150,7 +150,7 @@ fn test_m8_derive_unit_action_keys_cycle_fallback() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let unit_b = PlannedCompilationUnit {
@@ -171,7 +171,7 @@ fn test_m8_derive_unit_action_keys_cycle_fallback() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let mut explanation = EffectivePlanExplanation {

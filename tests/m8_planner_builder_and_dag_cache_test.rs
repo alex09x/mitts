@@ -78,7 +78,7 @@ edition = "2021"
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     // 1. is_cache_enabled: false -> returns false

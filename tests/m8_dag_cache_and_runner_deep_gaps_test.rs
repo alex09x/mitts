@@ -61,7 +61,7 @@ links = "native_zlib"
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let opt = RustBuildOptions {
@@ -278,7 +278,7 @@ fn test_m8_dag_cache_binary_restore_copy() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let opt = RustBuildOptions {

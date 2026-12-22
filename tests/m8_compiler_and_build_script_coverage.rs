@@ -62,7 +62,7 @@ fn test_m8_compiler_clippy_driver_and_modes() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let proc_inv = RustcInvocation {
@@ -104,7 +104,7 @@ fn test_m8_compiler_clippy_driver_and_modes() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
     let bin_inv = RustcInvocation {
         unit: &bin_unit,
@@ -240,7 +240,7 @@ fn test_m8_build_script_execution_disabled_nested_and_nonsemver() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let dir = execute_build_script(&unit, &staging_dir, false, &[], None, &[], None).unwrap();
