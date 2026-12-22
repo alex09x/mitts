@@ -11,9 +11,11 @@
 use crate::core::hash::Sha256;
 use crate::core::reflink::{reflink_or_copy, StoreHardlinks};
 use anyhow::{bail, Context, Result};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 #[path = "cas_adopt.rs"]
 mod adopt;
@@ -39,6 +41,8 @@ pub struct ContentAddressedStore {
     /// the copy-only policy, `=1` prefers links everywhere. A link never carries write
     /// bits; the intra-workspace e2e test pins that.
     store_hardlinks: StoreHardlinks,
+    /// Objects this process stored; see [`Self::stored`].
+    stored: Arc<Mutex<HashSet<String>>>,
 }
 
 /// Environment variable that turns full integrity hashing on every restore back on.
@@ -102,6 +106,7 @@ impl ContentAddressedStore {
             tmp_dir,
             verify_on_restore: env_flag(VERIFY_RESTORE_VAR),
             store_hardlinks: store_hardlinks_from_env(),
+            stored: Arc::default(),
         }
     }
 
@@ -176,6 +181,17 @@ impl ContentAddressedStore {
         Ok(calculated == hash)
     }
 
+    /// The hashes this process has stored, whether or not the object was there before.
+    pub fn stored(&self) -> HashSet<String> {
+        self.stored.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    fn note_stored(&self, hash: &str) {
+        if let Ok(mut stored) = self.stored.lock() {
+            stored.insert(hash.to_string());
+        }
+    }
+
     /// Atomically stores a file into the CAS, marking it read-only (`0o444`).
     /// Returns the SHA-256 hash and file size in bytes.
     pub fn store_file(&self, source_path: &Path) -> Result<(String, u64)> {
@@ -192,6 +208,7 @@ impl ContentAddressedStore {
             .with_context(|| format!("Failed to open artifact {}", source_path.display()))?;
         let hash = Sha256::digest_inspecting(file, inspect)
             .with_context(|| format!("Failed to compute SHA-256 for {:?}", source_path))?;
+        self.note_stored(&hash);
         let metadata = fs::metadata(source_path)
             .with_context(|| format!("Failed to read metadata for {:?}", source_path))?;
         let file_size = metadata.len();
@@ -246,6 +263,7 @@ impl ContentAddressedStore {
     /// Atomically stores raw in-memory bytes into the CAS.
     pub fn store_bytes(&self, bytes: &[u8]) -> Result<(String, u64)> {
         let hash = Sha256::digest(bytes);
+        self.note_stored(&hash);
         let file_size = bytes.len() as u64;
 
         let dest_path = self.object_path(&hash);

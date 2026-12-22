@@ -46,6 +46,7 @@ impl ContentAddressedStore {
             .with_context(|| format!("Failed to open artifact {}", source.display()))?;
         let hash = Sha256::digest_inspecting(file, inspect)
             .with_context(|| format!("Failed to compute SHA-256 for {}", source.display()))?;
+        self.note_stored(&hash);
         let size = fs::metadata(source)
             .with_context(|| format!("Failed to read metadata for {}", source.display()))?
             .len();

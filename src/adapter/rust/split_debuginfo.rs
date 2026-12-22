@@ -33,6 +33,9 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
+mod placed;
+pub(crate) use placed::Placed;
+
 /// Cached-output prefix of split debug-info files inside an action-cache entry.
 pub(crate) const PREFIX: &str = "debuginfo-out";
 
@@ -260,11 +263,12 @@ pub(crate) fn collect(
     deps_dir: &Path,
     dest_binary: Option<&Path>,
     dwarf_dir: Option<&Path>,
+    placed: &Placed,
 ) -> Result<Vec<CachedOutput>> {
     let mut outputs = Vec::new();
     for rel in staged_files(staging)? {
         let (hash, size) = cas.store_file(&staging.join(&rel))?;
-        place(cas, &hash, &destination(&rel, deps_dir, dest_binary))?;
+        placed.put(cas, &hash, &destination(&rel, deps_dir, dest_binary))?;
         outputs.push(CachedOutput {
             relative_path: Path::new(PREFIX).join(&rel),
             cas_hash: hash,
@@ -289,15 +293,6 @@ fn by_name(files: &[CachedOutput]) -> Vec<(PathBuf, CachedOutput)> {
             Some((rel.to_path_buf(), o.clone()))
         })
         .collect()
-}
-
-fn place(cas: &ContentAddressedStore, hash: &str, dest: &Path) -> Result<()> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let _ = fs::remove_file(dest);
-    cas.restore_object(hash, dest, false)
-        .with_context(|| format!("placing debug info {}", dest.display()))
 }
 
 /// Splits an entry's outputs into the rest and the split debug-info files.
@@ -325,6 +320,7 @@ pub(crate) fn restore(
     deps_dir: &Path,
     dest_binary: Option<&Path>,
     dwarf_dir: Option<&Path>,
+    placed: &Placed,
 ) -> bool {
     valid_entry(files)
         && files.iter().all(|o| {
@@ -332,7 +328,9 @@ pub(crate) fn restore(
                 .relative_path
                 .strip_prefix(PREFIX)
                 .unwrap_or(Path::new(""));
-            place(cas, &o.cas_hash, &destination(rel, deps_dir, dest_binary)).is_ok()
+            placed
+                .put(cas, &o.cas_hash, &destination(rel, deps_dir, dest_binary))
+                .is_ok()
         })
         && dwarf_dir.is_none_or(|dir| super::split_dwarf_dir::place(cas, &by_name(files), dir))
 }
