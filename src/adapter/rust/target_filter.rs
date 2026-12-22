@@ -8,6 +8,33 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use super::types::RustAdapterError;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+thread_local! {
+    static EVERY_PLATFORM: Cell<bool> = const { Cell::new(false) };
+}
+
+/// While it lives, a plan made on this thread has the dependencies of every platform, as the
+/// graph `cargo metadata` prints without `--filter-platform`.
+pub struct EveryPlatform(());
+
+impl EveryPlatform {
+    pub fn begin() -> Self {
+        EVERY_PLATFORM.set(true);
+        Self(())
+    }
+}
+
+impl Drop for EveryPlatform {
+    fn drop(&mut self) {
+        EVERY_PLATFORM.set(false);
+    }
+}
+
 /// Checks whether a target configuration spec (e.g. `'cfg(windows)'` or `cfg(target_env = "musl")`)
 /// or target triple is incompatible with the current compilation host.
 pub fn is_target_cfg_incompatible_with_host(target_spec: &str) -> bool {
@@ -21,6 +48,9 @@ pub fn is_target_cfg_incompatible_with_target(
     explicit_target: Option<&str>,
     start_dir: &std::path::Path,
 ) -> Result<bool, RustAdapterError> {
+    if EVERY_PLATFORM.get() {
+        return Ok(false);
+    }
     let clean = target_spec
         .trim()
         .trim_matches('\'')
@@ -101,11 +131,6 @@ fn split_cfg_args(s: &str) -> Vec<&str> {
     }
     args
 }
-
-use super::types::RustAdapterError;
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CfgCacheKey {
