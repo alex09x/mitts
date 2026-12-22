@@ -213,9 +213,21 @@ impl PackageArgs {
     fn manifest(&self) -> Result<PathBuf> {
         let path = super::manifest_discovery::discover_manifest(&self.manifest_path)
             .unwrap_or_else(|| PathBuf::from("Cargo.toml"));
-        std::fs::canonicalize(&path)
-            .with_context(|| format!("cannot open manifest {}", path.display()))
+        real_path(&path).with_context(|| format!("cannot open manifest {}", path.display()))
     }
+}
+
+/// The canonical path, on Windows without the `\\?\` in front of a drive: member patterns
+/// such as `crates/*` do not match under a verbatim root.
+fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    if cfg!(windows) {
+        let plain = real.to_str().and_then(|text| text.strip_prefix(r"\\?\"));
+        if let Some(plain) = plain.filter(|text| text.as_bytes().get(1) == Some(&b':')) {
+            return Ok(PathBuf::from(plain));
+        }
+    }
+    Ok(real)
 }
 
 /// The `Cargo.lock` that governs the package: its workspace root's, like Cargo.
@@ -277,7 +289,7 @@ fn selected_manifests(args: &PackageArgs) -> Result<Vec<PathBuf>> {
             .iter()
             .any(|spec| super::project_info::parse_spec(spec).0 == name);
         if (args.workspace || named) && !excluded {
-            out.push(std::fs::canonicalize(dir.join("Cargo.toml"))?);
+            out.push(real_path(&dir.join("Cargo.toml"))?);
         }
     }
     for spec in &args.packages {
