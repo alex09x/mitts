@@ -110,3 +110,57 @@ fn what_rustc_prints_goes_to_stdout_every_time() {
         );
     }
 }
+
+/// rust-analyzer learns the target's `cfg`s from `rustc --print`, and loads build scripts and
+/// proc macros with `check --compile-time-deps`. It did neither with Mitts as its `cargo`.
+#[test]
+fn what_rust_analyzer_asks_for_is_answered() {
+    let temp = tempfile::tempdir().unwrap();
+    package(temp.path());
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
+            .args(args)
+            .current_dir(temp.path())
+            .env("MITTS_CACHE_DIR", temp.path().join("cache"))
+            .env("RUSTFLAGS", "--cfg mine")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}\n{errors}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let cfgs = run(&[
+        "rustc",
+        "-Z",
+        "unstable-options",
+        "--print",
+        "cfg",
+        "--",
+        "-O",
+    ]);
+    let has = |cfg: &str| cfgs.lines().any(|line| line == cfg);
+    assert!(has("mine"), "{cfgs}");
+    assert!(
+        has(&format!("target_os=\"{}\"", std::env::consts::OS)),
+        "{cfgs}"
+    );
+    assert!(!has("debug_assertions"), "-O reaches rustc\n{cfgs}");
+    assert!(!temp.path().join("target").exists(), "nothing is built");
+
+    let records = run(&[
+        "check",
+        "--quiet",
+        "--workspace",
+        "--message-format=json",
+        "--keep-going",
+        "--compile-time-deps",
+        "--all-targets",
+        "-Zunstable-options",
+    ]);
+    assert!(
+        records.contains("\"reason\":\"compiler-artifact\""),
+        "{records}"
+    );
+}

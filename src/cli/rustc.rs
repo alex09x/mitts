@@ -15,13 +15,27 @@ use super::build::handle_build_as;
 use super::BuildArgs;
 use crate::adapter::BuildMode;
 use anstream::eprintln;
+use std::process::Command;
 
-pub fn handle_rustc(args: &BuildArgs) -> i32 {
-    if args.linker.is_some() {
+#[derive(clap::Args, Debug, Clone)]
+pub struct RustcArgs {
+    #[command(flatten)]
+    pub build_args: BuildArgs,
+
+    /// Build nothing and print what rustc says about the target with the flags of a build (`cfg`, `target-spec-json`, ...)
+    #[arg(long, value_name = "INFO")]
+    pub print: Option<String>,
+}
+
+pub fn handle_rustc(args: &RustcArgs) -> i32 {
+    if args.build_args.linker.is_some() {
         eprintln!("error: --linker=mitts applies to executables; use mitts build, run or test");
         return 101;
     }
-    let mut args = args.clone();
+    if let Some(info) = &args.print {
+        return print(info, &args.build_args);
+    }
+    let mut args = args.build_args.clone();
     args.native = true;
     args.cargo = false;
     // What rustc prints goes to stdout (`-- --print cfg`, `-- -Zunpretty=expanded`).
@@ -43,4 +57,32 @@ pub fn handle_rustc(args: &BuildArgs) -> i32 {
         opt.mode = mode;
         opt.for_one_target = true;
     })
+}
+
+/// `rustc --print INFO` as rustc would answer in a build: for its target and with its
+/// `RUSTFLAGS`. rust-analyzer asks for the `cfg`s of the target this way.
+fn print(info: &str, args: &BuildArgs) -> i32 {
+    use crate::adapter::rust::{build_script_tool_env, compiler_resolve, key_flags};
+    if let Err(error) = crate::adapter::rust::cargo_config_cli::set(&args.config) {
+        eprintln!("error: {error:#}");
+        return 101;
+    }
+    let opt = super::build::to_rust_options(args);
+    let target = key_flags::resolve_explicit_target(&opt);
+    let dir = opt.manifest_path.as_deref().and_then(|m| m.parent());
+    let dir = dir.unwrap_or(std::path::Path::new("."));
+    let mut rustc = Command::new(compiler_resolve::resolve_rustc());
+    rustc.arg(format!("--print={info}"));
+    if let Some(target) = &target {
+        rustc.args(["--target", target]);
+    }
+    rustc.args(build_script_tool_env::rustflags(dir, target.as_deref()));
+    rustc.args(&args.extra_args);
+    match rustc.status() {
+        Ok(status) => status.code().unwrap_or(101),
+        Err(error) => {
+            eprintln!("error: failed to run rustc: {error}");
+            101
+        }
+    }
 }

@@ -8,8 +8,8 @@ Cargo's do. Options every command takes: `--config`, `--color`, `-C DIR`, `-Z`,
 
 | Command | What it does | Differences from Cargo |
 |---|---|---|
-| `build`, `check`, `test`, `run`, `bench`, `rustc`, `clippy`, `fmt` | Build with the shared cache | `--artifact-dir` (Cargo: unstable) copies final artifacts |
-| `doc`, `rustdoc` | rustdoc for the package and its dependencies into `target/doc` | A crate whose inputs did not change is not documented again |
+| `build`, `check`, `test`, `run`, `bench`, `rustc`, `clippy`, `fmt` | Build with the shared cache | `--artifact-dir` (Cargo: unstable) copies final artifacts; `rustc --profile test` and `bench` are refused |
+| `doc`, `rustdoc` | rustdoc for the package and its dependencies into `target/doc` | Of two versions of a crate the newest is documented |
 | `fix` | Applies rustc's machine-applicable suggestions until none are left | `--edition` applies the migration lints; set `edition` in Cargo.toml yourself |
 | `new`, `init` | Package files, the repository and its ignore file (`git`, `hg`, `pijul`, `fossil`), workspace membership | |
 | `add`, `remove` | Edit Cargo.toml in place, comments and order kept, then the lock | `--base`, `--public` (Cargo: unstable) are refused |
