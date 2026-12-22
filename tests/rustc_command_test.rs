@@ -94,6 +94,37 @@ fn arguments_for_several_targets_are_refused() {
     }
 }
 
+/// `cargo asm` reads the file from the `deps` directory.
+#[test]
+fn what_is_emitted_besides_the_library_stays_in_deps() {
+    let temp = tempfile::tempdir().unwrap();
+    package(temp.path());
+    let deps = temp.path().join("target/release/deps");
+    let assembly = || -> Vec<std::path::PathBuf> {
+        let files = fs::read_dir(&deps).into_iter().flatten().flatten();
+        let files = files.map(|entry| entry.path());
+        files
+            .filter(|p| p.extension().is_some_and(|e| e == "s"))
+            .collect()
+    };
+    for _ in 0..2 {
+        let args = [
+            "--lib",
+            "--release",
+            "--",
+            "--emit",
+            "asm",
+            "-Ccodegen-units=1",
+        ];
+        let (output, text) = rustc(temp.path(), &args);
+        assert!(output.status.success(), "{text}");
+        let found = assembly();
+        assert_eq!(found.len(), 1, "{text}");
+        // The second run finds it gone and takes it from the store.
+        fs::remove_file(&found[0]).unwrap();
+    }
+}
+
 /// `cargo expand` and scripts read what rustc prints there.
 #[test]
 fn what_rustc_prints_goes_to_stdout_every_time() {
