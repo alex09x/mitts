@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -55,6 +56,41 @@ class ActionMetadataTests(unittest.TestCase):
         text = SETUP.read_text()
         self.assertIn('"$GITHUB_ACTION_PATH/site/install.sh"', text)
         self.assertTrue((ROOT / "site" / "install.sh").is_file())
+
+    def install(self, failures):
+        """Runs the install step with an installer that fails `failures` times."""
+        text = SETUP.read_text()
+        start = text.index("run: |", text.index("id: install"))
+        script = textwrap.dedent(text[start + len("run: |\n"):text.index("    - id: dir")])
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            site.mkdir()
+            (site / "install.sh").write_text(
+                f'echo x >> "{tmp}/runs"\n'
+                f'[ "$(wc -l < "{tmp}/runs")" -gt {failures} ] || exit 1\n'
+                'mkdir -p "$MITTS_INSTALL_ROOT/bin"\n'
+                'printf "#!/bin/sh\\necho mitts 9.9.9\\n" > "$MITTS_INSTALL_ROOT/bin/mitts"\n'
+                'chmod +x "$MITTS_INSTALL_ROOT/bin/mitts"\n'
+            )
+            out = Path(tmp) / "out"
+            env = {
+                "PATH": os.environ["PATH"],
+                "GITHUB_ACTION_PATH": tmp,
+                "MITTS_INSTALL_ROOT": f"{tmp}/root",
+                "GITHUB_PATH": f"{tmp}/path",
+                "GITHUB_OUTPUT": str(out),
+                "SETUP_MITTS_RETRY_SECONDS": "0",
+            }
+            proc = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+            runs = len((Path(tmp) / "runs").read_text().split())
+            return proc.returncode, runs, out.read_text() if out.exists() else ""
+
+    def test_a_failed_download_is_tried_three_times(self):
+        self.assertEqual(self.install(0), (0, 1, "version=9.9.9\n"))
+        self.assertEqual(self.install(2), (0, 3, "version=9.9.9\n"))
+        code, runs, out = self.install(3)
+        self.assertEqual((runs, out), (3, ""))
+        self.assertNotEqual(code, 0)
 
     def test_cache_root_precedence_matches_mitts(self):
         text = SETUP.read_text()

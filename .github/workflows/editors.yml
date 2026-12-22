@@ -274,6 +274,10 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # Its caches take 3 GB per OS (unpacked IDEs) and push the Mitts store out of the
+          # repository's 10 GB. This workflow runs only when an editor integration changes.
+          cache-disabled: true
       - name: Tests, plugin zip and its checks
         env:
           MITTS_JB_E2E: '1'
