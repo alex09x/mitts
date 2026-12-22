@@ -142,10 +142,6 @@ pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<(
     );
     compile_cmd.envs(pkg_meta);
 
-    if args.unit.is_primary {
-        compile_cmd.env("CARGO_PRIMARY_PACKAGE", "1");
-    }
-
     if args.unit.is_workspace {
         let ws_root = crate::adapter::rust::compiler::find_workspace_root(args.pkg_dir);
         if args.pkg_dir.starts_with(&ws_root) {

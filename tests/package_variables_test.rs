@@ -143,6 +143,9 @@ fn seen(tool: &str, base: &Path) -> BTreeSet<String> {
         .unwrap()
         .replace(root.trim_matches('"'), "WS")
         .lines()
+        // Cargo compiles a script once whichever package was asked for, and what the script
+        // sees here depends on which build came first. Mitts leaves the variable out.
+        .filter(|line| !line.contains("build script CARGO_PRIMARY_PACKAGE"))
         .map(str::to_string)
         .collect()
 }
@@ -169,8 +172,9 @@ fn packages_see_what_cargo_shows_them() {
     let base = fs::canonicalize(temp.path()).unwrap();
     let expected = seen(&cargo, &base.join("c"));
     let actual = seen(env!("CARGO_BIN_EXE_mitts"), &base.join("m"));
-    // Five places, two packages.
-    assert_eq!(expected.len(), 5 * 2 * VARIABLES.len(), "{expected:#?}");
+    // Five places in two packages, without the one line left out for each build script.
+    let lines = 5 * 2 * VARIABLES.len() - 2;
+    assert_eq!(expected.len(), lines, "{expected:#?}");
     let missing: Vec<_> = expected.difference(&actual).collect();
     let extra: Vec<_> = actual.difference(&expected).collect();
     assert!(
