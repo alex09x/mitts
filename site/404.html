@@ -1,0 +1,45 @@
+<!doctype html>
+<!--
+ * Mitts Build - project website
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/mitts
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ -->
+<!-- Cloudflare Pages answers 404 with this file for every path that does not exist. Without it
+     such paths get the main page with status 200. Paths are absolute: it is shown at any depth. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#121315">
+  <meta name="robots" content="noindex">
+  <title>Page not found · Mitts</title>
+  <link rel="icon" href="/favicon.ico?v=3" sizes="any">
+  <link rel="icon" href="/logo.svg?v=3" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/pages.css">
+</head>
+<body>
+  <header class="shell topbar">
+    <a class="brand" href="/" aria-label="Mitts home">
+      <img class="mark" src="/logo.svg?v=3" alt="" width="20" height="20">
+      <span>mitts<span class="dim">/build</span></span>
+    </a>
+    <nav class="nav" aria-label="Main navigation"><a href="/docs/">Docs</a><a href="/worktrees/">Worktrees</a><a href="/the-hundred/">The Hundred</a><a href="https://github.com/alex09x/mitts">GitHub</a></nav>
+  </header>
+
+  <main class="shell doc-head">
+    <p class="kicker"><span class="dot"></span>404</p>
+    <h1>Page not found</h1>
+    <p class="lede">There is no page at this address. The <a href="/docs/">documentation</a> has every command and how the cache works; the <a href="/">main page</a> has the installer.</p>
+  </main>
+
+  <footer class="shell foot"><span>© 2026 Alexander Panasenko</span><span>MIT OR Apache-2.0</span></footer>
+</body>
+</html>
