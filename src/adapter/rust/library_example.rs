@@ -15,7 +15,7 @@
 //! Cargo puts the libraries into `<profile>/examples` under their plain names. Nothing links
 //! against them, so they take no part in the dependencies of a build.
 
-use super::artifact_kind::library_file_name;
+use super::artifact_kind::file_of_crate_type;
 use super::dag_cache::ExecutionContext;
 use super::types::PlannedCompilationUnit;
 use crate::core::action_cache::CachedOutput;
@@ -25,29 +25,13 @@ use std::path::{Path, PathBuf};
 /// The directory of a profile that examples are placed in.
 const DIR: &str = "examples";
 
-/// What rustc calls the library of a `crate_type` for `triple`; `None` for a program.
-fn file_name(crate_type: &str, crate_name: &str, triple: &str) -> Option<String> {
-    let windows = triple.contains("-windows");
-    let extension = match crate_type {
-        "lib" | "rlib" => "rlib",
-        "cdylib" if triple.starts_with("wasm") => return Some(format!("{crate_name}.wasm")),
-        "cdylib" | "dylib" | "proc-macro" if windows => "dll",
-        "cdylib" | "dylib" | "proc-macro" if triple.contains("-apple-") => "dylib",
-        "cdylib" | "dylib" | "proc-macro" => "so",
-        "staticlib" if windows && triple.ends_with("-msvc") => "lib",
-        "staticlib" => "a",
-        _ => return None,
-    };
-    Some(library_file_name(crate_name, extension))
-}
-
 /// The files of the example, below the profile directory; none for any other unit.
 pub fn files(unit: &PlannedCompilationUnit, triple: &str) -> Vec<PathBuf> {
     let crate_name = unit.target_name.replace('-', "_");
     let mut files: Vec<PathBuf> = unit
         .library_example
         .iter()
-        .filter_map(|crate_type| file_name(crate_type, &crate_name, triple))
+        .filter_map(|crate_type| file_of_crate_type(crate_type, &crate_name, triple))
         .map(|name| Path::new(DIR).join(name))
         .collect();
     files.dedup();

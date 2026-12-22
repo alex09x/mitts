@@ -15,7 +15,7 @@
 use super::DocArgs;
 use crate::adapter::rust::manifest::CargoToml;
 use crate::adapter::rust::planner_units::is_library_kind;
-use crate::adapter::rust::types::PlannedCompilationUnit;
+use crate::adapter::rust::types::{PlannedCompilationUnit, Tested};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -106,7 +106,9 @@ pub(super) fn selected(
         .collect();
     let roots: Vec<&PlannedCompilationUnit> = units
         .iter()
-        .filter(|unit| unit.is_primary && unit.tested.is_none())
+        .filter(|unit| unit.is_primary)
+        // Unit tests are the library or binary once more.
+        .filter(|unit| !matches!(unit.tested, Some(Tested::Library(_) | Tested::Binary(_))))
         .filter(|unit| {
             if args.names_targets() {
                 args.names(unit)

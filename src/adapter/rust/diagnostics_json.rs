@@ -23,23 +23,7 @@
 use super::types::PlannedCompilationUnit;
 use super::unit_output::failed::closing_counts;
 use serde_json::{json, Value};
-
-/// The `target` object of a record. `kind` and `crate_types` are the unit's crate-type list.
-fn target_json(unit: &PlannedCompilationUnit) -> Value {
-    let kinds: Vec<&str> = unit
-        .kind
-        .split(',')
-        .map(str::trim)
-        .filter(|kind| !kind.is_empty())
-        .collect();
-    json!({
-        "kind": kinds,
-        "crate_types": kinds,
-        "name": unit.target_name,
-        "src_path": unit.src_path,
-        "edition": unit.edition.as_deref().unwrap_or("2015"),
-    })
-}
+use std::cell::OnceCell;
 
 /// A diagnostic is a JSON object carrying rustc's `message`, `level` and `spans`.
 fn is_diagnostic(value: &Value) -> bool {
@@ -54,7 +38,7 @@ fn is_diagnostic(value: &Value) -> bool {
 /// code: like Cargo, the build says it on stderr with the name of the crate. The result has
 /// one line per record or passed-through line.
 pub fn wrap(unit: &PlannedCompilationUnit, output: &str) -> String {
-    let target = target_json(unit);
+    let (target, package) = (OnceCell::new(), OnceCell::new());
     let mut lines = String::new();
     for line in output.lines().filter(|line| !line.trim().is_empty()) {
         match serde_json::from_str::<Value>(line) {
@@ -64,9 +48,9 @@ pub fn wrap(unit: &PlannedCompilationUnit, output: &str) -> String {
                 // sort the keys alphabetically.
                 lines.push_str(&format!(
                     "{{\"reason\":\"compiler-message\",\"package_id\":{},\"manifest_path\":{},\"target\":{},\"message\":{}}}",
-                    json!(unit.package_id),
+                    json!(package.get_or_init(|| super::cargo_json::package_of(unit))),
                     json!(unit.manifest_path),
-                    target,
+                    target.get_or_init(|| super::cargo_json::target::of_unit(unit)),
                     message,
                 ));
                 lines.push('\n');

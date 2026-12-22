@@ -109,7 +109,8 @@ pub struct PlannedCompilationUnit {
     /// never shares an id with the project's own copy of it.
     #[serde(default)]
     pub is_std: bool,
-    /// Set for unit tests, whose `target_name` is one Mitts gives them (see `crate_names`).
+    /// Set for unit tests, whose `target_name` is one Mitts gives them (see `crate_names`),
+    /// and for examples and benchmarks compiled as tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested: Option<Tested>,
     /// The crate types of an example that is a library (see `library_example`).
@@ -117,11 +118,14 @@ pub struct PlannedCompilationUnit {
     pub library_example: Vec<String>,
 }
 
-/// The library or binary a unit test belongs to, by its name in the manifest.
+/// What a test executable that is no integration test belongs to: the unit tests of a library
+/// or binary, by its name in the manifest, or an example or a benchmark.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tested {
     Library(String),
     Binary(String),
+    Example,
+    Bench,
 }
 
 impl PlannedCompilationUnit {

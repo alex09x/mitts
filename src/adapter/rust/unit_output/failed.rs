@@ -12,7 +12,6 @@
 //! then, in place of rustc's `error: aborting due to ...`, one line that names the crate.
 
 use super::super::types::{PlannedCompilationUnit, Tested};
-use std::path::Path;
 
 /// The counts in rustc's closing message, `aborting due to 2 previous errors; 1 warning
 /// emitted`. An error of the code can start with the same words: `compile_error!` takes any.
@@ -119,17 +118,14 @@ fn named(unit: &PlannedCompilationUnit) -> String {
     format!("`{}` ({target})", unit.package_name)
 }
 
-/// The target of a test executable, of which a plan has one kind: benchmarks and examples are
-/// told by the directory Cargo looks for them in.
+/// The target of a test executable.
 fn test_target(unit: &PlannedCompilationUnit) -> String {
-    let package = unit.manifest_path.parent().unwrap_or(Path::new(""));
-    let within = |dir: &str| unit.src_path.starts_with(package.join(dir));
     let name = &unit.target_name;
     match &unit.tested {
         Some(Tested::Library(_)) => "lib test".to_string(),
         Some(Tested::Binary(bin)) => format!("bin \"{bin}\" test"),
-        None if within("benches") => format!("bench \"{name}\""),
-        None if within("examples") => format!("example \"{name}\""),
+        Some(Tested::Example) => format!("example \"{name}\" test"),
+        Some(Tested::Bench) => format!("bench \"{name}\""),
         None => format!("test \"{name}\""),
     }
 }
@@ -234,13 +230,15 @@ mod tests {
                 "test",
                 "shown",
                 "/w/examples/shown/main.rs",
-                "example \"shown\"",
+                "example \"shown\" test",
             ),
         ] {
             let mut unit = unit(kind, target, src);
             unit.tested = match target {
                 "demo_kit_unit_test" => Some(Tested::Library("demo_kit".to_string())),
                 "tool_bin_test" => Some(Tested::Binary("tool".to_string())),
+                "be-c" => Some(Tested::Bench),
+                "shown" => Some(Tested::Example),
                 _ => None,
             };
             assert_eq!(

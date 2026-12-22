@@ -79,7 +79,16 @@ pub(crate) struct PublishArgs<'a> {
     pub out_dir: Option<&'a Path>,
 }
 
-pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBuf>> {
+/// What became of rustc's outputs.
+pub(crate) struct Published {
+    /// Where they are now.
+    pub paths: Vec<PathBuf>,
+    pub outputs: Vec<CachedOutput>,
+    /// The part of the names in the store that stands for this build of the unit.
+    pub artifact_key: String,
+}
+
+pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published> {
     let unit = args.unit;
     let action_key = args.action_key;
     let ctx = args.ctx;
@@ -249,6 +258,11 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
     }
 
     super::target_versions::note(ctx.target_dir, ctx.opt.release, &cached_outputs);
+    let published = Published {
+        paths: action_outputs,
+        outputs: cached_outputs.clone(),
+        artifact_key,
+    };
     // Dependents key on the bytes they compile against, not on the result key alone.
     if let Some(rk_map) = ctx.resolved_keys {
         let hashes: Vec<_> = cached_outputs
@@ -350,7 +364,7 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
         }
     }
 
-    Ok(action_outputs)
+    Ok(published)
 }
 
 /// Appends a unique non-reusable `:unhashable:<nonce>` suffix to taint a key and its dependents.

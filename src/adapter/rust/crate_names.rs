@@ -19,7 +19,7 @@ use super::manifest::CargoToml;
 use super::manifest_models::{DiscoveredTarget, TestRole};
 use super::types::{PlannedCompilationUnit, Tested};
 
-/// The library or binary of `manifest` whose unit tests `target` is.
+/// What the test executable `target` of the package of `manifest` belongs to.
 pub(super) fn tested_by(target: &DiscoveredTarget, manifest: &CargoToml) -> Option<Tested> {
     match target.test_role.as_ref()? {
         TestRole::LibUnit => {
@@ -28,17 +28,19 @@ pub(super) fn tested_by(target: &DiscoveredTarget, manifest: &CargoToml) -> Opti
             declared.or(package).map(Tested::Library)
         }
         TestRole::BinUnit(name) => Some(Tested::Binary(name.clone())),
-        _ => None,
+        TestRole::Example(_) => Some(Tested::Example),
+        TestRole::Bench => Some(Tested::Bench),
+        TestRole::Integration => None,
     }
 }
 
-/// `CARGO_BIN_NAME` as Cargo sets it: for a binary or example, and for a binary's unit tests,
-/// which Cargo compiles as the binary target. difftastic's `env!("CARGO_BIN_NAME")` in
-/// `src/main.rs` failed under `mitts test`.
+/// `CARGO_BIN_NAME` as Cargo sets it: for a binary or example, also when it is compiled as a
+/// test. difftastic's `env!("CARGO_BIN_NAME")` in `src/main.rs` failed under `mitts test`.
 pub fn cargo_bin_name(unit: &PlannedCompilationUnit) -> Option<String> {
     match &unit.tested {
         Some(Tested::Binary(name)) => Some(name.clone()),
-        Some(Tested::Library(_)) => None,
+        Some(Tested::Example) => Some(unit.target_name.clone()),
+        Some(Tested::Library(_) | Tested::Bench) => None,
         None => matches!(unit.kind.as_str(), "bin" | "example" | "custom-test")
             .then(|| unit.target_name.clone()),
     }
@@ -48,7 +50,7 @@ pub fn cargo_bin_name(unit: &PlannedCompilationUnit) -> Option<String> {
 pub fn crate_name(unit: &PlannedCompilationUnit) -> String {
     match &unit.tested {
         Some(Tested::Library(name) | Tested::Binary(name)) => name,
-        None => &unit.target_name,
+        Some(Tested::Example | Tested::Bench) | None => &unit.target_name,
     }
     .replace('-', "_")
 }
@@ -69,10 +71,11 @@ pub(crate) fn corrected_name(unit: &PlannedCompilationUnit) -> Option<String> {
 /// files lie in the same directory. `None` for a test that had its name before.
 pub(crate) fn file_name_role(unit: &PlannedCompilationUnit) -> Option<&'static str> {
     corrected_name(unit)?;
-    unit.tested.as_ref().map(|tested| match tested {
-        Tested::Library(_) => "libtest",
-        Tested::Binary(_) => "bintest",
-    })
+    match unit.tested.as_ref()? {
+        Tested::Library(_) => Some("libtest"),
+        Tested::Binary(_) => Some("bintest"),
+        Tested::Example | Tested::Bench => None,
+    }
 }
 
 #[cfg(test)]

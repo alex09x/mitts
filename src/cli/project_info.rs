@@ -135,21 +135,7 @@ pub fn handle_locate_project(args: &LocateProjectArgs) -> i32 {
     })())
 }
 
-/// The `path+file://` URL of a local directory as Cargo writes it: forward slashes, and a
-/// Windows drive path behind a third slash (`path+file:///C:/w/app`), without the `\\?\`
-/// prefix `canonicalize` adds there.
-pub fn path_source_url(dir: &Path) -> String {
-    let text = dir.to_string_lossy();
-    let text = text
-        .strip_prefix(r"\\?\")
-        .unwrap_or(&text)
-        .replace('\\', "/");
-    if text.starts_with('/') {
-        format!("path+file://{text}")
-    } else {
-        format!("path+file:///{text}")
-    }
-}
+pub use crate::adapter::rust::cargo_json::package_id::path_source_url;
 
 /// Cargo's package ID: `<source>#<name>@<version>`, with `path+file://` for local
 /// packages and the name dropped when it is the directory's last component.

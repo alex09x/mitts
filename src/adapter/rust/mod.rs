@@ -27,6 +27,7 @@ pub mod cargo_config_runner;
 pub mod cargo_config_target_dir;
 pub mod cargo_config_tools;
 pub mod cargo_config_value;
+pub mod cargo_json;
 pub mod compiler;
 pub mod compiler_args;
 mod compiler_remap;

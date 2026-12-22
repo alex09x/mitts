@@ -10,6 +10,7 @@
 
 use super::metadata_deps::package_dependencies;
 use super::metadata_inherit::Patches;
+use crate::adapter::rust::cargo_json::{package_id, target};
 use crate::adapter::rust::manifest::{CargoToml, DiscoveredTarget, TestRole, TomlDependency};
 use crate::adapter::rust::registry_config::RegistryConfig;
 use crate::adapter::rust::{RustAdapter, RustBuildOptions};
@@ -103,7 +104,7 @@ fn no_deps_json(opt: &RustBuildOptions) -> Result<Value> {
             .unwrap_or_else(|| "0.0.0".to_string());
         let canonical = dir.canonicalize().unwrap_or(dir.clone());
         let entry = PackageEntry {
-            cargo_id: cargo_package_id("", &package.name, &version, &canonical.join("Cargo.toml")),
+            cargo_id: package_id::of("", &package.name, &version, &canonical.join("Cargo.toml")),
             name: package.name.clone(),
             version,
             source: None,
@@ -196,7 +197,7 @@ pub(crate) fn metadata_for(
     let mut unit_packages = HashMap::<String, String>::new();
 
     for unit in &plan.units {
-        let cargo_id = cargo_package_id(
+        let cargo_id = package_id::of(
             &unit.package_id,
             &unit.package_name,
             &unit.version,
@@ -210,7 +211,7 @@ pub(crate) fn metadata_for(
                     unit.manifest_path.display()
                 )
             })?;
-            let source = package_source(&unit.package_id);
+            let source = package_id::source(&unit.package_id);
             packages.insert(
                 unit.package_id.clone(),
                 PackageEntry {
@@ -512,57 +513,45 @@ pub(crate) fn metadata_for(
     }))
 }
 
+/// The targets in Cargo's order: the library, then the binaries, examples, integration tests
+/// and benchmarks, each by name, and the build script.
+fn package_targets(manifest: &CargoToml, package_dir: &Path) -> Vec<Value> {
+    let mut targets = manifest.discover_targets(package_dir);
+    let tests = manifest.discover_test_targets(package_dir);
+    let is_integration = |t: &DiscoveredTarget| t.test_role == Some(TestRole::Integration);
+    targets.extend(tests.into_iter().filter(is_integration));
+    targets.extend(manifest.discover_bench_targets(package_dir));
+    let mut seen = BTreeSet::new();
+    targets.retain(|t| seen.insert((t.name.clone(), t.kind.clone(), t.src_path.clone())));
+    targets.sort_by_key(|t| {
+        let group = match (t.kind.as_str(), &t.test_role) {
+            ("bin", _) => 1,
+            ("example", _) => 2,
+            ("test", Some(TestRole::Bench)) => 4,
+            ("test", _) => 3,
+            _ => 0,
+        };
+        (group, t.name.clone())
+    });
+    let mut values: Vec<Value> = targets
+        .iter()
+        .map(|t| target::of_target(manifest, t))
+        .collect();
+    let script = crate::adapter::rust::build_script::resolve_build_script_path_with_toml(
+        package_dir,
+        manifest,
+    );
+    values.extend(script.map(|script| target::of_build_script(manifest, &script)));
+    values
+}
+
 fn package_json(entry: &PackageEntry, registries: &RegistryConfig) -> Result<Value> {
     let package = entry.manifest.package.as_ref();
     let package_dir = entry
         .manifest_path
         .parent()
         .context("package manifest has no parent directory")?;
-    let mut targets = entry.manifest.discover_targets(package_dir);
-    targets.extend(
-        entry
-            .manifest
-            .discover_test_targets(package_dir)
-            .into_iter()
-            .filter(|target| target.test_role == Some(TestRole::Integration)),
-    );
-    let mut seen = BTreeSet::new();
-    targets.retain(|target| {
-        seen.insert((
-            target.name.clone(),
-            target.kind.clone(),
-            target.src_path.clone(),
-        ))
-    });
-    targets.sort_by(|left, right| {
-        (
-            left.name.as_str(),
-            left.kind.as_str(),
-            left.src_path.as_path(),
-        )
-            .cmp(&(
-                right.name.as_str(),
-                right.kind.as_str(),
-                right.src_path.as_path(),
-            ))
-    });
-    let mut target_values = targets.iter().map(target_json).collect::<Vec<_>>();
-    // The build script is a target too, as Cargo lists it.
-    if let Some(script) = crate::adapter::rust::build_script::resolve_build_script_path_with_toml(
-        package_dir,
-        &entry.manifest,
-    ) {
-        target_values.push(json!({
-            "kind": ["custom-build"],
-            "crate_types": ["bin"],
-            "name": "build-script-build",
-            "src_path": script,
-            "edition": package.and_then(|p| p.edition.clone()).unwrap_or_else(|| "2015".to_string()),
-            "doc": false,
-            "doctest": false,
-            "test": false,
-        }));
-    }
+    let targets = package_targets(&entry.manifest, package_dir);
     let dependencies = package_dependencies(&entry.manifest, package_dir, registries);
     // The fields Mitts itself never reads are not in the typed manifest.
     let raw = std::fs::read(&entry.manifest_path)
@@ -598,7 +587,7 @@ fn package_json(entry: &PackageEntry, registries: &RegistryConfig) -> Result<Val
         "edition": package.and_then(|p| p.edition.clone()).unwrap_or_else(|| "2015".to_string()),
         "features": entry.manifest.features,
         "dependencies": dependencies,
-        "targets": target_values,
+        "targets": targets,
         "categories": list("categories"),
         "keywords": list("keywords"),
         "documentation": field("documentation"),
@@ -608,26 +597,6 @@ fn package_json(entry: &PackageEntry, registries: &RegistryConfig) -> Result<Val
         "publish": publish,
         "metadata": field("metadata"),
     }))
-}
-
-fn target_json(target: &DiscoveredTarget) -> Value {
-    let mut value = json!({
-        "kind": [target.kind],
-        "crate_types": target.crate_types,
-        "name": target.name,
-        "src_path": target.src_path,
-        "edition": target.edition.as_deref().unwrap_or("2015"),
-        "doc": target.kind == "lib" || target.kind == "proc-macro",
-        "doctest": target.kind == "lib" || target.kind == "proc-macro",
-        "test": target.kind != "example",
-        "harness": target.harness,
-    });
-    // Cargo leaves the field out when the manifest does not set it; a `null` there made
-    // cargo-nextest reject the whole document (#344).
-    if let Some(features) = &target.required_features {
-        value["required-features"] = json!(features);
-    }
-    value
 }
 
 /// Whether a non-path declaration is the one a resolved package (`source`: its lock source,
@@ -903,40 +872,4 @@ fn collect_dependency_kinds(
             output.insert(json!({"kind": kind, "target": target}).to_string());
         }
     }
-}
-
-pub(crate) fn cargo_package_id(
-    internal_id: &str,
-    name: &str,
-    version: &str,
-    manifest: &Path,
-) -> String {
-    let source = package_source(internal_id).unwrap_or_else(|| {
-        let path = manifest
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .canonicalize()
-            .unwrap_or_else(|_| {
-                manifest
-                    .parent()
-                    .unwrap_or_else(|| Path::new("."))
-                    .to_path_buf()
-            });
-        super::project_info::path_source_url(&path)
-    });
-    // As Cargo writes a package ID spec: the name is left out when the URL's last path
-    // segment already is the name (`path+file:///w/app#0.3.0`).
-    let url_path = source.split(['?', '#']).next().unwrap_or(&source);
-    if url_path.trim_end_matches('/').rsplit('/').next() == Some(name) {
-        format!("{source}#{version}")
-    } else {
-        format!("{source}#{name}@{version}")
-    }
-}
-
-fn package_source(package_id: &str) -> Option<String> {
-    package_id
-        .split_once(" (")
-        .and_then(|(_, source)| source.strip_suffix(')'))
-        .map(str::to_string)
 }

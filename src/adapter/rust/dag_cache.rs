@@ -391,6 +391,12 @@ pub(super) fn restore(
             env,
             dependencies: Vec::new(),
         });
+        let made = super::cargo_json::Made {
+            outputs: &entry.outputs,
+            artifact_key: &artifact_key,
+            fresh: true,
+        };
+        super::cargo_json::report(ctx, unit, effective_dirs.as_ref(), &made);
         if let Some(ref cb) = ctx.opt.progress {
             cb.0(BuildProgressEvent::UnitFinished);
         }
