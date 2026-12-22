@@ -323,7 +323,7 @@ Mitts 处于预发布阶段。在依赖它之前请先了解以下几点：
 
 - S3 默认关闭。请仅向可信的构建机器授予写入权限。CMake 构建可能会上传二进制文件和诊断信息。
 - **部分单元永不缓存：** `cdylib`、`dylib` 或 `staticlib` 类型的 crate，以及 `env!` 读取无法追踪的 crate。它们始终重新构建；`mitts explain` 会对它们进行报告。
-- **跨检出的工作区 crate。** 您自己的 crate 仅在它们的键可以做到路径无关（无 `CARGO_MANIFEST_DIR` 读取、无 build script、无声明的非纯 proc macro）时，才能在 worktree 间复用。否则键会包含绝对路径。在 macOS 上，链接器的调试 stabs 相对于工作区写入（`-oso_prefix`），因此链接生成的二进制文件也可以共享；在工作区根目录下启动调试器以便其查找对象文件。
+- **跨检出的工作区 crate。** 您自己的 crate 仅在它们的键可以做到路径无关（无 `CARGO_MANIFEST_DIR` 读取、无 build script、无声明的非纯 proc macro）时，才能在 worktree 间复用。否则键会包含绝对路径。在 macOS 上，链接器的调试 stabs 相对于工作区写入（`-oso_prefix`），因此链接生成的二进制文件也可以共享；在工作区根目录下启动调试器，以便其查找依赖项的对象文件。您自己的 crate 的对象文件尚未被记录：macOS 上的 backtrace 只显示其函数名，不显示文件和行号。
 - **读取文件的宏需由您自行声明。** 除非项目将其列入清单（见上文），否则 proc macro 均被视为纯宏。依赖已列出宏的 crate 会追踪其 package 内的每个文件；未列出但读取文件且未向 rustc 注册的宏可能会产生陈旧的结果，这与 Cargo 完全一致。
 - **Build script 未经沙盒化。** 读取未经 `rerun-if-*` 声明的文件或变量的 script 可能会产生陈旧的结果——这与 Cargo 完全一致。
 - **不受支持的 Cargo 特性会明确报错。** 例如 `--profile`，以及 `workspace.members` 中间目录包含通配符的 glob。Mitts 会报告它们，而不是盲目猜测。
@@ -427,17 +427,17 @@ Mitts 使用与 Cargo 相同的默认输出路径。其共享工件存储保持�
 
 ## 引用
 
-引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.6.3 的版本 DOI 为 [10.5281/zenodo.25478651](https://doi.org/10.5281/zenodo.25478651)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
+引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.6.6 的版本 DOI 为 [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
 
 ```bibtex
-@software{panasenko_2026_25478651,
+@software{panasenko_2026_25527282,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.3},
-  doi       = {10.5281/zenodo.25478651},
-  url       = {https://doi.org/10.5281/zenodo.25478651}
+  version   = {0.6.6},
+  doi       = {10.5281/zenodo.25527282},
+  url       = {https://doi.org/10.5281/zenodo.25527282}
 }
 ```
 

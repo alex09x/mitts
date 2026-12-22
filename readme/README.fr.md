@@ -425,7 +425,8 @@ Mitts est en version préliminaire. Sachez ceci avant de vous appuyer dessus :
   Sinon, la clé inclut le chemin absolu. Sur macOS, les stabs de débogage de l'éditeur de liens
   sont écrits de manière relative à l'espace de travail (`-oso_prefix`), de sorte que les binaires liés
   sont également partagés ; démarrez le débogueur à la racine de l'espace de travail pour qu'il
-  trouve les fichiers objets.
+  trouve les fichiers objets des dépendances. Ceux de vos propres crates ne sont pas encore
+  enregistrés : sous macOS, une backtrace donne leurs fonctions sans fichier ni ligne.
 - **Les macros qui lisent vos fichiers doivent être déclarées par vos soins.** Une macro procédurale est traitée
   comme pure sauf si le projet la répertorie (voir ci-dessus). Les dépendants d'une macro répertoriée
   suivent chaque fichier de leur paquet ; une macro non répertoriée qui lit un fichier
@@ -551,17 +552,17 @@ Décisions d'architecture : [docs/decisions](https://github.com/alex09x/mitts/bl
 
 ## Citation
 
-Pour citer Mitts, utilisez la version archivée. Le DOI de concept [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) pointe toujours vers la dernière version ; le DOI de la version 0.6.3 est [10.5281/zenodo.25478651](https://doi.org/10.5281/zenodo.25478651). La fonction « Cite this repository » de GitHub lit [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Pour citer Mitts, utilisez la version archivée. Le DOI de concept [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) pointe toujours vers la dernière version ; le DOI de la version 0.6.6 est [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282). La fonction « Cite this repository » de GitHub lit [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25478651,
+@software{panasenko_2026_25527282,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.3},
-  doi       = {10.5281/zenodo.25478651},
-  url       = {https://doi.org/10.5281/zenodo.25478651}
+  version   = {0.6.6},
+  doi       = {10.5281/zenodo.25527282},
+  url       = {https://doi.org/10.5281/zenodo.25527282}
 }
 ```
 

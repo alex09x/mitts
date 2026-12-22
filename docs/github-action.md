@@ -12,7 +12,7 @@ steps:
     if: always()
 ```
 
-`@v0` follows the latest 0.x release. For a fixed version, pin a release tag (`@v0.6.3`) or a full commit SHA. The setup action installs the release you ask for with the installer that ships in the same ref, and the installer checks the archive against the published SHA-256 sums before it installs. A failed download is tried three times.
+`@v0` follows the latest 0.x release. For a fixed version, pin a release tag (`@v0.6.6`) or a full commit SHA. The setup action installs the release you ask for with the installer that ships in the same ref, and the installer checks the archive against the published SHA-256 sums before it installs. A failed download is tried three times.
 
 ## What gets cached
 
