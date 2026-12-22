@@ -165,7 +165,8 @@ fn a_unit_past_the_threshold_is_reported_with_its_command_then_reminded() {
         .lines()
         .find(|l| l.contains("slowest: "))
         .unwrap_or_else(|| panic!("no slowest line:\n{stdout}"));
-    assert!(slowest.contains("slowest: app app (bin) "), "{slowest}");
+    // Not necessarily first: on a loaded machine the proc macro may take longer.
+    assert!(slowest.contains(" app app (bin) "), "{slowest}");
     // The slow unit still builds a working program.
     let exe = temp
         .path()
