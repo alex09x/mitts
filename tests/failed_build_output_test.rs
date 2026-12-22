@@ -14,7 +14,7 @@
 //! and `llvm-cov` no warnings at all when stderr was not a terminal, as under CI.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 use tempfile::TempDir;
 
@@ -291,6 +291,35 @@ fn json_leaves_the_closing_line_to_stderr() {
     }
 }
 
+/// Only rustc's own closing line is left out, not an error whose text starts like it.
+#[test]
+fn an_error_worded_like_the_closing_line_is_still_shown() {
+    let error = "aborting due to missing schema";
+    let project = Project::new(&[(
+        "src/lib.rs",
+        &format!("compile_error!(\"{error}\");\n") as &str,
+    )]);
+    let closing = "error: could not compile `demo-kit` (lib) due to 1 previous error";
+    let stderr = failure(&project.run(&["check"]), "check");
+    assert_eq!(
+        stderr.matches(error).count(),
+        2,
+        "text and snippet\n{stderr}"
+    );
+    assert_eq!(last_line(&stderr), closing, "{stderr}");
+    let output = project.run(&["check", "--message-format", "json"]);
+    assert_eq!(
+        text(&output.stdout)
+            .matches(&format!("\"message\":\"{error}\""))
+            .count(),
+        1
+    );
+    let args = ["check", "--message-format", "json-render-diagnostics"];
+    let stderr = text(&project.run(&args).stderr);
+    assert!(stderr.contains(&format!("error: {error}\n")), "{stderr}");
+    assert_eq!(last_line(&stderr), closing, "{stderr}");
+}
+
 #[test]
 fn colors_are_rustcs_and_only_where_they_are_wanted() {
     let project = Project::new(&[("src/lib.rs", "pub fn f() -> u32 { \"a\" }\n")]);
@@ -310,33 +339,41 @@ fn colors_are_rustcs_and_only_where_they_are_wanted() {
 }
 
 #[cfg(unix)]
-fn script(path: &Path, text: &str) {
+fn script(path: &std::path::Path, text: &str) {
     use std::os::unix::fs::PermissionsExt;
     fs::write(path, text).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// rustc killed for want of memory prints nothing: only its end says what happened.
+/// rustc killed for want of memory prints nothing, and a wrapper can fail without a word: only
+/// the end of the process says what happened.
 #[cfg(unix)]
 #[test]
-fn a_killed_compiler_is_reported_with_its_command_and_signal() {
-    let project = Project::new(&[("src/lib.rs", "pub fn f() {}\n")]);
-    let wrapper = project.dir.path().join("wrapper.sh");
-    script(
-        &wrapper,
-        "#!/bin/sh\ncase \"$*\" in *'--crate-name demo_kit'*) kill -9 $$;; esac\nexec \"$@\"\n",
-    );
-    let output = project
-        .command(&["build"])
-        .env("RUSTC_WRAPPER", &wrapper)
-        .output()
-        .unwrap();
-    let stderr = failure(&output, "killed");
-    let expected = "error: could not compile `demo-kit` (lib)\n\nCaused by:\n  process didn't exit successfully: `";
-    assert_eq!(stderr.matches(expected).count(), 1, "{stderr}");
-    let cause = last_line(&stderr);
-    assert!(cause.contains("--crate-name demo_kit "), "{cause}");
-    assert!(cause.contains("(signal: 9"), "{cause}");
+fn a_compiler_that_ends_without_a_word_is_reported_with_its_command_and_status() {
+    for (end, status) in [
+        ("kill -9 $$", "(signal: 9"),
+        ("exit 42", "(exit status: 42)"),
+    ] {
+        let project = Project::new(&[("src/lib.rs", "pub fn f() {}\n")]);
+        let wrapper = project.dir.path().join("wrapper.sh");
+        script(
+            &wrapper,
+            &format!(
+                "#!/bin/sh\ncase \"$*\" in *'--crate-name demo_kit'*) {end};; esac\nexec \"$@\"\n"
+            ),
+        );
+        let output = project
+            .command(&["build"])
+            .env("RUSTC_WRAPPER", &wrapper)
+            .output()
+            .unwrap();
+        let stderr = failure(&output, end);
+        let expected = "error: could not compile `demo-kit` (lib)\n\nCaused by:\n  process didn't exit successfully: `";
+        assert_eq!(stderr.matches(expected).count(), 1, "{end}\n{stderr}");
+        let cause = last_line(&stderr);
+        assert!(cause.contains("--crate-name demo_kit "), "{cause}");
+        assert!(cause.contains(status), "{cause}");
+    }
 }
 
 /// The linker in rustc's message is the one the user configured, not Mitts, which starts it

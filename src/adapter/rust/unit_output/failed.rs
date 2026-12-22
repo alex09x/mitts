@@ -16,8 +16,17 @@ use super::super::test_selection::test_role;
 use super::super::types::PlannedCompilationUnit;
 use std::path::Path;
 
-/// How rustc's closing line starts; what follows are its counts.
-const ABORTING: &str = "error: aborting ";
+/// The counts in rustc's closing message, `aborting due to 2 previous errors; 1 warning
+/// emitted`. An error of the code can start with the same words: `compile_error!` takes any.
+pub(crate) fn counts_of(message: &str) -> Option<&str> {
+    let counts = message.strip_prefix("aborting ")?.trim_end();
+    counts
+        .strip_prefix("due to ")?
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim_start()
+        .starts_with("previous error")
+        .then_some(counts)
+}
 
 /// A failed compiler's text, split at rustc's closing line.
 #[derive(Debug, PartialEq, Eq)]
@@ -30,24 +39,23 @@ pub(super) struct Parts<'a> {
 }
 
 pub(super) fn split(text: &str) -> Parts<'_> {
-    let at = if text.starts_with(ABORTING) {
-        Some(0)
-    } else {
-        text.rfind(&format!("\n{ABORTING}"))
-            .map(|newline| newline + 1)
-    };
-    let Some(at) = at else {
-        return Parts {
-            diagnostics: text,
-            counts: None,
-            notes: "",
-        };
-    };
-    let (line, notes) = text[at..].split_once('\n').unwrap_or((&text[at..], ""));
+    let mut end = text.len();
+    for line in text.split_inclusive('\n').rev() {
+        let at = end - line.len();
+        if let Some(counts) = line.strip_prefix("error: ").and_then(counts_of) {
+            let notes = &text[end..];
+            return Parts {
+                diagnostics: &text[..at],
+                counts: Some(counts),
+                notes: notes.strip_prefix('\n').unwrap_or(notes),
+            };
+        }
+        end = at;
+    }
     Parts {
-        diagnostics: &text[..at],
-        counts: line.strip_prefix(ABORTING).map(str::trim_end),
-        notes: notes.strip_prefix('\n').unwrap_or(notes),
+        diagnostics: text,
+        counts: None,
+        notes: "",
     }
 }
 
@@ -56,12 +64,17 @@ pub(super) fn json_counts(output: &str) -> Option<String> {
     output
         .lines()
         .rev()
-        .filter(|line| line.contains("\"aborting "))
-        .find_map(|line| {
-            let value: serde_json::Value = serde_json::from_str(line).ok()?;
-            let message = value["message"].as_str()?;
-            message.strip_prefix("aborting ").map(str::to_string)
-        })
+        .filter(|line| line.contains("\"aborting due to "))
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find_map(|diagnostic| closing_counts(&diagnostic).map(str::to_string))
+}
+
+/// The counts when `diagnostic` is rustc's closing one, which points at no code.
+pub(crate) fn closing_counts(diagnostic: &serde_json::Value) -> Option<&str> {
+    diagnostic["spans"]
+        .as_array()
+        .is_none_or(|spans| spans.is_empty())
+        .then(|| diagnostic["message"].as_str().and_then(counts_of))?
 }
 
 /// `error: could not compile `demo` (lib) due to 2 previous errors`, with the reason below
@@ -164,9 +177,16 @@ mod tests {
             let parts = split(text);
             assert_eq!((parts.diagnostics, parts.counts), (text, None));
         }
-        // The words inside a diagnostic are not the closing line.
+        // The words inside a diagnostic are not the closing line, and neither is an error
+        // that only starts like it.
         let quoted = "error: x\n  = note: error: aborting due to 1 previous error\n";
         assert_eq!(split(quoted).counts, None);
+        let own = "error: aborting due to missing schema\n --> src/lib.rs:1:1\n";
+        assert_eq!(split(own).diagnostics, own);
+        let both = format!("{own}\nerror: aborting due to previous error\n\n");
+        let parts = split(&both);
+        assert_eq!(parts.diagnostics, format!("{own}\n"));
+        assert_eq!(parts.counts, Some("due to previous error"));
         assert_eq!(
             split("error: aborting due to 3 previous errors").diagnostics,
             ""

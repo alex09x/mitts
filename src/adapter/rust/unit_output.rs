@@ -12,7 +12,7 @@
 //! action cache, or produced by Clippy for a build script. Every failure is shown from here,
 //! once, the way Cargo words it; commands add nothing to it.
 
-mod failed;
+pub(super) mod failed;
 
 use super::compiler_resolve::RustcOutput;
 use super::dag_cache::ExecutionContext;
@@ -122,9 +122,11 @@ pub fn publish_failed(ctx: &ExecutionContext, unit: &PlannedCompilationUnit, out
         text.push('\n');
     }
     // As Cargo: an ordinary exit code says nothing the diagnostics have not. A compiler the
-    // system killed for want of memory has said nothing at all.
-    let ordinary = matches!(output.status.code(), Some(0..=127));
-    let cause = (!ordinary || crate::core::verbosity::level() >= 1).then(|| {
+    // system killed for want of memory has said nothing at all, and neither has a wrapper
+    // that ended without a word.
+    let explained =
+        matches!(output.status.code(), Some(0..=127)) && !output.stderr.trim().is_empty();
+    let cause = (!explained || crate::core::verbosity::level() >= 1).then(|| {
         format!(
             "process didn't exit successfully: `{}` ({})",
             output.command_line,

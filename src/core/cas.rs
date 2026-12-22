@@ -134,6 +134,12 @@ impl ContentAddressedStore {
         self.store_hardlinks
     }
 
+    /// Whether restores re-hash the object first: a file already in place is then no reason
+    /// to skip one.
+    pub fn verifies_restores(&self) -> bool {
+        self.verify_on_restore
+    }
+
     /// Sets whether every restore re-hashes the object first (see `verify_on_restore`).
     pub fn with_restore_verification(mut self, enabled: bool) -> Self {
         self.verify_on_restore = enabled;

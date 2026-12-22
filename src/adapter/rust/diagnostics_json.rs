@@ -21,6 +21,7 @@
 //! the CLI to send to stderr.
 
 use super::types::PlannedCompilationUnit;
+use super::unit_output::failed::closing_counts;
 use serde_json::{json, Value};
 
 /// The `target` object of a record. `kind` and `crate_types` are the unit's crate-type list.
@@ -48,13 +49,6 @@ fn is_diagnostic(value: &Value) -> bool {
             && value.get("spans").is_some())
 }
 
-fn is_closing_line(message: &Value) -> bool {
-    is_diagnostic(message)
-        && message["message"]
-            .as_str()
-            .is_some_and(|text| text.starts_with("aborting due to "))
-}
-
 /// Wraps every diagnostic line of `output` in a `compiler-message` record for `unit`. Other
 /// lines are kept as they are. rustc's closing `aborting due to ...` is no diagnostic of the
 /// code: like Cargo, the build says it on stderr with the name of the crate. The result has
@@ -64,7 +58,7 @@ pub fn wrap(unit: &PlannedCompilationUnit, output: &str) -> String {
     let mut lines = String::new();
     for line in output.lines().filter(|line| !line.trim().is_empty()) {
         match serde_json::from_str::<Value>(line) {
-            Ok(message) if is_closing_line(&message) => continue,
+            Ok(message) if is_diagnostic(&message) && closing_counts(&message).is_some() => {}
             Ok(message) if is_diagnostic(&message) => {
                 // Written by hand so `reason` comes first, in Cargo's key order; a map would
                 // sort the keys alphabetically.
@@ -75,10 +69,13 @@ pub fn wrap(unit: &PlannedCompilationUnit, output: &str) -> String {
                     target,
                     message,
                 ));
+                lines.push('\n');
             }
-            _ => lines.push_str(line),
+            _ => {
+                lines.push_str(line);
+                lines.push('\n');
+            }
         }
-        lines.push('\n');
     }
     lines
 }
@@ -144,6 +141,11 @@ mod tests {
         let wrapped = wrap(&unit(), &format!("{DIAGNOSTIC}\n{closing}\n"));
         assert_eq!(wrapped.lines().count(), 1, "{wrapped}");
         assert!(wrapped.contains("mismatched types"), "{wrapped}");
+        // An error of the code with the same words has a place in it.
+        let own = closing.replace("\"spans\":[]", "\"spans\":[{\"file_name\":\"src/lib.rs\"}]");
+        assert_eq!(wrap(&unit(), &own).lines().count(), 1);
+        let worded = closing.replace("1 previous error", "missing schema");
+        assert_eq!(wrap(&unit(), &worded).lines().count(), 1);
     }
 
     #[test]

@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -50,9 +50,11 @@ fn an_unchanged_build_leaves_debug_files_in_place_and_repairs_damaged_ones() {
     )
     .unwrap();
     // Two commands, so that the second is no fast-lock hit and restores every unit.
-    let run = |args: &[&str]| {
+    let run_with = |args: &[&str], verify: &str| {
         let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
             .current_dir(&root)
+            .env("MITTS_VERIFY_RESTORE", verify)
+            .env("MITTS_STORE_HARDLINKS", "1")
             .args(args)
             .args(["--offline", "--cache-dir"])
             .arg(temp.path().join("cache"))
@@ -63,6 +65,7 @@ fn an_unchanged_build_leaves_debug_files_in_place_and_repairs_damaged_ones() {
         let text = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{args:?}\n{text}");
     };
+    let run = |args: &[&str]| run_with(args, "0");
     let deps = root.join("target/debug/deps");
     run(&["test", "--no-run"]);
     let first = debug_objects(&deps);
@@ -93,4 +96,16 @@ fn an_unchanged_build_leaves_debug_files_in_place_and_repairs_damaged_ones() {
             .collect()
     };
     assert_eq!(sizes(&debug_objects(&deps)), sizes(&first), "both are back");
+
+    // The file is a hard link to the store's object: a byte changed in place is changed in both,
+    // and only the check of the content that `MITTS_VERIFY_RESTORE=1` asks for can tell.
+    let mut bytes = fs::read(gone).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    fs::set_permissions(gone, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(gone, &bytes).unwrap();
+    fs::set_permissions(gone, fs::Permissions::from_mode(0o444)).unwrap();
+    run_with(&["test", "--no-run"], "1");
+    // The unit is compiled again, and rustc may give the new file another name.
+    assert_ne!(fs::read(gone).ok(), Some(bytes), "the damaged file is gone");
 }

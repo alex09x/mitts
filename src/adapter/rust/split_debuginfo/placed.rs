@@ -37,7 +37,7 @@ impl<'a> Placed<'a> {
         let key = dest.strip_prefix(self.target_dir).ok();
         let key = key.map(|rel| rel.to_string_lossy().into_owned());
         let known = self.index.zip(key);
-        if let Some((index, key)) = &known {
+        if let Some((index, key)) = known.as_ref().filter(|_| !cas.verifies_restores()) {
             let index = index.lock().unwrap();
             if index.is_intact(cas, hash, dest, key) {
                 return Ok(());

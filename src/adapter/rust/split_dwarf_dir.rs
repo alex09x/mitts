@@ -97,7 +97,8 @@ pub fn swap(data: &mut [u8], from: &[u8], to: &[u8]) -> usize {
 }
 
 /// Places the unit's `.dwo` files (`files`, as an entry names them) in `dir` and records
-/// their store objects. Files already there with the right size are kept.
+/// their store objects. Files already there with the right size are kept, unless
+/// `MITTS_VERIFY_RESTORE=1` asks for every object to be checked.
 pub fn place(cas: &ContentAddressedStore, files: &[(PathBuf, CachedOutput)], dir: &Path) -> bool {
     let dwo: Vec<&(PathBuf, CachedOutput)> = files
         .iter()
@@ -111,7 +112,8 @@ pub fn place(cas: &ContentAddressedStore, files: &[(PathBuf, CachedOutput)], dir
     }
     for (rel, out) in &dwo {
         let dest = dir.join(rel);
-        if fs::metadata(&dest).is_ok_and(|m| m.len() == out.file_size) {
+        let same_size = fs::metadata(&dest).is_ok_and(|m| m.len() == out.file_size);
+        if same_size && !cas.verifies_restores() {
             continue;
         }
         if cas.restore_object(&out.cas_hash, &dest, false).is_err() {
