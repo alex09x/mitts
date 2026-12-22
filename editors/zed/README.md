@@ -29,5 +29,5 @@ and its Rust tags, and the rust-analyzer settings. With `MITTS_ZED_E2E=1`, on a 
 project: the workspace check task fails with the type error, and the command
 rust-analyzer is given prints the error as `compiler-message` JSON for the binary and its
 test build, ending with `build-finished`, as `cargo check --message-format=json` does.
-Zed itself is not started. CI runs them on Linux, macOS and Windows
-(`.github/workflows/editors.yml`).
+Zed itself is not started.
+CI does not run these tests: run them after changing the integration.

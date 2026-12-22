@@ -60,6 +60,5 @@ cd editors/emacs
 emacs --batch -L . -l test/mitts-test.el -f ert-run-tests-batch-and-exit
 ```
 
-With `MITTS_EMACS_E2E=1` the tests also run `mitts-check` on a broken project. CI runs
-Emacs 27.2 and 30.1 on Linux and Windows, 28.2 and 30.1 on macOS (Apple silicon has no
-27.2 build), in `.github/workflows/editors.yml`.
+With `MITTS_EMACS_E2E=1` the tests also run `mitts-check` on a broken project.
+CI does not run these tests: run them after changing the integration.

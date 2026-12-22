@@ -23,5 +23,5 @@ It checks the values, that `hx --health rust` reads `languages.toml` without an 
 and on Unix that Helix starts with `config.toml` in a pseudo-terminal without "Bad
 config". Each check has a broken counterpart that must be reported, so a check that can
 never fail would show. It does not press the keys: running `:sh mitts ...` is left to
-Helix. CI runs it with Helix's own release build on Linux, macOS and Windows
-(`.github/workflows/editors.yml`).
+Helix.
+CI does not run these tests: run them after changing the integration.

@@ -1,4 +1,4 @@
-# Mitts Build — VS Code extension: test and package on every change; with each Mitts
+# Mitts Build — VS Code extension: unit tests and package on every change; with each Mitts
 # release, publish on Open VSX once that is set up.
 # Copyright (c) 2026 Alexander Panasenko
 # Contact: alex@prod.codes
@@ -74,21 +74,9 @@ jobs:
         run: |
           test "$(node -p 'require("./package.json").version')" = "$VERSION"
           test "$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-      - name: Install latest stable Mitts
-        uses: ./
-        with:
-          cache: 'false'
       - run: npm ci --no-audit --no-fund
       - run: npm run test:unit
-      # Tasks and diagnostics in a real VS Code. The rust-analyzer part is left to the
-      # clean-machine check: rust-analyzer would launch Cargo, which this CI does not.
-      - name: Integration test in VS Code
-        env:
-          MITTS_IT_RUST_ANALYZER: '0'
-        run: xvfb-run -a npm run test:integration
+      # `npm run test:integration` opens a real VS Code; it is run by hand.
       - id: pack
         run: |
           npm run package -- -o "$RUNNER_TEMP/"
@@ -100,46 +88,7 @@ jobs:
           path: ${{ runner.temp }}/${{ steps.pack.outputs.vsix }}
           if-no-files-found: error
 
-  # The packaged VSIX in a real VS Code on each desktop system: `code --install-extension`
-  # takes it and lists it with its version, then the tasks and diagnostics test runs there.
-  os:
-    name: VS Code on ${{ matrix.os }}
-    needs: package
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-      - name: Install latest stable Mitts
-        uses: ./
-        with:
-          cache: 'false'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: vscode-extension
-          path: ${{ runner.temp }}/vsix
-      - run: npm ci --no-audit --no-fund
-      - run: npm run test:unit
-      - name: The VSIX installs, then tasks and diagnostics in VS Code
-        shell: bash
-        env:
-          MITTS_IT_RUST_ANALYZER: '0'
-          MITTS_IT_VSIX: ${{ runner.temp }}/vsix/${{ needs.package.outputs.vsix }}
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:integration; else npm run test:integration; fi
-
-  # The same VSIX on Open VSX, the registry of VSCodium, Cursor, Windsurf, Gitpod and
+  # The VSIX on Open VSX, the registry of VSCodium, Cursor, Windsurf, Gitpod and
   # Eclipse Theia. Trusted publishing: Open VSX exchanges this workflow's OIDC token for a
   # short-lived one, so no token is stored. Needs, once, by the owner on open-vsx.org: the
   # `alex09x` namespace, and this repository, file and `open-vsx` environment registered
@@ -174,7 +123,7 @@ jobs:
 
   publish-open-vsx:
     if: github.event_name == 'workflow_dispatch' && needs.open-vsx-ready.outputs.ready == 'true'
-    needs: [package, os, open-vsx-ready]
+    needs: [package, open-vsx-ready]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: open-vsx

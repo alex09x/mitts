@@ -55,7 +55,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
             printf '%s\n' "$files"
-            other=$(printf '%s\n' "$files" | awk 'NF && !/^(action\.yml|save\/|docs\/|readme\/|site\/docs\/|scripts\/site\/build_docs\.py$|scripts\/release\/test_github_action\.py$|[^\/]*\.md$)/')
+            other=$(printf '%s\n' "$files" | awk 'NF && !/^(action\.yml|save\/|docs\/|readme\/|site\/docs\/|editors\/|\.github\/workflows\/vscode-extension\.yml$|scripts\/site\/build_docs\.py$|scripts\/release\/test_github_action\.py$|[^\/]*\.md$)/')
             if [ -z "$other" ]; then
               code=false
               echo 'Only the actions, their tests or documentation changed; the Mitts suite is skipped.'
