@@ -68,7 +68,8 @@ fn run_mitts(
     let bin_path = env!("CARGO_BIN_EXE_mitts");
     let mut cmd = Command::new(bin_path);
     // A hit after the target is wiped needs the project's crates in the shared store.
-    cmd.env("MITTS_SHARE_WORKSPACE_CRATES", "1");
+    cmd.env("MITTS_SHARE_WORKSPACE_CRATES", "1")
+        .env_remove("CARGO_TERM_COLOR");
     cmd.arg(cmd_name);
     cmd.arg("--manifest-path").arg(&ws.manifest_path);
     cmd.arg("--cache-dir").arg(&ws.cache_path);
@@ -233,6 +234,7 @@ fn test_check_cli_single_diagnostic_replay_fast_lock_hit() {
         .arg("check")
         .env("MITTS_SHARE_WORKSPACE_CRATES", "1")
         .env("HOME", temp_home.path())
+        .env_remove("CARGO_TERM_COLOR")
         .env_remove("MITTS_CACHE_DIR")
         .env_remove("XDG_CACHE_HOME")
         .current_dir(ws.root_dir.path())
@@ -248,6 +250,7 @@ fn test_check_cli_single_diagnostic_replay_fast_lock_hit() {
         .arg("check")
         .env("MITTS_SHARE_WORKSPACE_CRATES", "1")
         .env("HOME", temp_home.path())
+        .env_remove("CARGO_TERM_COLOR")
         .env_remove("MITTS_CACHE_DIR")
         .env_remove("XDG_CACHE_HOME")
         .current_dir(ws.root_dir.path())
@@ -264,6 +267,7 @@ fn test_check_cli_single_diagnostic_replay_fast_lock_hit() {
         .arg("check")
         .env("MITTS_SHARE_WORKSPACE_CRATES", "1")
         .env("HOME", temp_home.path())
+        .env_remove("CARGO_TERM_COLOR")
         .env_remove("MITTS_CACHE_DIR")
         .env_remove("XDG_CACHE_HOME")
         .current_dir(ws.root_dir.path())

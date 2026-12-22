@@ -65,6 +65,7 @@ fn mitts_cache(root: &Path, cache: &Path, target: &str, args: &[&str]) -> Output
         .current_dir(root)
         .env("CARGO_HOME", root.join("cargo-home"))
         .env_remove("MITTS_CACHE_DIR")
+        .env_remove("CARGO_TERM_COLOR")
         .env_remove("MITTS_FAST_LOCK");
     for name in CLEARED {
         cmd.env_remove(name);
@@ -83,6 +84,7 @@ fn mitts_fast_lock(root: &Path, args: &[&str]) -> Output {
         .current_dir(root)
         .env("CARGO_HOME", root.join("cargo-home"))
         .env_remove("MITTS_CACHE_DIR")
+        .env_remove("CARGO_TERM_COLOR")
         .env("MITTS_FAST_LOCK", "1");
     for name in CLEARED {
         cmd.env_remove(name);

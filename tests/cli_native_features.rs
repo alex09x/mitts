@@ -25,6 +25,7 @@ fn invoke_mitts(directory: &Path, args: &[&str]) -> Output {
     Command::new(mitts_binary())
         .args(args)
         .current_dir(directory)
+        .env_remove("CARGO_TERM_COLOR")
         .output()
         .expect("run Mitts CLI")
 }
