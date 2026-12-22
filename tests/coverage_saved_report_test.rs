@@ -144,5 +144,7 @@ fn the_summary_table_has_colors_only_when_they_are_asked_for() {
     };
     assert!(!table(&[]).contains('\u{1b}'));
     assert!(!table(&["--color", "never"]).contains('\u{1b}'));
+    // LLVM colors a Windows console by calls, not by codes, so a pipe there never has them.
+    #[cfg(unix)]
     assert!(table(&["--color", "always"]).contains('\u{1b}'));
 }
