@@ -364,6 +364,28 @@ fn editing_only_the_bin_preserves_the_same_named_library_session() {
     assert!(both.iter().all(|path| !changed.contains(path)));
 }
 
+/// `check`, `test` and `clippy` after every edit is an agent's usual loop. Each command compiles
+/// into a session of its own; in a shared directory each removed the others' as replaced, and
+/// all three compiled the crate in full after every edit.
+#[test]
+fn check_test_and_clippy_in_turn_keep_their_sessions() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("ws");
+    workspace(&root, "");
+    let incr = temp.path().join("target/debug/mitts-incremental");
+    let commands = [&["check"][..], &["test", "--no-run"], &["clippy"]];
+    let round = || {
+        for args in commands {
+            mitts(&root, temp.path(), args);
+        }
+        sessions(&incr, "core_lib")
+    };
+    let first = round();
+    assert!(first.len() >= commands.len(), "{first:?}");
+    write(&root, "core/src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+    assert_eq!(round(), first, "an edit must find each command's session");
+}
+
 /// A bin's unit-test harness and an integration test both compile as crate `tool`.
 /// Each needs its own crate identity, or parallel rustc processes fight over one session.
 #[test]
