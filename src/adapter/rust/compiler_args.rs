@@ -60,7 +60,6 @@ pub(super) fn build_compiler_command_with_linker(
         inv.mode == BuildMode::Test,
         inv.unit.workspace_root.as_deref(),
     )?;
-    let incremental_dir = incremental::session_root(inv, &profile);
     // rustc names an incremental session after the crate's StableCrateId, which includes
     // `-C metadata`. A metadata derived from the action key changes with every edit and
     // would start a fresh session each time, so incremental units get a stable one, added
@@ -72,6 +71,14 @@ pub(super) fn build_compiler_command_with_linker(
         "proc-macro" | "custom-build" | "build-script"
     );
     let is_primary_target = inv.unit.is_primary && (!inv.unit.for_host || is_host_kind);
+    // The mode the action key uses: a non-primary unit is compiled by rustc for `clippy`
+    // exactly as for `check`, so both must agree on its crate identity and session.
+    let effective_mode = if inv.mode == BuildMode::Clippy && !is_primary_target {
+        BuildMode::Check
+    } else {
+        inv.mode
+    };
+    let incremental_dir = incremental::session_root(inv, &profile, effective_mode);
     let compiler_bin = if inv.mode == BuildMode::Clippy && is_primary_target {
         resolve_clippy_driver()
     } else {
@@ -485,13 +492,6 @@ pub(super) fn build_compiler_command_with_linker(
         }
     }
     if incremental_dir.is_some() {
-        // The mode the action key uses: a non-primary unit is compiled by rustc for
-        // `clippy` exactly as for `check`, so both must agree on its crate identity.
-        let effective_mode = if inv.mode == BuildMode::Clippy && !is_primary_target {
-            BuildMode::Check
-        } else {
-            inv.mode
-        };
         // The arguments rustc really gets for this unit, filtered as the action key is.
         let unit_is_host = inv.unit.for_host || is_host_kind;
         let forwarded = diagnostics::forwarded_extra_args(inv, unit_is_host, is_primary_target);

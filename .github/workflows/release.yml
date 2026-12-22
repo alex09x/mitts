@@ -227,6 +227,9 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+      # A signed record of which workflow and commit built each archive (`gh attestation verify`).
+      id-token: write
+      attestations: write
     env:
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     steps:
@@ -271,6 +274,10 @@ jobs:
           else
             python scripts/release/assets.py dist "$TAG" "$SOURCE_SHA" --require-notarized
           fi
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: inputs.mode != 'verify'
+        with:
+          subject-path: dist/*.tar.gz
       - name: Attach verified assets without overwriting
         if: inputs.mode != 'verify'
         env:
@@ -369,7 +376,13 @@ jobs:
           else
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$major" -f sha="$SOURCE_SHA" >/dev/null
           fi
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$major" --jq .object.sha)" = "$SOURCE_SHA"
+          # A read right after the write can still name the old commit (0.6.6).
+          for _ in 1 2 3 4 5 6; do
+            moved=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$major" --jq .object.sha)
+            [ "$moved" = "$SOURCE_SHA" ] && break
+            sleep 5
+          done
+          test "$moved" = "$SOURCE_SHA"
           echo "$major -> $TAG ($SOURCE_SHA)"
   # The VS Code extension carries the Mitts version and goes out with every release: once
   # the crate is public, start its workflow on the release tag. That workflow tests the

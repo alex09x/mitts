@@ -75,7 +75,8 @@ names are versions of one file when only the key differs (`librand-<a>.rlib`,
 stays and nothing is compiled; when they change, the new version replaces the old one. A
 version another command needs again comes back from the cache (`.mitts-store` for your own
 crates, the shared cache for dependencies) as a link, without compiling. The rustc sessions in
-`target/<profile>/mitts-incremental` follow the same rule: one per crate, the last one written.
+`target/<profile>/mitts-incremental` follow the same rule: one per crate and command (`check`,
+`clippy`, `build`, `test`), the last one written.
 Files Cargo built into the same target directory (they have an entry in `.fingerprint`) are
 left alone.
 

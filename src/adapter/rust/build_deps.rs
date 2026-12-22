@@ -175,6 +175,42 @@ pub(crate) fn materialize_in_dir(
     Ok(dest)
 }
 
+/// Puts a library output of `unit` into the per-build directory `dir`, for its dependents.
+///
+/// A proc macro on macOS is a symbolic link to its store object. The system scans a library file
+/// the first time it is loaded, about 150 ms each, and remembers the result for that file: a copy
+/// for every build was a new file every time, so checking one crate that uses 20 proc macros
+/// spent 3 s on scans. rustc loads a proc macro by its canonical path, which here never changes.
+/// The caller has checked the object, and the build's cache lease keeps it.
+pub(crate) fn place_library(
+    cas: &ContentAddressedStore,
+    dir: &Path,
+    unit: &PlannedCompilationUnit,
+    file_name: &Path,
+    content_hash: &str,
+) -> Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if unit.kind.split(',').any(|k| k.trim() == "proc-macro")
+        && file_name.extension().is_some_and(|ext| ext == "dylib")
+    {
+        let dest = dir.join(file_name.file_name().unwrap_or_default());
+        let object = std::path::absolute(cas.object_path(content_hash))?;
+        if fs::read_link(&dest).is_ok_and(|target| target == object) {
+            return Ok(dest);
+        }
+        fs::create_dir_all(dir)?;
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".tmp_{}_{seq}_link", std::process::id()));
+        std::os::unix::fs::symlink(&object, &tmp)
+            .and_then(|()| fs::rename(&tmp, &dest))
+            .with_context(|| format!("Failed to link {} to the store", dest.display()))?;
+        return Ok(dest);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = unit;
+    materialize_in_dir(cas, dir, file_name, content_hash)
+}
+
 /// Restores cached outputs of an importable crate unit (`lib` / `proc-macro`) into workspace
 /// `target/<profile>/deps` (when needed), CAS named artifact aliases, and the active per-build
 /// dependency directory, then registers the preferred extern path in `completed_artifacts`.
@@ -264,7 +300,7 @@ pub(crate) fn restore_importable_unit_outputs(
             };
             let extern_path = if let Some(ref bdeps) = active_bdeps {
                 let Ok(dep_path) =
-                    materialize_in_dir(ctx.cas, bdeps, &out.relative_path, &out.cas_hash)
+                    place_library(ctx.cas, bdeps, unit, &out.relative_path, &out.cas_hash)
                 else {
                     return false;
                 };

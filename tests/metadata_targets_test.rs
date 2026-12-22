@@ -31,6 +31,8 @@ fn metadata_lists_integration_targets_with_manifest_options() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    // One line, as from Cargo: the `cargo_metadata` crate parses the first line only (#389).
+    assert_eq!(String::from_utf8_lossy(&output.stdout).lines().count(), 1);
     let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let targets = data["packages"][0]["targets"].as_array().unwrap();
     let target = targets

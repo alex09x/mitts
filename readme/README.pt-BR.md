@@ -424,7 +424,8 @@ O Mitts está em pré-lançamento. Conheça estes pontos antes de confiar nele:
   Caso contrário, a chave inclui o caminho absoluto. No macOS, as informações de depuração (debug stabs)
   do linker são gravadas relativas ao workspace (`-oso_prefix`), de modo que binários linkados
   também são compartilhados; inicie o depurador na raiz do workspace para que ele
-  encontre os arquivos de objeto.
+  encontre os arquivos de objeto das dependências. Os dos seus próprios crates ainda não são
+  registrados: no macOS, um backtrace mostra as funções deles sem arquivo nem linha.
 - **Macros que leem seus arquivos cabem a você declarar.** Uma proc macro é tratada
   como pura a menos que o projeto a liste (veja acima). Os dependentes de uma macro listada
   acompanham cada arquivo em seu pacote; uma macro não listada que lê um arquivo
@@ -550,17 +551,17 @@ Decisões de arquitetura: [docs/decisions](https://github.com/alex09x/mitts/blob
 
 ## Como citar
 
-Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) sempre aponta para a versão mais recente; o DOI da versão 0.6.3 é [10.5281/zenodo.25478651](https://doi.org/10.5281/zenodo.25478651). A opção «Cite this repository» do GitHub lê o [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) sempre aponta para a versão mais recente; o DOI da versão 0.6.6 é [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282). A opção «Cite this repository» do GitHub lê o [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25478651,
+@software{panasenko_2026_25527282,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.3},
-  doi       = {10.5281/zenodo.25478651},
-  url       = {https://doi.org/10.5281/zenodo.25478651}
+  version   = {0.6.6},
+  doi       = {10.5281/zenodo.25527282},
+  url       = {https://doi.org/10.5281/zenodo.25527282}
 }
 ```
 

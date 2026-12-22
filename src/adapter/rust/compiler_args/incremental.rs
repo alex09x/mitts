@@ -184,9 +184,15 @@ fn link_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// `-C incremental` directory for this invocation, or `None` when it does not apply.
+///
+/// Each mode has its own: `check`, `test` and `clippy` never use each other's sessions, and a
+/// build removes the other sessions of a unit it compiles (`target_versions::sessions`). In one
+/// directory the three commands removed each other's in turn, and each compiled the crate in
+/// full after every edit.
 pub(crate) fn session_root(
     inv: &RustcInvocation,
     profile: &UnitProfileSettings,
+    effective_mode: BuildMode,
 ) -> Option<PathBuf> {
     if !applies(inv.unit, profile) {
         return None;
@@ -194,7 +200,8 @@ pub(crate) fn session_root(
     let profile_dir = &crate::adapter::rust::profile::profile_dir(inv.release);
     let root = inv.target_dir?.join(profile_dir).join(SESSIONS_DIR);
     prune_once(&root);
-    let key = Sha256::digest(session_unit(inv.unit).as_bytes());
+    let owner = format!("{}\nmode={effective_mode:?}", session_unit(inv.unit));
+    let key = Sha256::digest(owner.as_bytes());
     Some(root.join(format!("u{}", &key[..16])))
 }
 

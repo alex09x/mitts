@@ -424,7 +424,7 @@ impure-proc-macros = [&quot;sqlx-macros&quot;, &quot;askama_derive&quot;, &quot;
   - run: mitts test
   - uses: alex09x/mitts/save@v0
     if: always()</code></pre><!--/email_off-->
-<p><code>@v0</code> follows the latest 0.x release. For a fixed version, pin a release tag (<code>@v0.6.3</code>) or a full commit SHA. The setup action installs the release you ask for with the installer that ships in the same ref, and the installer checks the archive against the published SHA-256 sums.</p>
+<p><code>@v0</code> follows the latest 0.x release. For a fixed version, pin a release tag (<code>@v0.6.6</code>) or a full commit SHA. The setup action installs the release you ask for with the installer that ships in the same ref, and the installer checks the archive against the published SHA-256 sums.</p>
 <h4>What gets cached</h4>
 <p>The whole Mitts cache directory (store and action cache, by default <code>~/.cache/mitts</code>), and nothing else: the Cargo registry and <code>target/</code> do not need restoring. The key is <code>mitts</code>, the runner OS and architecture and a fingerprint of the store after <code>mitts gc</code>; the newest entry of that line is restored by prefix, and an unchanged store is not uploaded again.</p>
 <h4>Setup action: <code>alex09x/mitts</code></h4>

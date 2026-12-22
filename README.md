@@ -431,7 +431,8 @@ Mitts is pre-release. Know these before you rely on it:
   Otherwise the key includes the absolute path. On macOS the linker's debug
   stabs are written relative to the workspace (`-oso_prefix`), so linked
   binaries are shared too; start the debugger in the workspace root for it to
-  find the object files.
+  find the object files of dependencies. Those of your own crates are not
+  recorded yet: a macOS backtrace names their functions without file and line.
 - **Macros that read your files are yours to declare.** A proc macro is treated
   as pure unless the project lists it (see above). A listed macro's dependents
   follow every file in their package; an unlisted macro that reads a file
@@ -555,19 +556,19 @@ Architecture decisions: [docs/decisions](https://github.com/alex09x/mitts/blob/m
 
 To cite Mitts, use the archived release. The concept DOI
 [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) always resolves to the
-latest version; the version DOI of 0.6.3 is
-[10.5281/zenodo.25478651](https://doi.org/10.5281/zenodo.25478651). GitHub's
+latest version; the version DOI of 0.6.6 is
+[10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282). GitHub's
 "Cite this repository" reads [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25478651,
+@software{panasenko_2026_25527282,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.3},
-  doi       = {10.5281/zenodo.25478651},
-  url       = {https://doi.org/10.5281/zenodo.25478651}
+  version   = {0.6.6},
+  doi       = {10.5281/zenodo.25527282},
+  url       = {https://doi.org/10.5281/zenodo.25527282}
 }
 ```
 
