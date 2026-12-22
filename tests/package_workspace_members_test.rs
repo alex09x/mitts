@@ -167,6 +167,14 @@ fn unpublished_members_are_packaged_and_built_against_each_other() {
 
     // The lock names the siblings as registry packages, with the checksums of their archives.
     let lock: toml::Table = toml::from_str(file(&app, "Cargo.lock")).unwrap();
+    let own = lock["package"].as_array().unwrap().iter();
+    let own = own.filter(|p| p["name"].as_str() == Some("app"));
+    let own: Vec<_> = own.map(|p| p["version"].as_str().unwrap()).collect();
+    assert_eq!(
+        own,
+        ["2.0.0"],
+        "the inherited version of the package itself"
+    );
     for name in ["mid", "zz-core"] {
         let entry = lock["package"]
             .as_array()

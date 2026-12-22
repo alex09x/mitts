@@ -359,7 +359,7 @@ impl NativeResolver {
 
     /// Resolves dependencies from a Cargo.toml manifest directly into a valid CargoLock.
     pub fn resolve_manifest(&self, manifest_path: &Path, offline: bool) -> Result<CargoLock> {
-        let manifest_content = fs::read_to_string(manifest_path)
+        fs::read_to_string(manifest_path)
             .with_context(|| format!("Failed to read manifest at {:?}", manifest_path))?;
         let manifest_dir = manifest_path.parent().unwrap_or(Path::new("."));
 
@@ -401,7 +401,7 @@ impl NativeResolver {
                         .package
                         .as_ref()
                         .and_then(|p| p.version.clone())
-                        .unwrap_or_else(|| "0.1.0".to_string());
+                        .unwrap_or_else(|| "0.0.0".to_string());
                     path_deps.push((m_name, ver));
                     if m_dir != manifest_dir {
                         manifests.push((m_dir, m_toml, true));
@@ -443,7 +443,7 @@ impl NativeResolver {
                                     .unwrap_or_else(|| dep_name.clone());
                                 let ver = p_ref
                                     .and_then(|p| p.version.clone())
-                                    .unwrap_or_else(|| "0.1.0".to_string());
+                                    .unwrap_or_else(|| "0.0.0".to_string());
                                 m_dep_list.push(DepSpec::path(name.clone(), ver.clone()));
                                 if !path_deps.iter().any(|(n, v)| n == &name && v == &ver) {
                                     path_deps.push((name.clone(), ver));
@@ -520,7 +520,7 @@ impl NativeResolver {
                 if let Some(p) = &m_toml.package {
                     m_dep_list.sort();
                     m_dep_list.dedup();
-                    let ver = p.version.clone().unwrap_or_else(|| "0.1.0".to_string());
+                    let ver = p.version.clone().unwrap_or_else(|| "0.0.0".to_string());
                     member_deps.insert(format!("{} {}", p.name, ver), m_dep_list);
                 }
             }
@@ -561,7 +561,12 @@ impl NativeResolver {
                 dependencies: Vec::new(),
             });
         }
-        if let Some((root_name, root_version)) = extract_root_package(&manifest_content) {
+        // Inherited fields are filled in; a package without a version is 0.0.0, as in Cargo.
+        let root_package = CargoToml::from_file(manifest_path)
+            .ok()
+            .and_then(|toml| toml.package)
+            .map(|p| (p.name, p.version.unwrap_or_else(|| "0.0.0".to_string())));
+        if let Some((root_name, root_version)) = root_package {
             if !path_deps
                 .iter()
                 .any(|(n, v)| n == &root_name && v == &root_version)

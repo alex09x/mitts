@@ -70,6 +70,7 @@ pub mod key_flags;
 pub mod link_choice;
 pub mod link_timing;
 pub mod lockfile;
+mod lockfile_path_packages;
 mod lto_plan;
 pub mod manifest;
 pub mod manifest_digest;
