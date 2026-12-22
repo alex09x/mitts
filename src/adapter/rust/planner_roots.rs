@@ -205,5 +205,41 @@ pub fn prune_plan_root_units(
     } else {
         units.retain(|u| u.kind != "test-deps");
     }
+    if opt.for_one_target {
+        for unit in units.iter_mut() {
+            unit.only_linked = !root_unit_ids.contains(&unit.unit_id());
+        }
+    }
     super::planner_deps::prune_unreachable_units(units, &root_unit_ids);
+}
+
+/// `mitts rustc` passes its extra arguments to one target, which has to be told from the
+/// others.
+pub(crate) fn check_one_target(
+    units: &[PlannedCompilationUnit],
+    opt: &RustBuildOptions,
+) -> anyhow::Result<()> {
+    if !opt.for_one_target || (opt.extra_args.is_empty() && opt.crate_types.is_empty()) {
+        return Ok(());
+    }
+    let selected: Vec<_> = units
+        .iter()
+        .filter(|u| u.is_primary && !u.only_linked)
+        .collect();
+    let (what, example) = if opt.crate_types.is_empty() {
+        ("extra arguments to `rustc`", "--bin NAME")
+    } else {
+        ("crate types to rustc", "--example")
+    };
+    if selected.len() != 1 {
+        anyhow::bail!(
+            "{what} can only be passed to one target, consider filtering\n\
+             the package by passing, e.g., `--lib` or `{example}` to specify a single target"
+        );
+    }
+    let is_library = |kind: &str| is_library_kind(kind) || kind == "proc-macro";
+    if !opt.crate_types.is_empty() && !is_library(&selected[0].kind) {
+        anyhow::bail!("crate types can only be specified for libraries");
+    }
+    Ok(())
 }

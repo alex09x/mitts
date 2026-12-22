@@ -8,8 +8,12 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use super::build::handle_build;
+//! `mitts rustc`: a build of the selected target whose extra arguments go to that target alone,
+//! not to the libraries it links (#408).
+
+use super::build::handle_build_as;
 use super::BuildArgs;
+use crate::adapter::BuildMode;
 use anstream::eprintln;
 
 pub fn handle_rustc(args: &BuildArgs) -> i32 {
@@ -17,13 +21,26 @@ pub fn handle_rustc(args: &BuildArgs) -> i32 {
         eprintln!("error: --linker=mitts applies to executables; use mitts build, run or test");
         return 101;
     }
-    if !args.lib {
-        eprintln!("error: `mitts rustc` currently requires --lib");
-        return 101;
-    }
-    let mut native_args = args.clone();
-    native_args.native = true;
-    native_args.cargo = false;
-    native_args.quiet = true;
-    handle_build(&native_args)
+    let mut args = args.clone();
+    args.native = true;
+    args.cargo = false;
+    // What rustc prints goes to stdout (`-- --print cfg`, `-- -Zunpretty=expanded`).
+    args.quiet = true;
+    // `cargo rustc` takes some names for a way to compile, whatever the manifest says of them:
+    // `cargo expand` runs it with `--profile check`.
+    let mode = match args.profile.as_deref() {
+        Some("check") => {
+            args.profile = None;
+            BuildMode::Check
+        }
+        Some(name @ ("test" | "bench")) => {
+            eprintln!("error: `mitts rustc --profile {name}` is not supported; use `mitts {name} --no-run`");
+            return 101;
+        }
+        _ => BuildMode::Build,
+    };
+    handle_build_as(&args, |opt| {
+        opt.mode = mode;
+        opt.for_one_target = true;
+    })
 }

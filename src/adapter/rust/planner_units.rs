@@ -373,6 +373,7 @@ fn create_unit(
         lto_bitcode_only: false,
         is_std: false,
         tested: super::crate_names::tested_by(target, pkg_toml),
+        only_linked: false,
         tested_otherwise: false,
         library_example,
     }

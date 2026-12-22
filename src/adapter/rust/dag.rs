@@ -249,6 +249,7 @@ mod tests {
             lto_bitcode_only: false,
             is_std: false,
             tested: None,
+            only_linked: false,
             tested_otherwise: false,
             library_example: Vec::new(),
         };
@@ -272,6 +273,7 @@ mod tests {
             lto_bitcode_only: false,
             is_std: false,
             tested: None,
+            only_linked: false,
             tested_otherwise: false,
             library_example: Vec::new(),
         };

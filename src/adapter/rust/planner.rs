@@ -371,6 +371,7 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
     }
 
     crate::adapter::rust::planner_roots::prune_plan_root_units(&mut units, opt, has_all_ws);
+    super::planner_roots::check_one_target(&units, opt)?;
     let selected: Vec<super::target_validation::SelectedPackage<'_>> = workspace_manifests
         .iter()
         .filter(|(name, _)| primary_roots.contains(name.as_str()))

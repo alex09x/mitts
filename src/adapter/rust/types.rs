@@ -113,6 +113,10 @@ pub struct PlannedCompilationUnit {
     /// and for examples and benchmarks compiled as tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tested: Option<Tested>,
+    /// In a plan of `mitts rustc`: needed by the selected target, which alone gets the extra
+    /// arguments.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_linked: bool,
     /// `mitts test` compiles the unit otherwise than `mitts build` (see `test_compile`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tested_otherwise: bool,
@@ -150,6 +154,7 @@ impl PlannedCompilationUnit {
     /// Whether the unit was asked for, not only needed by one that was.
     pub fn is_primary_target(&self) -> bool {
         self.is_primary
+            && !self.only_linked
             && (!self.for_host
                 || matches!(
                     self.kind.as_str(),
@@ -213,6 +218,8 @@ pub enum BuildProgressEvent {
     UnitFailed,
     CompilerMessage(String),
     Diagnostic(String),
+    /// What a compiler wrote to its stdout, which is where it goes.
+    CompilerStdout(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -251,6 +258,8 @@ pub struct RustBuildOptions {
     pub frozen: bool,
     pub example_targets: Vec<String>,
     pub target_triple: Option<String>,
+    /// `mitts rustc`: `extra_args` and `crate_types` are for the one target that is selected.
+    pub for_one_target: bool,
     pub crate_types: Vec<String>,
     pub quiet: bool,
     /// Ask rustc for JSON diagnostics and report them as Cargo-shaped records

@@ -315,13 +315,11 @@ pub(crate) fn execute_unit(
     drop(_implicit_job_guard);
     // Publish completed compiler output without waiting behind cache readers.
 
-    if !output.stdout.is_empty() {
-        ctx.compiler_messages
-            .lock()
-            .unwrap()
-            .push(output.stdout.clone());
-        if let Some(ref cb) = ctx.opt.progress {
-            cb.0(BuildProgressEvent::CompilerMessage(output.stdout.clone()));
+    // An answer that was asked for (`mitts rustc -- --print cfg`), not a message to repeat
+    // when the unit comes from the cache.
+    if let Some(ref cb) = ctx.opt.progress {
+        if !output.stdout.is_empty() {
+            cb.0(BuildProgressEvent::CompilerStdout(output.stdout.clone()));
         }
     }
     if !output.success {
