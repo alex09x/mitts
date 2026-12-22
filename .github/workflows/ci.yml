@@ -590,8 +590,17 @@ jobs:
           WINDOWS: ${{ needs.windows.result }}
         run: |
           set -euo pipefail
-          test "$CHANGES" = success && test "$AUTOMATION" = success && test "$ACTION" = success
-          # The suite jobs may be skipped only when the changes job said so.
-          for result in "$NATIVE" "$PROBE" "$WINDOWS"; do
-            test "$result" = success || { test "$CODE" = false && test "$result" = skipped; }
+          # Explicit `if`s: under `set -e` a failing command inside `a && b` does not stop the
+          # script, which once let a cancelled job through.
+          for job in CHANGES AUTOMATION ACTION NATIVE PROBE WINDOWS; do
+            result=${!job}
+            echo "$job: $result"
+            if [ "$result" = success ]; then continue; fi
+            # The suite jobs may be skipped only when the changes job said so.
+            case $job in
+              NATIVE|PROBE|WINDOWS)
+                if [ "$CODE" = false ] && [ "$result" = skipped ]; then continue; fi ;;
+            esac
+            echo "::error::$job is $result"
+            exit 1
           done

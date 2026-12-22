@@ -225,6 +225,34 @@ class PruneFingerprintTests(unittest.TestCase):
             again = self.prune(store, restored=first["key"])
             self.assertEqual(again, {"key": first["key"], "changed": "false"})
 
+class GateTests(unittest.TestCase):
+    """The one required check: it passes only when every job did, or was skipped on purpose."""
+
+    JOBS = ("CHANGES", "AUTOMATION", "ACTION", "NATIVE", "PROBE", "WINDOWS")
+
+    def gate(self, code="true", **results):
+        text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        start = text.index("run: |\n", text.index("- name: Require every check"))
+        script = textwrap.dedent(text[start + len("run: |\n"):])
+        env = {"PATH": os.environ["PATH"], "CODE": code}
+        env.update({job: results.get(job, "success") for job in self.JOBS})
+        # As GitHub runs a step: bash -e.
+        return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode
+
+    def test_any_job_that_did_not_succeed_closes_the_gate(self):
+        self.assertEqual(self.gate(), 0)
+        for job in self.JOBS:
+            for result in ("failure", "cancelled", "skipped"):
+                self.assertNotEqual(self.gate(**{job: result}), 0, f"{job} {result}")
+
+    def test_only_the_suite_may_be_skipped_and_only_without_code_changes(self):
+        suite = {job: "skipped" for job in ("NATIVE", "PROBE", "WINDOWS")}
+        self.assertEqual(self.gate(code="false", **suite), 0)
+        self.assertNotEqual(self.gate(code="", **suite), 0)
+        self.assertNotEqual(self.gate(code="false", NATIVE="cancelled"), 0)
+        self.assertNotEqual(self.gate(code="false", ACTION="skipped"), 0)
+
+
 def policy_script():
     """The bash body of the save action's policy step."""
     text = SAVE.read_text()
