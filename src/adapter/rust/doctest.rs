@@ -74,7 +74,11 @@ pub fn plan_doctests(opt: &RustBuildOptions, plan: &BuildPlan) -> Result<Vec<Doc
     let mut seen = HashSet::new();
     // A proc-macro library is built for the host only; Cargo runs its doctests too
     // (tracing-attributes, tokio-macros). One run per package.
-    for lib in explanation.units.iter().filter(|u| {
+    let mut libraries: Vec<_> = explanation.units.iter().collect();
+    // Packages by name, as Cargo runs them.
+    libraries
+        .sort_by(|a, b| (&a.package_name, &a.package_id).cmp(&(&b.package_name, &b.package_id)));
+    for lib in libraries.into_iter().filter(|u| {
         u.is_primary
             && ((!u.for_host && super::planner_units::is_library_kind(&u.kind))
                 || u.kind == "proc-macro")
