@@ -102,7 +102,7 @@ pub fn handle_coverage(args: &CoverageArgs) -> i32 {
         cargo: false,
         extra_args,
         verbose: args.verbose,
-        progress: None,
+        progress: Some(super::build_progress::compiler_output_only()),
         start_dir: None,
         test_targets: args.test.clone(),
         all_tests: args.tests || args.all_targets,
@@ -177,11 +177,8 @@ pub fn handle_coverage(args: &CoverageArgs) -> i32 {
     // The build keeps the target held for the test executables until this returns.
     let _tests_run = crate::adapter::rust::target_versions::TestRun::of(&plan.target_directory);
 
+    // The build has shown what failed.
     if !result.success {
-        eprintln!(
-            "mitts coverage error: compilation failed:\n{}",
-            result.stderr
-        );
         return result.exit_code;
     }
 

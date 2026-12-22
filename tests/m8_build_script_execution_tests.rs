@@ -83,7 +83,11 @@ fn test_m8_build_script_runtime_error() {
     let res = execute_build_script(&unit, &staging_dir, false, &[], None, &[], None);
     assert!(res.is_err(), "Panicking build.rs must fail execution");
     let err_msg = res.unwrap_err().to_string();
-    assert!(err_msg.contains("build.rs failed"));
+    assert!(
+        err_msg.starts_with("failed to run custom build command for `test-bs v0.1.0")
+            && err_msg.contains("intentional build script runtime failure"),
+        "{err_msg}"
+    );
 }
 
 #[test]

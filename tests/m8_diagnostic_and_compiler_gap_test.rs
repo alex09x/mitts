@@ -14,55 +14,11 @@ use mitts::adapter::rust::inputs::{
 };
 use mitts::adapter::rust::types::PlannedCompilationUnit;
 use mitts::adapter::BuildMode;
-use mitts::cli::diagnostic::render_compiler_diagnostics;
 use std::fs;
 use std::sync::Mutex;
 use tempfile::TempDir;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-#[test]
-fn test_m8_render_compiler_diagnostics_with_source_span_and_metadata() {
-    let temp = TempDir::new().unwrap();
-    let src_dir = temp.path().join("src");
-    fs::create_dir_all(&src_dir).unwrap();
-
-    let lib_rs = src_dir.join("lib.rs");
-    fs::write(
-        &lib_rs,
-        b"pub fn calculate() {\n    let val = 42;\n    println!(\"{}\", val);\n}\n",
-    )
-    .unwrap();
-
-    // 1. Structured compiler output with real file location, command, and cwd
-    let structured_stderr = format!(
-        r#"rustc failed for unit 'demo_calc@1.2.3::lib:demo_calc' (exit code 1):
-  command: "rustc" "--crate-name" "demo_calc"
-  cwd: {}
-error[E0425]: cannot find value `xyz` in this scope
- --> src/lib.rs:2:5
-  |
-2 |     let val = 42;
-  |     ^^^
-  = help: a local variable with a similar name exists
-"#,
-        temp.path().display()
-    );
-
-    // Renders with verbose: true to test printing command and cwd
-    render_compiler_diagnostics(&structured_stderr, true);
-
-    // 2. Unit failure section with no rustc error patterns (fallback diagnostic)
-    let fallback_stderr = format!(
-        r#"rustc failed for unit 'empty_crate@0.1.0::lib:empty_crate' (exit code 101):
-  command: "rustc" "--crate-name" "empty_crate"
-  cwd: {}
-fatal runtime abort in rustc
-"#,
-        temp.path().display()
-    );
-    render_compiler_diagnostics(&fallback_stderr, false);
-}
 
 #[test]
 fn test_m8_inputs_unit_hashing_and_bare_config() {

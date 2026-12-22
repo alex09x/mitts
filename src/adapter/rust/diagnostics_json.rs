@@ -48,13 +48,23 @@ fn is_diagnostic(value: &Value) -> bool {
             && value.get("spans").is_some())
 }
 
+fn is_closing_line(message: &Value) -> bool {
+    is_diagnostic(message)
+        && message["message"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("aborting due to "))
+}
+
 /// Wraps every diagnostic line of `output` in a `compiler-message` record for `unit`. Other
-/// lines are kept as they are. The result has one line per record or passed-through line.
+/// lines are kept as they are. rustc's closing `aborting due to ...` is no diagnostic of the
+/// code: like Cargo, the build says it on stderr with the name of the crate. The result has
+/// one line per record or passed-through line.
 pub fn wrap(unit: &PlannedCompilationUnit, output: &str) -> String {
     let target = target_json(unit);
     let mut lines = String::new();
     for line in output.lines().filter(|line| !line.trim().is_empty()) {
         match serde_json::from_str::<Value>(line) {
+            Ok(message) if is_closing_line(&message) => continue,
             Ok(message) if is_diagnostic(&message) => {
                 // Written by hand so `reason` comes first, in Cargo's key order; a map would
                 // sort the keys alphabetically.
@@ -126,6 +136,14 @@ mod tests {
         assert_eq!(lines[0], "wrapper says hi");
         assert!(lines[1].starts_with("{\"reason\":\"compiler-message\""));
         assert_eq!(lines[2], "{\"not\":\"a diagnostic\"}");
+    }
+
+    #[test]
+    fn rustcs_closing_line_is_no_record() {
+        let closing = r#"{"$message_type":"diagnostic","message":"aborting due to 1 previous error","code":null,"level":"error","spans":[],"children":[],"rendered":"error: aborting due to 1 previous error\n\n"}"#;
+        let wrapped = wrap(&unit(), &format!("{DIAGNOSTIC}\n{closing}\n"));
+        assert_eq!(wrapped.lines().count(), 1, "{wrapped}");
+        assert!(wrapped.contains("mismatched types"), "{wrapped}");
     }
 
     #[test]

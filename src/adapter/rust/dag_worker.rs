@@ -199,6 +199,7 @@ pub(crate) fn run_worker_loop(shared: &WorkerShared<'_>, ctx: &ExecutionContext<
             }
             Ok(Err(err)) => {
                 guard.resolved = true;
+                super::unit_output::publish_error(ctx, &unit, &err);
                 shared.failed_units.lock().unwrap().push(unit_id.clone());
                 if let Some(ref cb) = ctx.opt.progress {
                     cb.0(BuildProgressEvent::UnitFailed);
@@ -223,10 +224,9 @@ pub(crate) fn run_worker_loop(shared: &WorkerShared<'_>, ctx: &ExecutionContext<
                 } else {
                     "Unknown worker thread panic".to_string()
                 };
-                shared.work_queue.mark_failed(format!(
-                    "Worker thread panicked on unit {}: {}",
-                    unit_id, msg
-                ));
+                let text = format!("Worker thread panicked on unit {unit_id}: {msg}");
+                super::unit_output::show_error(ctx.opt, format!("error: {text}\n"));
+                shared.work_queue.mark_failed(text);
                 break;
             }
         }

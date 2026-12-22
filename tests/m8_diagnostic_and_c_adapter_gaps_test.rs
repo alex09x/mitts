@@ -10,39 +10,8 @@
 
 use mitts::adapter::c::{CAdapter, CBuildOptions};
 use mitts::adapter::rust::inputs::{append_unit_dep_info_inputs, hash_package_base_inputs};
-use mitts::cli::diagnostic::render_compiler_diagnostics;
 use std::fs;
 use tempfile::TempDir;
-
-#[test]
-fn test_m8_diagnostic_fallback_and_windows_paths() {
-    // 1. Diagnostics fallback when no structured error is present
-    let raw_stderr = "catastrophic linker error: symbol not found";
-    render_compiler_diagnostics(raw_stderr, false);
-    render_compiler_diagnostics(raw_stderr, true);
-
-    // 2. Diagnostics with Windows drive letter and help line
-    let win_stderr = r#"
-error[E0308]: mismatched types
-  --> C:\Users\user\project\src\main.rs:42:15
-   |
-42 |     let x: u32 = "hello";
-   |                  ^^^^^^^ expected `u32`, found `&str`
-   = help: try using .parse()
-"#;
-    render_compiler_diagnostics(win_stderr, false);
-    render_compiler_diagnostics(win_stderr, true);
-
-    // 3. Diagnostics with command and cwd markers
-    let marked_stderr = r#"
---- failure in 'my_pkg@0.1.0::bin:my_bin'
-command: rustc src/main.rs
-cwd: /tmp/proj
-error[E0425]: cannot find value `foo` in this scope
-  --> src/main.rs:10:5
-"#;
-    render_compiler_diagnostics(marked_stderr, false);
-}
 
 #[test]
 fn test_m8_c_adapter_manifest_resolution_and_cache_hit() {

@@ -348,7 +348,7 @@ pub(super) fn restore(
         );
 
         for msg in [&entry.stdout, &entry.stderr] {
-            super::unit_output::publish(ctx, unit, msg, None);
+            super::unit_output::publish(ctx, unit, msg);
         }
 
         let kind = if is_bin {

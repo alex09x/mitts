@@ -12,33 +12,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[test]
-fn test_progress_callback_all_events() {
-    // 1. None (verbose/text mode)
-    let cb_none = create_progress_callback(None);
-    cb_none.0(BuildProgressEvent::InitTotal {
-        total: 5,
-        cached: 2,
-    });
-    cb_none.0(BuildProgressEvent::Compiling("my_crate".to_string()));
-    cb_none.0(BuildProgressEvent::UnitFinished);
-    cb_none.0(BuildProgressEvent::CompilerMessage("msg".to_string()));
-    cb_none.0(BuildProgressEvent::Diagnostic("diag".to_string()));
-
-    // 2. Some (progress bar mode)
-    let pb = Ui::create_build_progress("dev");
-    let cb_some = create_progress_callback(Some(pb.clone()));
-    cb_some.0(BuildProgressEvent::InitTotal {
-        total: 5,
-        cached: 2,
-    });
-    cb_some.0(BuildProgressEvent::Compiling("my_crate".to_string()));
-    cb_some.0(BuildProgressEvent::UnitFinished);
-    cb_some.0(BuildProgressEvent::CompilerMessage("msg".to_string()));
-    cb_some.0(BuildProgressEvent::Diagnostic("diag".to_string()));
-    pb.finish_and_clear();
-}
-
-#[test]
 fn test_render_build_result_branches() {
     let dummy_tc = ToolchainInfo {
         name: "rustc".to_string(),
@@ -75,10 +48,7 @@ fn test_render_build_result_branches() {
         stderr: String::new(),
         cached: true,
     };
-    assert_eq!(
-        render_build_result(&plan_fast, &res_fast, "dev", now, false),
-        0
-    );
+    assert_eq!(render_build_result(&plan_fast, &res_fast, "dev", now), 0);
 
     // 2. Cached non-fast-lock
     let res_cached = ActionResult {
@@ -89,10 +59,7 @@ fn test_render_build_result_branches() {
         stderr: String::new(),
         cached: true,
     };
-    assert_eq!(
-        render_build_result(&plan_fast, &res_cached, "dev", now, false),
-        0
-    );
+    assert_eq!(render_build_result(&plan_fast, &res_cached, "dev", now), 0);
 
     // 3. actions <= 3 executed
     let res_exec = ActionResult {
@@ -103,10 +70,7 @@ fn test_render_build_result_branches() {
         stderr: String::new(),
         cached: false,
     };
-    assert_eq!(
-        render_build_result(&plan_fast, &res_exec, "dev", now, false),
-        0
-    );
+    assert_eq!(render_build_result(&plan_fast, &res_exec, "dev", now), 0);
 
     // 4. actions > 3 executed with root bin
     let plan_many = BuildPlan {
@@ -121,10 +85,7 @@ fn test_render_build_result_branches() {
         unit_cfgs: Default::default(),
         ..Default::default()
     };
-    assert_eq!(
-        render_build_result(&plan_many, &res_exec, "dev", now, false),
-        0
-    );
+    assert_eq!(render_build_result(&plan_many, &res_exec, "dev", now), 0);
 
     // 5. actions > 3 without root bin
     let plan_libs = BuildPlan {
@@ -139,10 +100,7 @@ fn test_render_build_result_branches() {
         unit_cfgs: Default::default(),
         ..Default::default()
     };
-    assert_eq!(
-        render_build_result(&plan_libs, &res_exec, "dev", now, false),
-        0
-    );
+    assert_eq!(render_build_result(&plan_libs, &res_exec, "dev", now), 0);
 
     // 6. failure
     let res_fail = ActionResult {
@@ -153,8 +111,5 @@ fn test_render_build_result_branches() {
         stderr: "error: test failure\n".to_string(),
         cached: false,
     };
-    assert_eq!(
-        render_build_result(&plan_fast, &res_fail, "dev", now, true),
-        101
-    );
+    assert_eq!(render_build_result(&plan_fast, &res_fail, "dev", now), 101);
 }

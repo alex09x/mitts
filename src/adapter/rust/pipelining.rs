@@ -155,6 +155,7 @@ pub fn parse_rustc_rendered_diagnostic(line: &str) -> Option<String> {
 pub struct PipelinedRustcResult {
     pub success: bool,
     pub exit_code: i32,
+    pub status: std::process::ExitStatus,
     pub stdout: String,
     pub stderr: String,
     pub primary_output: Option<PathBuf>,
@@ -248,6 +249,7 @@ where
     Ok(PipelinedRustcResult {
         success,
         exit_code,
+        status,
         stdout: stdout_str,
         stderr: collected_stderr,
         primary_output,

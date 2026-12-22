@@ -9,7 +9,6 @@
  */
 
 use mitts::adapter::rust::sparse_index::SparseIndexClient;
-use mitts::cli::diagnostic::render_compiler_diagnostics;
 use mitts::cli::handlers::{handle_clean, handle_explain, handle_gc};
 use mitts::cli::{CleanArgs, ExplainArgs, GcArgs};
 use mitts::core::ContentAddressedStore;
@@ -121,33 +120,4 @@ fn test_m8_handlers_clean_cache_and_gc_options() {
         };
         assert_eq!(handle_explain(&explain_args), 0);
     }
-}
-
-#[test]
-fn test_m8_render_compiler_diagnostics_coverage() {
-    // 1. Empty stderr does nothing
-    render_compiler_diagnostics("", false);
-    render_compiler_diagnostics("   \n\t", true);
-
-    // 2. Stderr without marker renders fallback miette diagnostic
-    render_compiler_diagnostics("generic build error without marker", false);
-
-    // 3. Stderr with marker, commands, and verbose = true
-    let sample_err = r#"
-rustc failed for unit 'demo@0.1.0::bin:demo' (exit code 1):
-  command: rustc --crate-name demo src/main.rs
-  cwd: /path/to/demo
-error[E0425]: cannot find value `x` in this scope
- --> src/main.rs:10:5
-  |
-10 |     x + 1
-  |     ^ not found in this scope
-
-error: aborting due to 1 previous error
-"#;
-    render_compiler_diagnostics(sample_err, true);
-
-    // 4. Stderr with empty error body
-    let empty_body_err = "rustc failed for unit 'empty@0.1.0::lib:empty' (exit code 1):\n";
-    render_compiler_diagnostics(empty_body_err, false);
 }

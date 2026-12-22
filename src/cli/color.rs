@@ -11,7 +11,7 @@
 //! Mitts writes its own ANSI styling (banners, stage trees, rendered diagnostics); the CLI
 //! modules print through `anstream`, which strips it according to one global choice.
 //! `auto` keeps colors only on a terminal and honours `NO_COLOR` / `CLICOLOR_FORCE`.
-//! rustc itself always runs with `--color=never`: Mitts renders its diagnostics.
+//! rustc itself always runs with `--color=never`; its colors are added on display (`highlight`).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum ColorWhen {

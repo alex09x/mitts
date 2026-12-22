@@ -9,10 +9,17 @@
  */
 
 //! How the compiler output of one unit reaches the user: freshly compiled, replayed from the
-//! action cache, or produced by Clippy for a build script.
+//! action cache, or produced by Clippy for a build script. Every failure is shown from here,
+//! once, the way Cargo words it; commands add nothing to it.
 
+mod failed;
+
+use super::compiler_resolve::RustcOutput;
 use super::dag_cache::ExecutionContext;
-use super::types::{BuildProgressEvent, DiagnosticFormat, PlannedCompilationUnit};
+use super::diagnostic_dedupe::first_time;
+use super::types::{
+    BuildProgressEvent, DiagnosticFormat, PlannedCompilationUnit, RustBuildOptions,
+};
 
 /// The text shown for `raw`. Human and short modes show each diagnostic once per build, like
 /// Cargo; JSON modes wrap every diagnostic in a record for `unit` and keep the output order.
@@ -63,38 +70,152 @@ fn take_future_incompat(unit: &PlannedCompilationUnit, raw: &str, fmt: Diagnosti
     out
 }
 
-/// Records `raw` as compiler output of `unit` and reports it to the progress callback.
-/// `failed_command` is the command line of a failed unit; with `-v`, as Cargo shows the
-/// process that failed, it prefixes human text. Left out by default (Cargo prints only
-/// rustc's diagnostics then) and in JSON and short modes.
-pub fn publish(
-    ctx: &ExecutionContext,
-    unit: &PlannedCompilationUnit,
-    raw: &str,
-    failed_command: Option<&str>,
-) {
-    if raw.is_empty() {
-        return;
+/// Why a unit failed, in words ready for the user.
+#[derive(Debug, thiserror::Error)]
+#[error("{text}")]
+pub struct UnitFailure {
+    text: String,
+    /// The user has seen what the compiler said: nothing is left to show.
+    shown: bool,
+}
+
+impl UnitFailure {
+    /// A failure the user has not seen yet; `text` is what they get to read.
+    pub fn new(text: String) -> Self {
+        Self { text, shown: false }
     }
-    let raw = &take_future_incompat(unit, raw, ctx.opt.effective_diagnostic_format());
-    if raw.is_empty() {
-        return;
+
+    /// A failure whose compiler output [`publish_failed`] has shown.
+    pub fn shown(text: String) -> Self {
+        Self { text, shown: true }
     }
-    let shown = shown_text(ctx, unit, raw);
+}
+
+/// Records `raw` as compiler output of `unit`, which compiled or came from the cache, and
+/// shows it.
+pub fn publish(ctx: &ExecutionContext, unit: &PlannedCompilationUnit, raw: &str) {
+    let raw = take_future_incompat(unit, raw, ctx.opt.effective_diagnostic_format());
+    let shown = shown_text(ctx, unit, &raw);
     if shown.is_empty() {
         return;
     }
     ctx.compiler_messages.lock().unwrap().push(shown.clone());
-    if let Some(ref callback) = ctx.opt.progress {
-        let fmt = ctx.opt.effective_diagnostic_format();
-        let message = match failed_command {
-            Some(command)
-                if fmt == DiagnosticFormat::Human && crate::core::verbosity::level() >= 1 =>
-            {
-                format!("Command: {command}\n{shown}")
-            }
-            _ => shown,
-        };
-        callback.0(BuildProgressEvent::CompilerMessage(message));
+    show(ctx.opt, shown);
+}
+
+/// Shows what a compiler that failed on `unit` said, and that the unit did not compile.
+pub fn publish_failed(ctx: &ExecutionContext, unit: &PlannedCompilationUnit, output: &RustcOutput) {
+    let fmt = ctx.opt.effective_diagnostic_format();
+    let raw = take_future_incompat(unit, &output.stderr, fmt);
+    let (mut text, counts) = if fmt.is_json() {
+        (shown_text(ctx, unit, &raw), failed::json_counts(&raw))
+    } else {
+        let parts = failed::split(&raw);
+        let mut text = shown_text(ctx, unit, parts.diagnostics);
+        // `For more information about this error, ...`: once for all the crates that have it.
+        if !parts.notes.is_empty() && first_time(parts.notes) {
+            text.push_str(parts.notes);
+        }
+        (text, parts.counts.map(str::to_string))
+    };
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
     }
+    // As Cargo: an ordinary exit code says nothing the diagnostics have not. A compiler the
+    // system killed for want of memory has said nothing at all.
+    let ordinary = matches!(output.status.code(), Some(0..=127));
+    let cause = (!ordinary || crate::core::verbosity::level() >= 1).then(|| {
+        format!(
+            "process didn't exit successfully: `{}` ({})",
+            output.command_line,
+            exit_text(output.status)
+        )
+    });
+    let closing = failed::closing_line(unit, counts.as_deref(), cause.as_deref());
+    if first_time(&closing) {
+        text.push_str(&closing);
+    }
+    show(ctx.opt, text);
+}
+
+/// Shows why `unit` failed unless a compiler has said it already: a build script that ended
+/// with an error, a full disk.
+pub fn publish_error(ctx: &ExecutionContext, unit: &PlannedCompilationUnit, error: &anyhow::Error) {
+    let text = match error.downcast_ref::<UnitFailure>() {
+        Some(failure) if failure.shown => return,
+        Some(failure) => format!("error: {}\n", failure.text),
+        None => failed::closing_line(unit, None, Some(&format!("{error:#}"))),
+    };
+    show_error(ctx.opt, text);
+}
+
+/// Shows an error of the build itself. Every unit of a package fails with its build script:
+/// the same text is shown once.
+pub fn show_error(opt: &RustBuildOptions, text: String) {
+    if first_time(&text) {
+        show(opt, text);
+    }
+}
+
+fn show(opt: &RustBuildOptions, text: String) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(ref callback) = opt.progress {
+        callback.0(BuildProgressEvent::CompilerMessage(text));
+    }
+}
+
+/// How a process ended: `exit status: 3`, `signal: 9 (SIGKILL)`, a Windows status by name.
+pub fn exit_text(status: std::process::ExitStatus) -> String {
+    super::runtime_library_path::abnormal_exit(status.code()).unwrap_or_else(|| status.to_string())
+}
+
+/// `failed to run custom build command for ...`, with what the script printed, as Cargo
+/// shows it (its `cargo:warning=` lines, on stdout, included).
+pub fn build_script_failure(
+    unit: &PlannedCompilationUnit,
+    build_rs: &std::path::Path,
+    output: &std::process::Output,
+) -> UnitFailure {
+    let package_dir = unit
+        .manifest_path
+        .parent()
+        .unwrap_or(std::path::Path::new(""));
+    let mut cause = format!(
+        "process didn't exit successfully: `{}` ({})",
+        build_rs
+            .strip_prefix(package_dir)
+            .unwrap_or(build_rs)
+            .display(),
+        exit_text(output.status)
+    );
+    for (name, stream) in [("stdout", &output.stdout), ("stderr", &output.stderr)] {
+        let printed = String::from_utf8_lossy(stream);
+        if !printed.trim().is_empty() {
+            cause.push_str(&format!("\n--- {name}\n{}", printed.trim_end()));
+        }
+    }
+    let place = if from_registry_or_git(unit) {
+        String::new()
+    } else {
+        format!(" ({})", package_dir.display())
+    };
+    UnitFailure::new(format!(
+        "failed to run custom build command for `{} v{}{place}`{}",
+        unit.package_name,
+        unit.version,
+        failed::caused_by(&cause)
+    ))
+}
+
+/// Whether the unit's package was downloaded: its warnings and its place on this disk are no
+/// news to the user.
+pub fn from_registry_or_git(unit: &PlannedCompilationUnit) -> bool {
+    !unit.is_workspace
+        && super::features::parse_package_id_source(&unit.package_id).is_some_and(|source| {
+            ["registry+", "sparse+", "git+"]
+                .iter()
+                .any(|kind| source.starts_with(kind))
+        })
 }

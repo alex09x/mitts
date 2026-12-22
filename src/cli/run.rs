@@ -9,7 +9,7 @@
  */
 
 use crate::adapter::rust::manifest::CargoToml;
-use crate::adapter::{BuildProgressCallback, BuildProgressEvent, RustAdapter, RustBuildOptions};
+use crate::adapter::{RustAdapter, RustBuildOptions};
 use crate::cli::build::to_rust_options;
 use crate::cli::terminal::TerminalGuard;
 use crate::cli::ui::Ui;
@@ -282,45 +282,11 @@ pub fn handle_run(args: &RunArgs) -> i32 {
     } else if msg_fmt.is_short() {
         opt.progress = Some(crate::cli::message_format::short_progress());
     } else {
-        let progress_clone = progress.clone();
-        opt.progress = Some(BuildProgressCallback(std::sync::Arc::new(
-            move |event| match event {
-                BuildProgressEvent::InitTotal { total, cached } => {
-                    Ui::set_build_progress_total(&progress_clone, total, cached);
-                    progress_clone.set_message("Compiling...".to_string());
-                }
-                BuildProgressEvent::Compiling(crate_name) => {
-                    progress_clone.set_message(format!("• {}", crate_name));
-                }
-                BuildProgressEvent::Running(message) => progress_clone.set_message(message),
-                BuildProgressEvent::UnitFinished => {
-                    if progress_clone.position() >= progress_clone.length().unwrap_or(0) {
-                        progress_clone.set_length(progress_clone.position() + 1);
-                    }
-                    progress_clone.inc(1);
-                    crate::cli::term_progress::set(
-                        progress_clone.position(),
-                        progress_clone.length(),
-                    );
-                }
-                BuildProgressEvent::UnitFailed => crate::cli::term_progress::fail(),
-                BuildProgressEvent::CompilerMessage(rendered) => {
-                    if quiet {
-                        eprintln!("{rendered}");
-                    } else {
-                        progress_clone.println(rendered);
-                    }
-                }
-                BuildProgressEvent::Diagnostic(line) => {
-                    // A hidden bar (stderr is not a terminal) would drop the line.
-                    if quiet || progress_clone.is_hidden() {
-                        eprintln!("{line}");
-                    } else {
-                        progress_clone.println(line);
-                    }
-                }
-            },
-        )));
+        opt.progress = Some(super::build_progress::callback(
+            Some(progress.clone()),
+            "Compiling...",
+            "mitts::compile",
+        ));
     }
 
     let _cache_lease = crate::core::gc::CacheLease::acquire(opt.cache_dir.as_deref());
@@ -333,12 +299,8 @@ pub fn handle_run(args: &RunArgs) -> i32 {
             if msg_fmt.is_json() {
                 crate::cli::message_format::emit_build_finished(result.success);
             }
+            // The build has shown what failed.
             if !result.success {
-                if msg_fmt == crate::cli::message_format::MessageFormat::Human
-                    && !result.stderr.is_empty()
-                {
-                    eprintln!("{}", result.stderr);
-                }
                 return result.exit_code;
             }
 

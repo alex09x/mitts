@@ -8,14 +8,12 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use crate::adapter::{
-    BuildMode, BuildProgressCallback, BuildProgressEvent, RustAdapter, RustBuildOptions,
-};
-use crate::cli::diagnostic::render_compiler_diagnostics;
+use crate::adapter::{BuildMode, RustAdapter, RustBuildOptions};
+use crate::cli::build_progress;
 use crate::cli::message_format::{self, MessageFormat};
 use crate::cli::terminal::TerminalGuard;
 use crate::cli::ui::Ui;
-use anstream::{eprint, eprintln, println};
+use anstream::eprintln;
 use clap::Args;
 use std::path::PathBuf;
 
@@ -248,78 +246,9 @@ pub fn handle_check(args: &CheckArgs) -> i32 {
     };
 
     opt.progress = Some(if args.quiet {
-        crate::cli::build::create_quiet_progress_callback()
+        build_progress::compiler_output_only()
     } else {
-        let progress_clone = progress.clone();
-        BuildProgressCallback(std::sync::Arc::new(move |event| match event {
-            BuildProgressEvent::InitTotal { total, cached } => {
-                if let Some(ref pb) = progress_clone {
-                    Ui::set_build_progress_total(pb, total, cached);
-                    pb.set_message("Checking...".to_string());
-                } else {
-                    println!(
-                        "[mitts::dag] Initialized DAG: {} units ({} pre-cached)",
-                        total, cached
-                    );
-                }
-            }
-            BuildProgressEvent::Compiling(crate_name) => {
-                if let Some(ref pb) = progress_clone {
-                    pb.set_message(format!("• {}", crate_name));
-                } else {
-                    println!("[mitts::check] • {}", crate_name);
-                }
-            }
-            BuildProgressEvent::Running(message) => {
-                if let Some(ref pb) = progress_clone {
-                    pb.set_message(message);
-                }
-            }
-            BuildProgressEvent::UnitFinished => {
-                if let Some(ref pb) = progress_clone {
-                    if pb.position() >= pb.length().unwrap_or(0) {
-                        pb.set_length(pb.position() + 1);
-                    }
-                    pb.inc(1);
-                    crate::cli::term_progress::set(pb.position(), pb.length());
-                }
-            }
-            BuildProgressEvent::UnitFailed => crate::cli::term_progress::fail(),
-            BuildProgressEvent::CompilerMessage(rendered) => {
-                if let Some(ref pb) = progress_clone {
-                    if pb.is_hidden() {
-                        if rendered.ends_with('\n') {
-                            eprint!("{}", rendered);
-                        } else {
-                            eprintln!("{}", rendered);
-                        }
-                    } else {
-                        pb.println(rendered);
-                    }
-                } else if rendered.ends_with('\n') {
-                    eprint!("{}", rendered);
-                } else {
-                    eprintln!("{}", rendered);
-                }
-            }
-            BuildProgressEvent::Diagnostic(line) => {
-                if let Some(ref pb) = progress_clone {
-                    if pb.is_hidden() {
-                        if line.ends_with('\n') {
-                            eprint!("{}", line);
-                        } else {
-                            eprintln!("{}", line);
-                        }
-                    } else {
-                        pb.println(line);
-                    }
-                } else if line.ends_with('\n') {
-                    eprint!("{}", line);
-                } else {
-                    eprintln!("{}", line);
-                }
-            }
-        }))
+        build_progress::callback(progress.clone(), "Checking...", "mitts::check")
     });
 
     let build_res = RustAdapter::build(&opt);
@@ -339,13 +268,6 @@ pub fn handle_check(args: &CheckArgs) -> i32 {
         Ok((plan, result)) => {
             let dur = format!("{:.2}s", start.elapsed().as_secs_f64());
             if result.success {
-                if opt.progress.is_none() && !result.stderr.is_empty() {
-                    if result.stderr.ends_with('\n') {
-                        eprint!("{}", result.stderr);
-                    } else {
-                        eprintln!("{}", result.stderr);
-                    }
-                }
                 if args.quiet {
                     return 0;
                 }
@@ -379,24 +301,8 @@ pub fn handle_check(args: &CheckArgs) -> i32 {
                     crate::cli::build_summary::print();
                     Ui::finish(profile, &dur, &format!("{outcome}, 0 errors"));
                 }
-            } else {
-                // The progress callback already streamed the compiler's output; printing
-                // it again here doubled every diagnostic on a failed check.
-                if opt.progress.is_none() && !result.stderr.is_empty() {
-                    if result.stderr.ends_with('\n') {
-                        eprint!("{}", result.stderr);
-                    } else {
-                        eprintln!("{}", result.stderr);
-                    }
-                }
-                if !args.quiet {
-                    Ui::stage_start("❌", &format!("Check failed [{}]", profile));
-                }
-                render_compiler_diagnostics(&result.stderr, is_verbose);
-                if !args.quiet {
-                    Ui::finish_failed(profile, &dur, "type check errors");
-                }
             }
+            // On failure the build has shown what is wrong.
             result.exit_code
         }
         Err(err) => {

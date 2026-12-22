@@ -11,7 +11,6 @@
 use mitts::adapter::rust::resolver::select_best_version;
 use mitts::adapter::rust::sparse_index::SparseIndexEntry;
 use mitts::adapter::rust::{RustAdapter, RustBuildOptions};
-use mitts::cli::diagnostic::render_compiler_diagnostics;
 use mitts::core::action_cache::{ActionCache, ActionCacheEntry, CachedOutput};
 use mitts::core::build_logger::BuildLogger;
 use mitts::core::cas::ContentAddressedStore;
@@ -33,24 +32,6 @@ fn test_m8_toolchain_caching_and_repeated_calls() {
     assert_eq!(info1.name, info2.name);
     assert_eq!(info1.version, info2.version);
     assert_eq!(info1.target_triple, info2.target_triple);
-}
-
-#[test]
-fn test_m8_compiler_diagnostics_unstructured_and_windows_paths() {
-    // 1. Unstructured raw stderr without miette spans
-    render_compiler_diagnostics(
-        "fatal: unexpected compiler panic without structured spans",
-        false,
-    );
-    render_compiler_diagnostics(
-        "fatal: unexpected compiler panic without structured spans",
-        true,
-    );
-
-    // 2. Windows drive letter formatted paths in compiler error spans
-    let text = "error[E0308]: mismatched types\n --> C:\\projects\\mitts\\src\\main.rs:42:10\n = help: consider borrowing here";
-    render_compiler_diagnostics(text, false);
-    render_compiler_diagnostics(text, true);
 }
 
 #[test]

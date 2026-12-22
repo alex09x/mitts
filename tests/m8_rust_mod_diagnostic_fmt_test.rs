@@ -8,57 +8,10 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use miette::{Diagnostic, NamedSource, SourceSpan};
 use mitts::adapter::{RustAdapter, RustBuildOptions};
-use mitts::cli::diagnostic::{render_compiler_diagnostics, CompilerDiagnostic};
 use mitts::cli::fmt::{handle_fmt, FmtArgs};
 use std::fs;
 use std::path::PathBuf;
-
-#[test]
-fn test_m8_compiler_diagnostic_miette_methods_and_render() {
-    let diag = CompilerDiagnostic {
-        header: "Test error header".to_string(),
-        code: Some("mitts::test::err".to_string()),
-        src: Some(NamedSource::new("src/main.rs", "fn main() {}".to_string())),
-        span: Some(SourceSpan::from(0..5)),
-        label: Some("main fn".to_string()),
-        help: Some("Consider checking syntax".to_string()),
-    };
-
-    assert_eq!(diag.code().unwrap().to_string(), "mitts::test::err");
-    assert_eq!(diag.severity(), Some(miette::Severity::Error));
-    assert_eq!(diag.help().unwrap().to_string(), "Consider checking syntax");
-    assert!(diag.source_code().is_some());
-    assert!(diag.labels().is_some());
-
-    // Diagnostic without span/label
-    let diag_simple = CompilerDiagnostic {
-        header: "Simple error".to_string(),
-        code: None,
-        src: None,
-        span: None,
-        label: None,
-        help: None,
-    };
-    assert!(diag_simple.code().is_none());
-    assert!(diag_simple.help().is_none());
-    assert!(diag_simple.source_code().is_none());
-    assert!(diag_simple.labels().is_none());
-
-    // render_compiler_diagnostics with various inputs
-    render_compiler_diagnostics("", false);
-    render_compiler_diagnostics("simple raw stderr without unit", true);
-
-    let structured_stderr = r#"
-=== Compilation failure for demo_pkg@0.1.0 [bin:demo] ===
-Command: rustc src/main.rs
-Working Directory: /tmp
-error[E0425]: cannot find value `val` in this scope
- --> src/main.rs:12:5
-"#;
-    render_compiler_diagnostics(structured_stderr, true);
-}
 
 #[test]
 fn test_m8_rust_adapter_manifest_resolution_and_defaults() {

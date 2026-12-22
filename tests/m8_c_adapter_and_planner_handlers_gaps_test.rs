@@ -9,7 +9,6 @@
  */
 
 use mitts::adapter::c::{CAdapter, CBuildOptions};
-use mitts::cli::diagnostic::render_compiler_diagnostics;
 use mitts::cli::handlers::{handle_fetch, handle_gc};
 use mitts::cli::{FetchArgs, GcArgs};
 use std::fs;
@@ -64,18 +63,6 @@ fn test_m8_c_adapter_manifest_resolution_and_default_dirs() {
     let (plan, res) = build_res.unwrap();
     assert!(res.success);
     assert!(!plan.actions.is_empty());
-}
-
-#[test]
-fn test_m8_diagnostic_fallback_and_verbose_rendering() {
-    // 1. Non-standard error output without "error: " or standard rustc markers
-    // Exercises CompilerDiagnostic fallback in cli/diagnostic.rs
-    let non_standard_err = "fatal compiler bug encountered while compiling crate";
-    render_compiler_diagnostics(non_standard_err, false);
-
-    // 2. Structured error with command and cwd in verbose mode
-    let structured_err = "error[E0425]: cannot find value `x` in this scope\n --> src/main.rs:10:5\n  |\n10|     x\n  |     ^\n\n--- compilation command ---\nrustc --crate-name test src/main.rs\n--- working directory ---\n/path/to/project\n";
-    render_compiler_diagnostics(structured_err, true);
 }
 
 #[test]

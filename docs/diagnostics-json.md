@@ -17,6 +17,21 @@ Cargo's comma-separated JSON modifiers work as well (`json,json-diagnostic-short
 `--message-format=json` work. Conflicting combinations (`human,json`, `json,json-render-diagnostics`,
 `json-diagnostic-short,json-diagnostic-rendered-ansi`) or unknown values are rejected with exit code 2.
 
+## When a build fails
+
+Every command prints what the compiler said once, on stderr, and closes with one line per crate
+that failed, in Cargo's words:
+
+```text
+error: could not compile `demo` (lib) due to 2 previous errors; 1 warning emitted
+```
+
+A build script that ends with an error is shown with its output (`error: failed to run custom build
+command for ...`). The compiler's command and exit status follow under `Caused by:` with `-v`, and
+without it when the compiler was killed or crashed, since it has not said anything then.
+
+In the JSON formats the diagnostics are records on stdout and this line stays on stderr.
+
 ## Quiet mode (`-q` / `--quiet`)
 
 `mitts build`, `mitts check`, `mitts clippy`, `mitts test`, `mitts coverage` (`llvm-cov`), `mitts bench`,

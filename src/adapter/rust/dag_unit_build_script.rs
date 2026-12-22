@@ -18,6 +18,7 @@ use super::build_script::execute_build_script_with_key;
 use super::build_script_directives::BuildScriptDirectives;
 use super::dag_cache::ExecutionContext;
 use super::types::PlannedCompilationUnit;
+use super::unit_output::UnitFailure;
 use crate::adapter::rust::dag_unit_build_script::keys::register_directives_in_ctx;
 use anyhow::{bail, Result};
 use std::collections::HashMap;
@@ -262,29 +263,27 @@ pub(crate) fn run_build_script_if_needed<'a>(
                 !ctx.opt.no_cache,
                 ctx.jobserver.and_then(|j| j.auth()),
                 &build_dep_link_searches,
+                ctx.opt.effective_diagnostic_format(),
             ) {
                 Ok(d) => d,
                 Err(err) => {
                     let _ = fs::remove_dir_all(&staging_dir);
-                    let pkg_dir = unit
-                        .manifest_path
-                        .parent()
-                        .unwrap_or(std::path::Path::new("."));
                     // The may-write mark of this failed attempt goes; a failure to remove it
                     // is reported after the build failure, never instead of it.
                     let cleanup = script_cache_dir.as_ref().map_or(Ok(()), |(dir, _)| {
                         super::writable_out_dir::unmark_after_failure(dir, marked_now)
                     });
-                    let note = cleanup
-                        .err()
-                        .map(|e| format!("\n(also: {e:#})"))
-                        .unwrap_or_default();
-                    bail!(
-                        "rustc failed for unit '{}' (exit code 1):\n  command: rustc build.rs\n  cwd: {}\n{}{note}",
-                        unit.unit_id(),
-                        pkg_dir.display(),
-                        err
-                    );
+                    let text = match cleanup {
+                        Ok(()) => format!("{err:#}"),
+                        Err(error) => format!("{err:#}\n(also: {error:#})"),
+                    };
+                    if let Some(failed) = err.downcast_ref::<compile::ScriptNotCompiled>() {
+                        super::unit_output::publish_failed(ctx, &script_unit(unit), &failed.output);
+                        return Err(UnitFailure::shown(text).into());
+                    } else if err.is::<UnitFailure>() {
+                        return Err(UnitFailure::new(text).into());
+                    }
+                    bail!(text);
                 }
             };
             if let Some((dir, key)) = script_cache_dir.as_ref() {
@@ -322,7 +321,8 @@ pub(crate) fn run_build_script_if_needed<'a>(
                 .is_some()
         });
         if !already_linted {
-            if let Some(build_rs) = super::build_script::resolve_build_script_path(unit) {
+            let bs_unit = script_unit(unit);
+            if bs_unit.src_path.is_file() {
                 let _clippy_job = if retained_job.is_none() {
                     Some(super::dag_unit::acquire_unit_job_token(ctx)?)
                 } else {
@@ -332,11 +332,6 @@ pub(crate) fn run_build_script_if_needed<'a>(
                     Some(ref s) => (s.clone(), false),
                     None => (create_staging_dir(ctx.cas.root(), clean_crate)?, true),
                 };
-                let mut bs_unit = unit.clone();
-                bs_unit.kind = "custom-build".to_string();
-                bs_unit.target_name = "build_script_build".to_string();
-                bs_unit.src_path = build_rs;
-                bs_unit.for_host = true;
                 let bs_out = temp_stage.0.join("clippy_build_script");
                 let extra_compiler_args = ctx.opt.effective_compiler_args();
                 let active_bdeps = super::build_deps::active_dir();
@@ -362,27 +357,20 @@ pub(crate) fn run_build_script_if_needed<'a>(
                     let _ = fs::remove_dir_all(&temp_stage.0);
                 }
                 let out = out_res?;
-                if !out.stderr.is_empty() {
-                    let shown = super::unit_output::shown_text(ctx, unit, &out.stderr);
-                    let mut msgs = ctx.compiler_messages.lock().unwrap();
-                    if !msgs.contains(&shown) {
-                        msgs.push(shown.clone());
-                        if let Some(ref cb) = ctx.opt.progress {
-                            cb.0(super::types::BuildProgressEvent::CompilerMessage(shown));
-                        }
-                    }
-                }
                 if !out.success {
                     if let Some(ref s) = staging_dir_opt {
                         let _ = fs::remove_dir_all(s);
                     }
-                    bail!(
+                    super::unit_output::publish_failed(ctx, &bs_unit, &out);
+                    return Err(UnitFailure::shown(format!(
                         "clippy failed for build.rs of unit '{}' (exit code {}):\n{}",
                         unit.unit_id(),
                         out.exit_code,
                         out.stderr
-                    );
+                    ))
+                    .into());
                 }
+                super::unit_output::publish(ctx, &bs_unit, &out.stderr);
             }
         }
     }
@@ -405,16 +393,23 @@ pub(crate) fn run_build_script_if_needed<'a>(
     Ok((Some(directives), staging_dir_opt, retained_job, stage_guard))
 }
 
+/// The unit of `unit`'s build script, which Clippy lints and a compile error names.
+fn script_unit(unit: &PlannedCompilationUnit) -> PlannedCompilationUnit {
+    PlannedCompilationUnit {
+        kind: "custom-build".to_string(),
+        target_name: "build_script_build".to_string(),
+        src_path: super::build_script::resolve_build_script_path(unit).unwrap_or_default(),
+        for_host: true,
+        ..unit.clone()
+    }
+}
+
 /// A build script's `cargo:warning=` lines, as Cargo shows them: `warning: <pkg>@<version>:
 /// <text>`, after a run and after a cache hit alike, and only for local packages (Cargo
 /// hides the warnings of registry and git packages unless `-vv`, which prints the
 /// script's whole output).
 fn show_warnings(ctx: &ExecutionContext, unit: &PlannedCompilationUnit, warnings: &[String]) {
-    let from_registry_or_git = !unit.is_workspace
-        && super::features::parse_package_id_source(&unit.package_id).is_some_and(|s| {
-            s.starts_with("registry+") || s.starts_with("sparse+") || s.starts_with("git+")
-        });
-    if warnings.is_empty() || from_registry_or_git {
+    if warnings.is_empty() || super::unit_output::from_registry_or_git(unit) {
         return;
     }
     for text in warnings {
