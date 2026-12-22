@@ -26,12 +26,15 @@ fn stable_rlib_never_borrows_another_targets_store() {
     let cas = target.join("debug/.mitts-store/cas");
     let other = temp.path().join("other/target/debug/.mitts-store/cas");
     let unit = PlannedCompilationUnit::default();
-    let stage = stable_staging_dir(&cas, &target, &unit, "app", false).unwrap();
-    let _guard = StableStageRelease(stage.clone());
+    let stage = stable_staging_dir(&cas, &target, &unit, "app", false, BuildMode::Build).unwrap();
+    let guard = StableStageRelease(stage.clone());
     let dep = library(&other, "libapp.rlib", b"other");
     assert!(stable_rlib(&stage, &dep, 0).is_none());
+    // The unit's session has one user at a time, whichever store the stage is in.
+    drop(guard);
     let shared = temp.path().join("shared/cas");
-    let shared_stage = stable_staging_dir(&shared, &target, &unit, "app", false).unwrap();
+    let shared_stage =
+        stable_staging_dir(&shared, &target, &unit, "app", false, BuildMode::Build).unwrap();
     let _shared_guard = StableStageRelease(shared_stage.clone());
     let own = library(&cas, "libapp.rlib", b"local");
     assert!(stable_rlib(&shared_stage, &own, 0).is_none());
@@ -44,7 +47,7 @@ fn stable_rlib_survives_contention_and_replaces_abandoned_aliases() {
     let target = temp.path().join("target");
     let cas = target.join("debug/.mitts-store/cas");
     let unit = PlannedCompilationUnit::default();
-    let stage = || stable_staging_dir(&cas, &target, &unit, "app", false);
+    let stage = || stable_staging_dir(&cas, &target, &unit, "app", false, BuildMode::Build);
     let first = library(&cas, "libapp-first.rlib", b"one");
     let second = library(&cas, "libapp-second.rlib", b"two");
     let dir = stage().unwrap();

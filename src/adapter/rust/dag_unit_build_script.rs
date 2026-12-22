@@ -41,6 +41,7 @@ pub(crate) fn create_unit_staging_dir(
                 unit,
                 clean_crate,
                 ctx.opt.release,
+                ctx.opt.mode,
             )
         })
         .flatten();

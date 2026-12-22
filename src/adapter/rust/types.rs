@@ -127,6 +127,26 @@ impl PlannedCompilationUnit {
         }
     }
 
+    /// Whether the unit was asked for, not only needed by one that was.
+    pub fn is_primary_target(&self) -> bool {
+        self.is_primary
+            && (!self.for_host
+                || matches!(
+                    self.kind.as_str(),
+                    "proc-macro" | "custom-build" | "build-script"
+                ))
+    }
+
+    /// The mode the unit is keyed and compiled in: for `clippy`, rustc compiles a unit that is
+    /// only a dependency exactly as for `check`.
+    pub fn effective_mode(&self, mode: BuildMode) -> BuildMode {
+        if mode == BuildMode::Clippy && !self.is_primary_target() {
+            BuildMode::Check
+        } else {
+            mode
+        }
+    }
+
     /// Whether `unit_id` names a unit of the standard library built by `-Z build-std`.
     pub fn is_std_id(unit_id: &str) -> bool {
         unit_id

@@ -153,7 +153,7 @@ pub fn compute_unit_flags_with_ws(
         "proc-macro" | "custom-build" | "build-script"
     );
     let is_host = unit.for_host || is_host_kind;
-    let is_primary_target = unit.is_primary && (!unit.for_host || is_host_kind);
+    let is_primary_target = unit.is_primary_target();
     let mut u_flags = Vec::new();
     let mut i = 0;
     while i < effective_flags.len() {
@@ -231,11 +231,7 @@ pub fn compute_unit_flags_with_ws(
                 u_flags.push(format!("CARGO_MANIFEST_DIR={}", pkg_dir.display()));
             }
         }
-        let effective_mode = if mode == BuildMode::Clippy && !is_primary_target {
-            BuildMode::Check
-        } else {
-            mode
-        };
+        let effective_mode = unit.effective_mode(mode);
         u_flags.push(format!("MODE={:?}", effective_mode));
         if effective_mode == BuildMode::Clippy {
             u_flags.push(format!("CLIPPY_VERSION={}", get_clippy_driver_version()));
