@@ -355,6 +355,8 @@ fn prune_dir(dir: &Path, used: &BTreeSet<String>) -> u64 {
             || !heads.contains(head.as_str())
             || versioned_stem(&name).is_some_and(|stem| cargo_keys.contains(key(stem)))
             || cargo_objects.contains(head)
+            // rustc writes an object as a file: a directory with such a name is not ours.
+            || (head.ends_with(".rcgu") && !entry.file_type().is_ok_and(|t| t.is_file()))
         {
             continue;
         }

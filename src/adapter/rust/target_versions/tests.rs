@@ -106,9 +106,13 @@ fn objects_with_a_key_are_versions_by_their_compile_too() {
     ];
     let all: Vec<String> = old.iter().chain(&new).chain(&others).cloned().collect();
     files(&deps, &all);
+    let kept = deps.join(format!("app-{K1}.aaa.saved.rcgu.o"));
+    fs::create_dir(&kept).unwrap();
+    fs::write(kept.join("notes"), "x").unwrap();
 
     let used: BTreeSet<String> = new.iter().cloned().collect();
     assert!(prune_dir(&deps, &used) > 0);
+    assert!(kept.join("notes").exists(), "a directory is not an object");
     for name in &old {
         assert!(!deps.join(name).exists(), "{name}");
     }

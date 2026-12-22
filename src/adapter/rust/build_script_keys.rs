@@ -59,6 +59,7 @@ pub fn compute_build_script_key(
     // reads one of them is not reused.
     let script_text = String::from_utf8_lossy(&script_bytes);
     if [
+        "CARGO_CRATE_NAME",
         "CARGO_MANIFEST_PATH",
         "CARGO_PKG_LICENSE_FILE",
         "CARGO_PKG_README",
