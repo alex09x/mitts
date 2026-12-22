@@ -37,5 +37,5 @@ The platform tests check the console links on captured Mitts output (and none fo
 summaries, Mitts' own report frame or missing files), absolute paths, the run
 configuration's defaults and saved state, how the command line is split, the executable
 setting, and the menu's temporary configurations. With `MITTS_JB_E2E=1` the real
-`mitts check` output is linked to `src/main.rs:2:18`. CI runs them on Linux, macOS and
-Windows, and the Plugin Verifier on Linux (`.github/workflows/editors.yml`).
+`mitts check` output is linked to `src/main.rs:2:18`.
+CI does not run these tests: run them after changing the integration.
