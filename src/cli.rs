@@ -695,6 +695,7 @@ pub mod bench;
 pub mod build;
 pub mod build_flags;
 pub mod build_summary;
+pub mod cache_dir_arg;
 pub mod cargo_shim;
 pub mod check;
 pub mod clippy;

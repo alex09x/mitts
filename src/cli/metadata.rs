@@ -33,7 +33,7 @@ struct PackageEntry {
 
 pub fn handle_metadata(args: &MetadataArgs) -> i32 {
     match metadata_json(args) {
-        Ok(value) => match serde_json::to_string_pretty(&value) {
+        Ok(value) => match serde_json::to_string(&value) {
             Ok(output) => {
                 println!("{output}");
                 0

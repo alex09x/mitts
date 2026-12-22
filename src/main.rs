@@ -58,6 +58,7 @@ fn main() -> ExitCode {
             return ExitCode::from(101);
         }
     };
+    let args = mitts::cli::cache_dir_arg::apply(args);
     // `mitts --list`, like `cargo --list`: built-in commands, aliases, cargo-NAME tools; it
     // may follow other global flags (`mitts -v --list`), but not a subcommand.
     if mitts::cli::external::wants_list(&args) {
