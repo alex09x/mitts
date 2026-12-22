@@ -245,7 +245,28 @@ pub fn resolve_unit_profile_for(
         .and_then(|v| v.as_integer())
         .filter(|i| *i >= 1)
         .map(|i| i as u32);
-    let strip = resolve_overridable("strip", "STRIP", true).and_then(|v| parse_strip_value(&v));
+    let strip = resolve_overridable("strip", "STRIP", true)
+        .and_then(|v| parse_strip_value(&v))
+        .or_else(|| {
+            // Cargo's default when debug info is off: without it the debug sections of the
+            // precompiled std stay in the program (#384). Not on Windows, where it would cost
+            // the backtraces, and not for build scripts and proc macros: nobody ships them.
+            let turns_debug_on = |table: &toml::Table| {
+                let debug = table.get("debug");
+                debug.is_some_and(|v| parse_debug_value(v, DebugInfo::None) != DebugInfo::None)
+            };
+            let overridden = chain.iter().any(|name| {
+                let packages = loaded.package_overrides.iter();
+                packages
+                    .filter(|((profile, _), _)| profile == name)
+                    .map(|(_, table)| table)
+                    .chain(loaded.wildcard_overrides.get(name))
+                    .any(turns_debug_on)
+            });
+            let applies =
+                !cfg!(windows) && !for_host && debuginfo == DebugInfo::None && !overridden;
+            applies.then(|| "debuginfo".to_string())
+        });
     let split_debuginfo = resolve_overridable("split-debuginfo", "SPLIT_DEBUGINFO", true)
         .and_then(|v| v.as_str().map(String::from))
         .filter(|s| matches!(s.as_str(), "off" | "packed" | "unpacked"));
@@ -275,9 +296,12 @@ pub fn resolve_unit_profile_for(
 
     let lto = (!for_host)
         .then(|| {
-            profile_env("LTO")
-                .and_then(|s| parse_lto_value(&toml::Value::String(s)))
-                .or_else(|| top_tbl.and_then(|t| t.get("lto")).and_then(parse_lto_value))
+            // A variable decides alone: `CARGO_PROFILE_RELEASE_LTO=false` turns off the
+            // manifest's `lto = "thin"` and must not be taken for "not set".
+            match profile_env("LTO") {
+                Some(value) => parse_lto_value(&toml::Value::String(value)),
+                None => top_tbl.and_then(|t| t.get("lto")).and_then(parse_lto_value),
+            }
         })
         .flatten();
 

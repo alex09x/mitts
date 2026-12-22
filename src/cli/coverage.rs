@@ -62,6 +62,12 @@ pub fn handle_coverage(args: &CoverageArgs) -> i32 {
         (None, None)
     };
 
+    let saved_report = args.reports_saved_run();
+    if saved_report && args.no_run {
+        eprintln!("error: `report` runs nothing; leave out --no-run");
+        return 2;
+    }
+
     let mut extra_args = vec!["-C".to_string(), "instrument-coverage".to_string()];
     if args.workspace {
         extra_args.push("--workspace".to_string());
@@ -131,6 +137,16 @@ pub fn handle_coverage(args: &CoverageArgs) -> i32 {
             fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
         }
     };
+
+    if let (true, Some(llvm_cov)) = (saved_report, &llvm_cov) {
+        return crate::cli::coverage_report::report_saved(
+            args,
+            llvm_cov,
+            &manifest_path,
+            &opt,
+            start,
+        );
+    }
 
     if let Err(err) =
         crate::adapter::rust::test_selection::validate_test_options(&opt, &manifest_path, &root_dir)
@@ -310,7 +326,7 @@ pub fn handle_coverage(args: &CoverageArgs) -> i32 {
         }
         if data_on_stdout {
             // The tests' own stdout must not reach the JSON report: send it to stderr.
-            if let Some(stdio) = stderr_as_stdio() {
+            if let Some(stdio) = crate::cli::coverage_tools::stderr_as_stdio() {
                 cmd.stdout(stdio);
             }
         }
@@ -363,30 +379,4 @@ pub fn handle_coverage(args: &CoverageArgs) -> i32 {
         start,
     );
     failed_exit_code.unwrap_or(report_code)
-}
-
-/// A duplicate of this process's stderr, usable as a child's stdout.
-fn stderr_as_stdio() -> Option<std::process::Stdio> {
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsFd;
-        std::io::stderr()
-            .as_fd()
-            .try_clone_to_owned()
-            .ok()
-            .map(std::process::Stdio::from)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsHandle;
-        std::io::stderr()
-            .as_handle()
-            .try_clone_to_owned()
-            .ok()
-            .map(std::process::Stdio::from)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        None
-    }
 }

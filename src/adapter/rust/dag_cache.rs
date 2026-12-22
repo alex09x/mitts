@@ -100,15 +100,25 @@ pub(super) fn restore(
         return Ok(false);
     }
 
-    let mut matched_entry = None;
-    let mut effective_key = action_key.to_string();
-    for cand in candidate_keys {
-        if let Ok(Some(entry)) = ctx.ac.get(&cand) {
-            matched_entry = Some(entry);
-            effective_key = cand;
-            break;
-        }
-    }
+    let needs_linkable_lib = !is_bin
+        && (unit.for_host
+            || !matches!(
+                ctx.opt.mode,
+                crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
+            ));
+    let in_store = |o: &crate::core::action_cache::CachedOutput| {
+        fs::metadata(ctx.cas.object_path(&o.cas_hash)).is_ok_and(|m| m.len() == o.file_size)
+    };
+    let found = super::dag_unit_publish::check_entry::find(
+        ctx.ac,
+        candidate_keys,
+        !is_bin && !needs_linkable_lib,
+        |entry| entry.outputs.iter().all(in_store),
+    );
+    let (effective_key, mut matched_entry) = match found {
+        Some((key, entry)) => (key, Some(entry)),
+        None => (action_key.to_string(), None),
+    };
 
     // With MITTS_LOG_KEYS: why an entry that exists was not restored.
     let refuse = |reason: &str| -> Result<bool> {
@@ -163,9 +173,6 @@ pub(super) fn restore(
     } else {
         None
     };
-    let in_store = |o: &crate::core::action_cache::CachedOutput| {
-        fs::metadata(ctx.cas.object_path(&o.cas_hash)).is_ok_and(|m| m.len() == o.file_size)
-    };
     let wrapper_outputs_present = (wrapper_outputs.is_empty()
         || super::wrapper_outputs::declared_dir().is_some())
         && wrapper_outputs.iter().all(in_store);
@@ -182,12 +189,6 @@ pub(super) fn restore(
         .to_string();
     let artifact_key = super::dag_unit_publish::artifact_disambiguator(&res_key, None);
 
-    let needs_linkable_lib = !is_bin
-        && (unit.for_host
-            || !matches!(
-                ctx.opt.mode,
-                crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
-            ));
     let module_only = module.is_some() && unit.kind == "cdylib";
     let mut valid = module_only
         || !entry.outputs.is_empty()
@@ -217,7 +218,8 @@ pub(super) fn restore(
     };
     let pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
     let has_links = pkg_toml.package.as_ref().is_some_and(|p| p.links.is_some());
-    if has_links && !meta_path.is_file() {
+    // Only a local compile writes the record; a library from S3 has none, but its script ran.
+    if has_links && current_directives.is_none() && !meta_path.is_file() {
         return Ok(false);
     }
 

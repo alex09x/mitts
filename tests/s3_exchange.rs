@@ -16,6 +16,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[path = "s3_exchange/links.rs"]
+mod links;
+
 #[cfg(target_os = "linux")]
 #[path = "s3_exchange/cmake.rs"]
 mod cmake;
