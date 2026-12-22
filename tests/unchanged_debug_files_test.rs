@@ -109,3 +109,51 @@ fn an_unchanged_build_leaves_debug_files_in_place_and_repairs_damaged_ones() {
     // The unit is compiled again, and rustc may give the new file another name.
     assert_ne!(fs::read(gone).ok(), Some(bytes), "the damaged file is gone");
 }
+
+/// A library's objects are named after a key that an edit does not change, and `target/` kept
+/// those of every compile.
+#[test]
+fn an_edited_library_leaves_the_objects_of_its_last_compile_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("ws");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [profile.dev]\ndebug = 1\nsplit-debuginfo = \"unpacked\"\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() { app::f() }\n").unwrap();
+    for edit in 0..3 {
+        fs::write(
+            root.join("src/lib.rs"),
+            format!("pub fn f() {{ println!(\"{edit}\") }}\n"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
+            .current_dir(&root)
+            .args(["build", "--offline", "--cache-dir"])
+            .arg(temp.path().join("cache"))
+            .env_remove("MITTS_CACHE_DIR")
+            .env_remove("RUSTFLAGS")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{text}");
+        // `app-<key>.<codegen unit>.<compile>.rcgu.o` of the library, `app.<...>` of the program.
+        let mut compiles: BTreeMap<bool, Vec<String>> = BTreeMap::new();
+        for path in debug_objects(&root.join("target/debug/deps")).into_keys() {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let parts: Vec<&str> = name.split('.').collect();
+            let seen = compiles.entry(parts[0].contains('-')).or_default();
+            if !seen.contains(&parts[2].to_string()) {
+                seen.push(parts[2].to_string());
+            }
+        }
+        assert_eq!(compiles.len(), 2, "edit {edit}: {compiles:?}");
+        assert!(
+            compiles.values().all(|c| c.len() == 1),
+            "edit {edit}: {compiles:?}"
+        );
+    }
+}
