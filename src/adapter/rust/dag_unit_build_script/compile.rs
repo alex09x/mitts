@@ -122,6 +122,8 @@ pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<(
         .arg(args.staging_dir)
         .args(format_args(args.diagnostics))
         .env("CARGO_MANIFEST_DIR", args.pkg_dir)
+        .env("CARGO_MANIFEST_PATH", &args.unit.manifest_path)
+        .env("CARGO_CRATE_NAME", "build_script_build")
         .envs([
             ("CARGO", &c_bin),
             ("CARGO_PKG_NAME", &args.unit.package_name),
@@ -139,6 +141,10 @@ pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<(
         &args.unit.manifest_path,
     );
     compile_cmd.envs(pkg_meta);
+
+    if args.unit.is_primary {
+        compile_cmd.env("CARGO_PRIMARY_PACKAGE", "1");
+    }
 
     if args.unit.is_workspace {
         let ws_root = crate::adapter::rust::compiler::find_workspace_root(args.pkg_dir);

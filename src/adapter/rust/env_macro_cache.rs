@@ -97,7 +97,8 @@ fn scan_file(path: &Path) -> Option<Option<Vec<String>>> {
 }
 
 /// Result of scanning one package: the discovery, the sorted variable names and the
-/// files that read `CARGO_MANIFEST_DIR` (empty when the scan stopped on a dynamic use).
+/// files that read `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` (empty when the scan stopped
+/// on a dynamic use).
 pub struct PackageEnvScan {
     pub discovery: EnvMacroDiscovery,
     pub vars: Vec<String>,
@@ -171,7 +172,10 @@ pub fn discover_detailed(package_dir: &Path) -> PackageEnvScan {
             };
             match &scan.vars {
                 Some(vars) => {
-                    if vars.iter().any(|v| v == "CARGO_MANIFEST_DIR") {
+                    if vars
+                        .iter()
+                        .any(|v| super::env_macro_scope::holds_checkout_path(v))
+                    {
                         manifest_dir_readers.push(path.clone());
                     }
                     all_vars.extend(vars.iter().cloned());

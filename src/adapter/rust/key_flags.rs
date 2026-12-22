@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use super::env_macro_scope::holds_checkout_path;
 use super::types::{BuildMode, PlannedCompilationUnit, RustBuildOptions};
 use crate::core::action::ToolchainInfo;
 use std::path::{Path, PathBuf};
@@ -197,7 +198,7 @@ pub fn compute_unit_flags_with_ws(
         u_flags.push(super::compiler_remap::COVERAGE_KEY_FLAG.to_string());
     }
     if unit.is_workspace {
-        let reads_manifest_dir = unit.env_vars.iter().any(|v| v == "CARGO_MANIFEST_DIR")
+        let reads_manifest_dir = unit.env_vars.iter().any(|v| holds_checkout_path(v))
             || unit.cache_eligibility.contains("untracked dynamic env");
         let has_build_script = super::pipelining::package_has_build_script(&unit.manifest_path);
 
@@ -338,8 +339,10 @@ pub fn compute_unit_flags_with_ws(
     let pkg_toml = super::manifest::CargoToml::from_file(&unit.manifest_path).ok();
     let pkg_package = pkg_toml.as_ref().and_then(|t| t.package.as_ref());
 
+    let readme = pkg_package.map(|p| super::unit_env::readme_of(p, pkg_dir));
+
     for var in &unit.env_vars {
-        if var == "CARGO_MANIFEST_DIR" && !unit.is_workspace {
+        if holds_checkout_path(var) && !unit.is_workspace {
             u_flags.push(format!("CARGO_MANIFEST_DIR={}", pkg_dir.display()));
             continue;
         }
@@ -348,7 +351,8 @@ pub fn compute_unit_flags_with_ws(
             "CARGO_PKG_HOMEPAGE" => pkg_package.and_then(|p| p.homepage.as_deref()),
             "CARGO_PKG_REPOSITORY" => pkg_package.and_then(|p| p.repository.as_deref()),
             "CARGO_PKG_LICENSE" => pkg_package.and_then(|p| p.license.as_deref()),
-            "CARGO_PKG_README" => pkg_package.and_then(|p| p.readme.as_deref()),
+            "CARGO_PKG_LICENSE_FILE" => pkg_package.and_then(|p| p.license_file.as_deref()),
+            "CARGO_PKG_README" => readme.as_deref(),
             _ => None,
         };
         if let Some(val) = str_val {
@@ -356,8 +360,8 @@ pub fn compute_unit_flags_with_ws(
             continue;
         }
 
-        let entry = if var == "CARGO_MANIFEST_DIR" {
-            format!("ENV_MACRO:CARGO_MANIFEST_DIR={}", pkg_dir.display())
+        let entry = if holds_checkout_path(var) {
+            format!("ENV_MACRO:{var}={}", pkg_dir.display())
         } else if var == "CARGO_PKG_NAME" {
             format!("ENV_MACRO:CARGO_PKG_NAME={}", unit.package_name)
         } else if var == "CARGO_PKG_VERSION" {
@@ -372,7 +376,8 @@ pub fn compute_unit_flags_with_ws(
             let patch = unit.version.split('.').nth(2).unwrap_or("0");
             format!("ENV_MACRO:CARGO_PKG_VERSION_PATCH={}", patch)
         } else if var == "CARGO_CRATE_NAME" {
-            format!("ENV_MACRO:CARGO_CRATE_NAME={}", unit.target_name)
+            let name = super::unit_env::crate_name(unit);
+            format!("ENV_MACRO:CARGO_CRATE_NAME={name}")
         } else if let (true, Some(name)) = (var == "CARGO_BIN_NAME", &bin_name) {
             format!("ENV_MACRO:CARGO_BIN_NAME={name}")
         } else if var == "CARGO_BIN_NAME" {

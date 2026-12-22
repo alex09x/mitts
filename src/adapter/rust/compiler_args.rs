@@ -45,11 +45,7 @@ pub(super) fn build_compiler_command_with_linker(
         }
     }
 
-    let clean_crate = if inv.unit.kind == "test" && inv.unit.target_name.ends_with("_unit_test") {
-        inv.unit.package_name.replace('-', "_")
-    } else {
-        inv.unit.target_name.replace('-', "_")
-    };
+    let clean_crate = super::unit_env::crate_name(inv.unit);
     let edition = inv.unit.edition.as_deref().unwrap_or("2015");
     let profile = super::profile::resolve_unit_profile_for(
         &inv.unit.manifest_path,

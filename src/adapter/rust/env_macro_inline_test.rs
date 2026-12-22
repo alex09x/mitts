@@ -14,6 +14,8 @@
 //! literals to match braces; anything it cannot balance answers "no", keeping the lock.
 
 const NEEDLE: &str = "CARGO_MANIFEST_DIR";
+/// The manifest's own path, which names no file of the package to include.
+const PATH_NEEDLE: &str = "CARGO_MANIFEST_PATH";
 
 /// True when the file at `path` mentions `CARGO_MANIFEST_DIR` and no mention reaches a
 /// unit compiled with (`cfg_test`) or without `--test`: each one either names a file of
@@ -31,11 +33,13 @@ fn mentions_excused(text: &str, cfg_test: bool) -> bool {
         cfg_test_blocks(text).unwrap_or_default()
     };
     let mut any = false;
-    for (at, _) in text.match_indices(NEEDLE) {
-        any = true;
-        let in_test = blocks.iter().any(|&(open, close)| open < at && at < close);
-        if !in_test && !includes_a_package_file(text, at) {
-            return false;
+    for needle in [NEEDLE, PATH_NEEDLE] {
+        for (at, _) in text.match_indices(needle) {
+            any = true;
+            let in_test = blocks.iter().any(|&(open, close)| open < at && at < close);
+            if !in_test && (needle == PATH_NEEDLE || !includes_a_package_file(text, at)) {
+                return false;
+            }
         }
     }
     any
@@ -246,6 +250,21 @@ mod tests {
     use super::*;
 
     const READ: &str = "env!(\"CARGO_MANIFEST_DIR\")";
+
+    #[test]
+    fn a_read_of_the_manifest_path_is_no_better_than_one_of_its_directory() {
+        let read = "env!(\"CARGO_MANIFEST_PATH\")";
+        let test_only = format!("#[cfg(test)]\nmod t {{ const P: &str = {read}; }}\n");
+        assert!(mentions_excused(&test_only, false));
+        assert!(!mentions_excused(&test_only, true));
+        let include =
+            "const T: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/a.txt\"));\n";
+        assert!(mentions_excused(include, false));
+        assert!(!mentions_excused(
+            &format!("{include}const P: &str = {read};\n"),
+            false
+        ));
+    }
 
     /// Every mention sits in an inline `#[cfg(test)]` module (a unit without `--test`).
     fn reads_only_in_inline_test_modules(text: &str) -> bool {

@@ -53,7 +53,9 @@ pub fn load(manifest: &[u8], dir: &Path) -> Result<Table> {
                 .with_context(|| format!("`workspace.package.{key}` was not defined"))?;
             *value = match (key.as_str(), found.as_str()) {
                 // Declared relative to the workspace root.
-                ("readme" | "license-file", Some(path)) => from_package(dir, root_dir, path).into(),
+                ("readme" | "license-file", Some(path)) => {
+                    crate::adapter::rust::manifest_inherit::from_package(dir, root_dir, path).into()
+                }
                 _ => found.clone(),
             };
         }
@@ -81,15 +83,6 @@ pub fn load(manifest: &[u8], dir: &Path) -> Result<Table> {
         table.insert("lints".into(), lints.clone());
     }
     Ok(table)
-}
-
-/// `path`, declared at the workspace root, as seen from the package directory.
-fn from_package(dir: &Path, root_dir: &Path, path: &str) -> String {
-    let absolute = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let depth = absolute(dir)
-        .strip_prefix(absolute(root_dir))
-        .map_or(0, |inner| inner.components().count());
-    format!("{}{path}", "../".repeat(depth))
 }
 
 /// A member's `{ workspace = true, … }` over the workspace's declaration: features add up,

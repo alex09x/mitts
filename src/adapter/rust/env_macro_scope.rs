@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-//! Which targets of a package a `CARGO_MANIFEST_DIR` read belongs to.
+//! Which targets of a package a `CARGO_MANIFEST_DIR` (or `CARGO_MANIFEST_PATH`) read belongs to.
 //!
 //! Reading `CARGO_MANIFEST_DIR` keys a unit on its absolute checkout path, and every
 //! unit depending on it inherits a per-checkout key. The `env!` scan is per package, so
@@ -21,6 +21,12 @@
 //! before; the publish-time workspace-path scan stays the safety net behind both.
 
 use std::path::{Path, PathBuf};
+
+/// Whether Cargo gives `var` a path in the checkout: a unit that reads it is keyed on where
+/// the package is.
+pub fn holds_checkout_path(var: &str) -> bool {
+    matches!(var, "CARGO_MANIFEST_DIR" | "CARGO_MANIFEST_PATH")
+}
 
 const TARGET_ROOTS: [&str; 4] = ["src", "tests", "examples", "benches"];
 

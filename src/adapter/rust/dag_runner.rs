@@ -65,7 +65,7 @@ pub fn run_native_dag_build(
     for unit in &explanation.units {
         for var in &unit.env_vars {
             if var == "OUT_DIR"
-                || var == "CARGO_MANIFEST_DIR"
+                || super::env_macro_scope::holds_checkout_path(var)
                 || var == "CARGO_CRATE_NAME"
                 || var == "CARGO_BIN_NAME"
                 || var.starts_with("CARGO_PKG_")
