@@ -205,7 +205,7 @@ impl FastBuildLock {
             }
             if let Some(ref expected_sha) = src_snap.sha256 {
                 if meta.len() <= 1024 * 1024 {
-                    let cur_sha = fs::read(&full_p).ok().map(|b| Sha256::digest(&b));
+                    let cur_sha = crate::core::watched::digest_file(&full_p).ok();
                     if cur_sha.as_ref() != Some(expected_sha) {
                         return FreshnessResult::Stale(format!(
                             "Asset modified: {}",

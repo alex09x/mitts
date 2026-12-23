@@ -73,6 +73,7 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
     let clean_lock_path = target_dir.join(".mitts-clean.lock");
     let _clean_guard = crate::core::lock::FileLock::acquire_shared(&clean_lock_path).ok();
     let _gc_lease = crate::core::gc::CacheLease::acquire(opt.cache_dir.as_deref());
+    let _digests = crate::core::watched::remember_in(&target_dir);
     let log_path = target_dir.join("build.log");
     let mut logger = BuildLogger::new(Some(log_path));
 
