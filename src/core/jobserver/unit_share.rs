@@ -65,16 +65,16 @@ fn write_token(fd: c_int, byte: u8) {
     }
 }
 
-/// One FIFO token if one is there now.
-fn try_read_token(fd: c_int) -> Result<Option<u8>> {
+/// One token of a FIFO or pipe if one is there now.
+pub(super) fn try_read_token(fd: c_int) -> Result<Option<u8>> {
     let mut byte = 0u8;
     let n = unsafe { libc::read(fd, &mut byte as *mut u8 as *mut libc::c_void, 1) };
     if n == 1 {
         return Ok(Some(byte));
     }
     if n == 0 {
-        // No writer can be gone: this process keeps the FIFO open read-write.
-        return Ok(None);
+        // Only a pipe of another process: this one keeps a FIFO open read-write.
+        anyhow::bail!("Unexpected EOF reading token from jobserver pipe");
     }
     let err = std::io::Error::last_os_error();
     match err.raw_os_error() {
@@ -83,14 +83,14 @@ fn try_read_token(fd: c_int) -> Result<Option<u8>> {
     }
 }
 
-/// Waits up to `ms` for the FIFO to become readable.
-fn wait_readable(fd: c_int, ms: c_int) {
+/// Waits up to `ms` (without end when negative) for the FIFO or pipe to become readable.
+pub(super) fn wait_readable(fd: c_int, ms: c_int) -> bool {
     let mut p = libc::pollfd {
         fd,
         events: libc::POLLIN,
         revents: 0,
     };
-    unsafe { libc::poll(&mut p, 1, ms) };
+    unsafe { libc::poll(&mut p, 1, ms) > 0 }
 }
 
 /// Takes the unit's share while it holds `slot`. `fd` is this process's non-blocking

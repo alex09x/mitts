@@ -18,7 +18,7 @@ use crate::adapter::{BuildMode, RustAdapter, RustBuildOptions};
 use anyhow::{bail, Result};
 use clap::Args;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 mod browser;
@@ -362,6 +362,7 @@ fn document_all(
     let jobs = crate::core::jobs::limit()?;
     let cache_root = crate::core::cache_root::resolve(opt.cache_dir.as_deref());
     let pool = crate::core::JobserverPool::acquire_or_create_lazy(&cache_root, jobs);
+    let own_place = AtomicBool::new(true);
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let show = |text: &str| {
@@ -379,8 +380,8 @@ fn document_all(
                     break;
                 };
                 let done = pool
-                    .acquire_token()
-                    .and_then(|_token| docs.document(unit, &show));
+                    .acquire_place(&own_place)
+                    .and_then(|_place| docs.document(unit, &show));
                 if let Err(failure) = done {
                     failures.lock().unwrap().push(failure);
                 }

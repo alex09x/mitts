@@ -104,6 +104,9 @@ pub(crate) fn try_open_inherited(
     {
         let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
         if fd >= 0 {
+            // This process's own descriptor: a job that loses the race for a token looks at
+            // the process's own place again instead of waiting in `read`.
+            super::unit_share::set_nonblocking(fd);
             return (Some(fd), Some(fd), true);
         }
     }

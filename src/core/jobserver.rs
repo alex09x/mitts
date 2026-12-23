@@ -23,6 +23,9 @@ mod managed_slots;
 #[cfg(unix)]
 mod unit_share;
 
+mod inherited;
+pub use inherited::{ImplicitJobGuard, JobPlace};
+
 #[cfg(windows)]
 mod windows;
 
@@ -258,55 +261,21 @@ impl JobserverPool {
                         slot_lock: Some((lock, share)),
                     }));
                 }
-                Self::Inherited {
-                    read_fd: Some(fd), ..
-                } => loop {
-                    let mut b = 0u8;
-                    let n = unsafe { libc::read(*fd, &mut b as *mut u8 as *mut libc::c_void, 1) };
-                    if n == 1 {
-                        TOKENS_ACQUIRED.fetch_add(1, Ordering::Relaxed);
-                        return Ok(Some(JobToken {
-                            pool: self,
-                            byte: b,
-                            slot_lock: None,
-                        }));
-                    }
-                    if n < 0 {
-                        let err = std::io::Error::last_os_error();
-                        if err.raw_os_error() == Some(libc::EINTR) {
-                            continue;
-                        }
-                        return Err(anyhow::anyhow!(
-                            "Failed to acquire jobserver token: {}",
-                            err
-                        ));
-                    }
-                    return Err(anyhow::anyhow!(
-                        "Unexpected EOF reading token from jobserver pipe"
-                    ));
-                },
                 _ => {}
             }
         }
         #[cfg(windows)]
-        {
-            let sem = match self {
-                Self::Semaphore { sem, .. } => Some(sem),
-                Self::Inherited { sem, .. } => sem.as_ref(),
-                _ => None,
-            };
-            if let Some(sem) = sem {
-                sem.acquire()
-                    .map_err(|e| anyhow::anyhow!("Failed to acquire jobserver token: {e}"))?;
-                TOKENS_ACQUIRED.fetch_add(1, Ordering::Relaxed);
-                return Ok(Some(JobToken {
-                    pool: self,
-                    byte: b'|',
-                    slot_lock: None,
-                }));
-            }
+        if let Self::Semaphore { sem, .. } = self {
+            sem.acquire_within(None)
+                .map_err(|e| anyhow::anyhow!("Failed to acquire jobserver token: {e}"))?;
+            TOKENS_ACQUIRED.fetch_add(1, Ordering::Relaxed);
+            return Ok(Some(JobToken {
+                pool: self,
+                byte: b'|',
+                slot_lock: None,
+            }));
         }
-        Ok(None)
+        self.inherited_token(None)
     }
 
     /// Releases a previously acquired token back to an inherited pipe/FIFO pool.
