@@ -194,8 +194,10 @@ pub(super) fn restore(
     let artifact_key = super::dag_unit_publish::artifact_disambiguator(&res_key, None);
 
     let module_only = module.is_some() && unit.kind == "cdylib";
+    let needs_example = !metadata_only && !unit.library_example.is_empty();
     let mut valid = module_only
         || !entry.outputs.is_empty()
+            && (!needs_example || entry.outputs.iter().any(super::library_example::is_file))
             && (!needs_library
                 || entry.outputs.iter().any(|o| match only_static {
                     true => super::artifact_kind::is_static(&o.relative_path),
