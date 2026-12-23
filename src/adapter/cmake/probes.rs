@@ -221,14 +221,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn fixed_answers_run_the_driver_once_per_binary_across_builds() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let driver = tmp.path().join("g++");
         let count = tmp.path().join("count");
         let script = |tag: &str| {
             let body = format!("#!/bin/sh\necho x >> '{}'\necho {tag}\n", count.display());
-            std::fs::write(&driver, body).unwrap();
-            std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Written by another process. A program that a test on another thread starts just
+            // then would inherit the file open for writing, and such a file cannot be run.
+            let write = "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"";
+            let mut shell = std::process::Command::new("sh");
+            shell.args(["-c", write, "sh", &body]).arg(&driver);
+            assert!(shell.status().unwrap().success());
         };
         let runs = || {
             std::fs::read_to_string(&count)
