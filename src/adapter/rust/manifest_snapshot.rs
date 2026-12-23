@@ -34,6 +34,8 @@ struct Contents {
     entries: Mutex<HashMap<PathBuf, Arc<Entry>>>,
     probes: Mutex<HashMap<PathBuf, bool>>,
     errors: Mutex<Vec<String>>,
+    /// Where Cargo's configuration is searched from for a project directory.
+    config_starts: Mutex<HashMap<PathBuf, PathBuf>>,
 }
 
 /// Immutable first-observed manifest bytes for one plan, never a persistent cache.
@@ -220,6 +222,21 @@ pub(crate) fn parse(path: &Path) -> Result<CargoToml> {
             .map_err(anyhow::Error::msg);
     }
     parse_bytes(&read_text(path)?)
+}
+
+/// Where `find` says Cargo's configuration is searched from for the project in `dir`. Every
+/// unit asks for it, and the answer takes the real paths of two directories.
+pub(crate) fn config_start(dir: &Path, find: impl FnOnce() -> PathBuf) -> PathBuf {
+    let Some(snapshot) = current() else {
+        return find();
+    };
+    let known = || snapshot.0.config_starts.lock().unwrap();
+    if let Some(start) = known().get(dir) {
+        return start.clone();
+    }
+    let start = find();
+    known().insert(dir.to_path_buf(), start.clone());
+    start
 }
 
 /// The workspace manifest at `path` when this invocation has already parsed it, as Cargo's

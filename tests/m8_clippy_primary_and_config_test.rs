@@ -248,7 +248,7 @@ edition = "2021"
             for_host: false,
             workspace_root: None,
             lto_bitcode_only: false,
-            is_std: false,
+            ..Default::default()
         },
         PlannedCompilationUnit {
             package_id: "my-lib@0.1.0".to_string(),
@@ -268,7 +268,7 @@ edition = "2021"
             for_host: false,
             workspace_root: None,
             lto_bitcode_only: false,
-            is_std: false,
+            ..Default::default()
         },
     ];
 

@@ -135,11 +135,13 @@ pub(crate) fn remappable(path: &Path) -> bool {
 }
 
 /// A top-level file rustc writes beside its outputs when debug info is split, or (MSVC)
-/// the program database the linker writes beside an executable or DLL.
-fn is_debuginfo_file(name: &str) -> bool {
+/// the program database the linker writes beside an executable or DLL. What
+/// `mitts rustc -- --emit asm` (or `llvm-ir`, `mir`, `llvm-bc`) asks for lies there too, and
+/// tools such as `cargo asm` look for it in `deps`.
+fn is_side_file(name: &str) -> bool {
     matches!(
         Path::new(name).extension().and_then(|e| e.to_str()),
-        Some("dwo" | "dwp" | "o" | "pdb")
+        Some("dwo" | "dwp" | "o" | "pdb" | "s" | "ll" | "mir" | "bc")
     )
 }
 
@@ -159,7 +161,7 @@ fn is_collectable(rel: &Path) -> bool {
         .collect::<Option<Vec<_>>>()
         .unwrap_or_default();
     match parts.as_slice() {
-        [file] => is_debuginfo_file(file),
+        [file] => is_side_file(file),
         [bundle, _, ..] => is_bundle(bundle),
         _ => false,
     }
@@ -185,7 +187,7 @@ fn staged_files(staging: &Path) -> Result<Vec<PathBuf>> {
             continue;
         }
         let kind = entry.file_type()?;
-        if kind.is_file() && is_debuginfo_file(&name) {
+        if kind.is_file() && is_side_file(&name) {
             out.push(PathBuf::from(&name));
         } else if kind.is_dir() && is_bundle(&name) {
             files_under(&entry.path(), Path::new(&name), &mut out)?;

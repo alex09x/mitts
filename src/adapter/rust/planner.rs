@@ -68,14 +68,11 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         )?;
     }
 
-    let members = root_toml.discover_workspace_members(project_dir)?;
     let mut workspace_manifests: HashMap<String, (PathBuf, CargoToml)> = HashMap::new();
-    for (name, member_dir) in &members {
-        let m_path = member_dir.join("Cargo.toml");
-        let toml = CargoToml::from_file(&m_path).with_context(|| {
-            format!("Failed to parse workspace member manifest at {:?}", m_path)
-        })?;
-        workspace_manifests.insert(name.clone(), (member_dir.clone(), toml));
+    for member in super::workspace_members::members_of(&root_toml, project_dir)? {
+        workspace_manifests
+            .entry(member.name)
+            .or_insert((member.dir, member.manifest));
     }
 
     // Path packages are followed transitively, as Cargo does, and two path packages may
@@ -371,6 +368,7 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
     }
 
     crate::adapter::rust::planner_roots::prune_plan_root_units(&mut units, opt, has_all_ws);
+    super::planner_roots::check_one_target(&units, opt)?;
     let selected: Vec<super::target_validation::SelectedPackage<'_>> = workspace_manifests
         .iter()
         .filter(|(name, _)| primary_roots.contains(name.as_str()))
@@ -399,8 +397,14 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
             anyhow::bail!(message);
         }
     }
-    if opt.mode == super::types::BuildMode::Build {
-        super::lto_plan::assign(&mut units, opt.release, Some(ws_root.as_path()))?;
+    match opt.mode {
+        super::types::BuildMode::Build => {
+            super::lto_plan::assign(&mut units, opt.release, Some(ws_root.as_path()))?
+        }
+        super::types::BuildMode::Test => {
+            super::test_compile::assign(&mut units, opt.release, &ws_root)?
+        }
+        _ => {}
     }
     let t_deps = std::time::Instant::now();
     let s_deps = super::compiler_resolve::rustc_subproc_stats();

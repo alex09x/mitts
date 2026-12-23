@@ -158,6 +158,10 @@ pub(super) fn fast_lock_enabled(opt: &RustBuildOptions) -> bool {
     if super::super::wrapper_outputs::declared_dir().is_some() {
         return false;
     }
+    // JSON messages name the files of every unit, and a hit of the lock looks at none.
+    if opt.json_diagnostics {
+        return false;
+    }
     opt.fast_lock
         .or_else(|| {
             std::env::var("MITTS_FAST_LOCK")

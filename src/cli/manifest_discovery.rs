@@ -33,8 +33,10 @@ fn nearest_manifest(start: &Path) -> Option<PathBuf> {
 
 /// Like Cargo, a package manifest that belongs to an enclosing workspace is built as that
 /// workspace: the workspace root's manifest, `Cargo.lock`, members, `[patch]` and `target/`,
-/// with the member selected unless packages (or the whole workspace) were named.
+/// with the member selected unless packages (or the whole workspace) were named. Patterns and
+/// package ids in `-p` and `--exclude` become the names they stand for.
 pub fn select_workspace_member(opt: &mut RustBuildOptions, whole_workspace: bool) {
+    super::package_specs::resolve(opt);
     let Some(manifest) = opt.manifest_path.clone() else {
         return;
     };

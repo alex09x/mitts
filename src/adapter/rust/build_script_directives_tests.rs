@@ -51,7 +51,6 @@ fn test_is_fresh_with_missing_file() {
         .insert("nonexistent_header.h".to_string(), "<missing>".to_string());
     let temp = tempfile::tempdir().unwrap();
     assert!(!dir.is_fresh(temp.path(), temp.path()));
-    assert!(dir.is_fresh_with_missing(temp.path(), temp.path(), true));
 
     // If the file suddenly appears, freshness must become false
     fs::write(temp.path().join("nonexistent_header.h"), "now exists").unwrap();

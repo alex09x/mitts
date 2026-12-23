@@ -111,18 +111,35 @@ pub(super) fn discover_path_dependencies(
             scan_deps(base, &t.dev_dependencies, &mut pending)?;
         }
     }
-    // What the members reach first: those packages can be members. `[patch]` path packages
-    // and what only they reach are path packages but never members, as in Cargo.
+    // What the members reach first: those packages can be members. The ones the workspace
+    // excludes, `[patch]` path packages and what only those reach are path packages but never
+    // members, as in Cargo.
+    let root = project_dir
+        .canonicalize()
+        .unwrap_or_else(|_| project_dir.to_path_buf());
+    let is_excluded = |dir: &Path| {
+        let workspace = root_toml.workspace.as_ref();
+        workspace
+            .zip(dir.strip_prefix(&root).ok())
+            .is_some_and(|(ws, rel)| super::workspace_glob::excluded(&ws.exclude, &ws.members, rel))
+    };
     let mut member_reachable: HashSet<PathBuf> = HashSet::new();
-    for patches in [false, true] {
-        if patches {
+    let mut never_members: VecDeque<(PathBuf, CargoToml)> = VecDeque::new();
+    for can_be_members in [true, false] {
+        if !can_be_members {
+            pending.append(&mut never_members);
             for table in sorted_values(&root_toml.patch) {
                 scan_deps(project_dir, table, &mut pending)?;
             }
         }
         while let Some((dir, toml)) = pending.pop_front() {
-            if !patches {
-                member_reachable.insert(dir.canonicalize().unwrap_or_else(|_| dir.clone()));
+            if can_be_members {
+                let canon = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+                if is_excluded(&canon) {
+                    never_members.push_back((dir, toml));
+                    continue;
+                }
+                member_reachable.insert(canon);
             }
             scan_deps(&dir, &toml.dependencies, &mut pending)?;
             scan_deps(&dir, &toml.build_dependencies, &mut pending)?;

@@ -32,7 +32,7 @@ fn make_unit(pkg: &str, target: &str, kind: &str, deps: Vec<String>) -> PlannedC
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     }
 }
 

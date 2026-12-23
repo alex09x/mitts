@@ -8,6 +8,50 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use super::types::RustAdapterError;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// The platforms whose dependencies are in a plan.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Platforms {
+    /// The target's, and the host's for what runs here.
+    Built,
+    Every,
+    /// The target's alone.
+    Target,
+}
+
+thread_local! {
+    static PLATFORMS: Cell<Platforms> = const { Cell::new(Platforms::Built) };
+}
+
+/// While it lives, a plan made on this thread has the dependencies of the graph that
+/// `cargo metadata` prints.
+pub struct MetadataGraph(());
+
+impl MetadataGraph {
+    /// Without `--filter-platform`: those of every platform.
+    pub fn of_every_platform() -> Self {
+        PLATFORMS.set(Platforms::Every);
+        Self(())
+    }
+
+    /// With it: those of that platform, also where a build script or a macro needs them.
+    pub fn of_the_target() -> Self {
+        PLATFORMS.set(Platforms::Target);
+        Self(())
+    }
+}
+
+impl Drop for MetadataGraph {
+    fn drop(&mut self) {
+        PLATFORMS.set(Platforms::Built);
+    }
+}
+
 /// Checks whether a target configuration spec (e.g. `'cfg(windows)'` or `cfg(target_env = "musl")`)
 /// or target triple is incompatible with the current compilation host.
 pub fn is_target_cfg_incompatible_with_host(target_spec: &str) -> bool {
@@ -21,6 +65,11 @@ pub fn is_target_cfg_incompatible_with_target(
     explicit_target: Option<&str>,
     start_dir: &std::path::Path,
 ) -> Result<bool, RustAdapterError> {
+    let platforms = PLATFORMS.get();
+    if platforms == Platforms::Every {
+        return Ok(false);
+    }
+    let for_host = for_host && platforms != Platforms::Target;
     let clean = target_spec
         .trim()
         .trim_matches('\'')
@@ -101,11 +150,6 @@ fn split_cfg_args(s: &str) -> Vec<&str> {
     }
     args
 }
-
-use super::types::RustAdapterError;
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CfgCacheKey {

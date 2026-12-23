@@ -14,18 +14,7 @@ use crate::core::lock::FileLock;
 use anyhow::Result;
 use std::path::Path;
 
-pub(crate) struct ImplicitJobGuard<'a>(pub(crate) &'a std::sync::atomic::AtomicBool);
-
-impl Drop for ImplicitJobGuard<'_> {
-    fn drop(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-pub(crate) type UnitJobReservation<'a> = (
-    Option<ImplicitJobGuard<'a>>,
-    Option<crate::core::jobserver::JobToken<'a>>,
-);
+pub(crate) type UnitJobReservation<'a> = crate::core::jobserver::JobPlace<'a>;
 
 pub(crate) enum UnitMissAdmission<'a> {
     Restored,
@@ -41,22 +30,8 @@ pub(crate) fn acquire_unit_job_token<'a>(
 ) -> Result<UnitJobReservation<'a>> {
     crate::core::cache_phase::pause();
     match (ctx.jobserver, ctx.is_first_job) {
-        (Some(js), Some(first_flag)) if js.has_implicit_token() => {
-            if first_flag
-                .compare_exchange(
-                    true,
-                    false,
-                    std::sync::atomic::Ordering::SeqCst,
-                    std::sync::atomic::Ordering::SeqCst,
-                )
-                .is_ok()
-            {
-                Ok((Some(ImplicitJobGuard(first_flag)), None))
-            } else {
-                Ok((None, js.acquire_token()?))
-            }
-        }
-        (Some(js), _) => Ok((None, js.acquire_token()?)),
+        (Some(js), Some(own_place)) => js.acquire_place(own_place),
+        (Some(js), None) => Ok((None, js.acquire_token()?)),
         _ => Ok((None, None)),
     }
 }
@@ -146,6 +121,7 @@ where
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::core::jobserver::ImplicitJobGuard;
     use crate::core::JobserverPool;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{mpsc, Mutex};

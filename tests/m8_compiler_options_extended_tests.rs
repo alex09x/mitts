@@ -60,7 +60,7 @@ fn test_m8_compiler_proc_macro_and_check_modes() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let mut envs = std::collections::HashMap::new();
@@ -128,7 +128,7 @@ fn test_m8_compiler_workspace_check_mode_and_nonsemver() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let invocation = RustcInvocation {
@@ -183,7 +183,7 @@ fn test_m8_compiler_non_workspace_cap_lints() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let invocation = RustcInvocation {

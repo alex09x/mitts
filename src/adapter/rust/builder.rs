@@ -115,7 +115,7 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
     let options_hash = compute_options_hash(opt, &target_dir, &manifest_path);
 
     if !opt.crate_types.is_empty() {
-        if !opt.lib_only {
+        if !opt.lib_only && !opt.for_one_target {
             anyhow::bail!("--crate-type requires --lib in native Mitts builds");
         }
         for crate_type in &opt.crate_types {

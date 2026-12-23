@@ -109,6 +109,30 @@ pub struct PlannedCompilationUnit {
     /// never shares an id with the project's own copy of it.
     #[serde(default)]
     pub is_std: bool,
+    /// Set for unit tests, whose `target_name` is one Mitts gives them (see `crate_names`),
+    /// and for examples and benchmarks compiled as tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tested: Option<Tested>,
+    /// In a plan of `mitts rustc`: needed by the selected target, which alone gets the extra
+    /// arguments.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_linked: bool,
+    /// `mitts test` compiles the unit otherwise than `mitts build` (see `test_compile`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tested_otherwise: bool,
+    /// The crate types of an example that is a library (see `library_example`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_example: Vec<String>,
+}
+
+/// What a test executable that is no integration test belongs to: the unit tests of a library
+/// or binary, by its name in the manifest, or an example or a benchmark.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tested {
+    Library(String),
+    Binary(String),
+    Example,
+    Bench,
 }
 
 impl PlannedCompilationUnit {
@@ -130,6 +154,7 @@ impl PlannedCompilationUnit {
     /// Whether the unit was asked for, not only needed by one that was.
     pub fn is_primary_target(&self) -> bool {
         self.is_primary
+            && !self.only_linked
             && (!self.for_host
                 || matches!(
                     self.kind.as_str(),
@@ -138,12 +163,13 @@ impl PlannedCompilationUnit {
     }
 
     /// The mode the unit is keyed and compiled in: for `clippy`, rustc compiles a unit that is
-    /// only a dependency exactly as for `check`.
+    /// only a dependency exactly as for `check`, and for `test` it compiles a unit as for
+    /// `build` unless the profiles differ.
     pub fn effective_mode(&self, mode: BuildMode) -> BuildMode {
-        if mode == BuildMode::Clippy && !self.is_primary_target() {
-            BuildMode::Check
-        } else {
-            mode
+        match mode {
+            BuildMode::Clippy if !self.is_primary_target() => BuildMode::Check,
+            BuildMode::Test if !self.tested_otherwise => BuildMode::Build,
+            _ => mode,
         }
     }
 
@@ -192,6 +218,8 @@ pub enum BuildProgressEvent {
     UnitFailed,
     CompilerMessage(String),
     Diagnostic(String),
+    /// What a compiler wrote to its stdout, which is where it goes.
+    CompilerStdout(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -230,6 +258,8 @@ pub struct RustBuildOptions {
     pub frozen: bool,
     pub example_targets: Vec<String>,
     pub target_triple: Option<String>,
+    /// `mitts rustc`: `extra_args` and `crate_types` are for the one target that is selected.
+    pub for_one_target: bool,
     pub crate_types: Vec<String>,
     pub quiet: bool,
     /// Ask rustc for JSON diagnostics and report them as Cargo-shaped records

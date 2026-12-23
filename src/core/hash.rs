@@ -91,6 +91,15 @@ impl Sha256 {
         if path.is_file() {
             return Self::digest_file(path);
         }
+        Self::digest_dir_with(path, Self::digest_file)
+    }
+
+    /// The digest of a directory from the names and, by `digest`, the contents of the files in
+    /// it at any depth.
+    pub(crate) fn digest_dir_with(
+        path: &Path,
+        digest: impl Fn(&Path) -> Result<String>,
+    ) -> Result<String> {
         let mut entries = Vec::new();
         fn collect_entries(
             base: &Path,
@@ -102,9 +111,11 @@ impl Sha256 {
             {
                 let entry = entry?;
                 let p = entry.path();
-                if p.is_dir() {
+                // The listing says what most entries are; a link has to be followed.
+                let kind = entry.file_type().ok().filter(|kind| !kind.is_symlink());
+                if kind.map_or_else(|| p.is_dir(), |kind| kind.is_dir()) {
                     collect_entries(base, &p, list)?;
-                } else if p.is_file() {
+                } else if kind.map_or_else(|| p.is_file(), |kind| kind.is_file()) {
                     let rel = p
                         .strip_prefix(base)
                         .unwrap_or(&p)
@@ -121,7 +132,7 @@ impl Sha256 {
         for (rel_path, file_path) in entries {
             hasher.update(rel_path.as_bytes());
             hasher.update(b":");
-            let file_digest = Self::digest_file(&file_path)?;
+            let file_digest = digest(&file_path)?;
             hasher.update(file_digest.as_bytes());
             hasher.update(b";");
         }

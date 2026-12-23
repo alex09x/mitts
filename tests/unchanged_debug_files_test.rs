@@ -110,47 +110,65 @@ fn an_unchanged_build_leaves_debug_files_in_place_and_repairs_damaged_ones() {
     assert_ne!(fs::read(gone).ok(), Some(bytes), "the damaged file is gone");
 }
 
-/// A library's objects are named after a key that an edit does not change, and `target/` kept
-/// those of every compile.
+/// Objects are named after a key that an edit does not change (a library's, unit tests') or
+/// after the crate alone (a program's), and `target/` kept those of every compile. The unit
+/// tests have the crate name of what they test, so the four must also not take each other's
+/// for their own older ones.
 #[test]
-fn an_edited_library_leaves_the_objects_of_its_last_compile_only() {
+fn an_edit_leaves_the_objects_of_each_targets_last_compile_only() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("ws");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\nname = \"kit\"\n\n\
          [profile.dev]\ndebug = 1\nsplit-debuginfo = \"unpacked\"\n",
     )
     .unwrap();
-    fs::write(root.join("src/main.rs"), "fn main() { app::f() }\n").unwrap();
+    let test = "#[test]\nfn t() { assert!(std::env::args().count() > 0) }\n";
+    fs::write(
+        root.join("src/main.rs"),
+        format!("fn main() {{ kit::f() }}\n{test}"),
+    )
+    .unwrap();
     for edit in 0..3 {
         fs::write(
             root.join("src/lib.rs"),
-            format!("pub fn f() {{ println!(\"{edit}\") }}\n"),
+            format!("pub fn f() {{ println!(\"{edit}\") }}\n{test}"),
         )
         .unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
-            .current_dir(&root)
-            .args(["build", "--offline", "--cache-dir"])
-            .arg(temp.path().join("cache"))
-            .env_remove("MITTS_CACHE_DIR")
-            .env_remove("RUSTFLAGS")
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{text}");
-        // `app-<key>.<codegen unit>.<compile>.rcgu.o` of the library, `app.<...>` of the program.
-        let mut compiles: BTreeMap<bool, Vec<String>> = BTreeMap::new();
+        for command in [&["build"][..], &["test", "--no-run"]] {
+            let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
+                .current_dir(&root)
+                .args(command)
+                .args(["--offline", "--cache-dir"])
+                .arg(temp.path().join("cache"))
+                .env_remove("MITTS_CACHE_DIR")
+                .env_remove("RUSTFLAGS")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{text}");
+        }
+        // `kit-<key>.<codegen unit>.<compile>.rcgu.o`, `app.<codegen unit>.<compile>.rcgu.o`.
+        let mut compiles: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for path in debug_objects(&root.join("target/debug/deps")).into_keys() {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             let parts: Vec<&str> = name.split('.').collect();
-            let seen = compiles.entry(parts[0].contains('-')).or_default();
+            let target = match parts[0].rsplit_once('-') {
+                Some((target, key)) if key.len() == 16 => target,
+                _ => parts[0],
+            };
+            let seen = compiles.entry(target.to_string()).or_default();
             if !seen.contains(&parts[2].to_string()) {
                 seen.push(parts[2].to_string());
             }
         }
-        assert_eq!(compiles.len(), 2, "edit {edit}: {compiles:?}");
+        assert_eq!(
+            compiles.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["app", "app-bintest", "kit", "kit-libtest"],
+            "edit {edit}: {compiles:?}"
+        );
         assert!(
             compiles.values().all(|c| c.len() == 1),
             "edit {edit}: {compiles:?}"

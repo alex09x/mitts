@@ -136,7 +136,7 @@ fn warning_crate_reports_a_warning_and_succeeds() {
 }
 
 #[test]
-fn clean_crate_prints_only_build_finished() {
+fn clean_crate_prints_its_artifact_and_build_finished() {
     let dir = crate_dir(CLEAN);
     let cache = TempDir::new().unwrap();
     let output = mitts(
@@ -146,9 +146,10 @@ fn clean_crate_prints_only_build_finished() {
     );
     assert!(output.status.success(), "{}", stderr(&output));
     let all = records(&output);
-    assert_eq!(all.len(), 1, "no banner or progress on stdout: {all:?}");
-    assert_eq!(all[0]["reason"], "build-finished");
-    assert_eq!(all[0]["success"], true);
+    assert_eq!(all.len(), 2, "no banner or progress on stdout: {all:?}");
+    assert_eq!(all[0]["reason"], "compiler-artifact");
+    assert_eq!(all[1]["reason"], "build-finished");
+    assert_eq!(all[1]["success"], true);
 }
 
 #[test]

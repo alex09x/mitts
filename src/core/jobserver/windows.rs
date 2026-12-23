@@ -35,6 +35,7 @@ const SYNCHRONIZE: u32 = 0x0010_0000;
 const SEMAPHORE_MODIFY_STATE: u32 = 0x0002;
 const INFINITE: u32 = 0xFFFF_FFFF;
 const WAIT_OBJECT_0: u32 = 0;
+const WAIT_TIMEOUT: u32 = 0x102;
 
 fn wide(name: &str) -> Vec<u16> {
     name.encode_utf16().chain(std::iter::once(0)).collect()
@@ -71,10 +72,11 @@ impl Semaphore {
         Ok(Semaphore(handle))
     }
 
-    /// Waits for a token.
-    pub fn acquire(&self) -> std::io::Result<()> {
-        match unsafe { WaitForSingleObject(self.0, INFINITE) } {
-            WAIT_OBJECT_0 => Ok(()),
+    /// Waits for a token, at most `ms` milliseconds when given; whether one came.
+    pub fn acquire_within(&self, ms: Option<u32>) -> std::io::Result<bool> {
+        match unsafe { WaitForSingleObject(self.0, ms.unwrap_or(INFINITE)) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
             _ => Err(std::io::Error::last_os_error()),
         }
     }

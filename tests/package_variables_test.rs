@@ -11,7 +11,8 @@
 //! The variables that tell a package about itself (`CARGO_PKG_*`, `CARGO_MANIFEST_*`, ...) have
 //! the values Cargo gives them, wherever they can be read. `env!("CARGO_MANIFEST_PATH")` and
 //! `env!("CARGO_PKG_LICENSE_FILE")` did not compile under Mitts, and `CARGO_PKG_README` was
-//! empty for a package that does not name its README.
+//! empty for a package that does not name its README. The crate's own name is compared too:
+//! the unit tests of a program were in the crate `<program>_bin_test` (#399).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -41,9 +42,13 @@ fn write(path: &Path, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-/// Two packages, one that takes its files from the workspace and one with its own. Their
-/// library, program, integration test, doctest and build script append every variable to the
-/// file `$SEEN`, as compiled in and as found when they run.
+/// The packages and their libraries.
+const PACKAGES: [(&str, &str); 2] = [("heir", "heir"), ("own", "engine")];
+
+/// Two packages, one that takes its files from the workspace and one with its own files and
+/// target names. Their library, program, the unit tests of both, integration test, doctest
+/// and build script append their module path and every variable to the file `$SEEN`, as
+/// compiled in and as found when they run.
 fn workspace(root: &Path) {
     write(
         &root.join("Cargo.toml"),
@@ -62,19 +67,23 @@ fn workspace(root: &Path) {
     );
     write(
         &root.join("own/Cargo.toml"),
-        "[package]\nname = \"own\"\nversion = \"0.1.0\"\nedition = \"2021\"\nlicense-file = \"docs/LIC\"\n",
+        "[package]\nname = \"own\"\nversion = \"0.1.0\"\nedition = \"2021\"\nlicense-file = \"docs/LIC\"\n\n\
+         [lib]\nname = \"engine\"\n\n[[bin]]\nname = \"own-tool\"\npath = \"src/main.rs\"\n",
     );
     let compiled: String = VARIABLES
         .iter()
         .map(|v| format!("(\"{v}\", option_env!(\"{v}\")),"))
         .collect();
     let compiled = format!("&[{compiled}]");
-    for package in ["heir", "own"] {
+    for (package, library) in PACKAGES {
         let dir = root.join(package);
-        let see = |place: &str| format!("{package}::see(\"{package} {place}\", {compiled});");
-        let reader = r#"pub fn see(place: &str, compiled: &[(&str, Option<&str>)]) {
+        let see = |place: &str| {
+            format!("{library}::see(\"{package} {place}\", module_path!(), {compiled});")
+        };
+        let own = |place: &str| see(place).replace(&format!("{library}::see"), "see");
+        let reader = r#"pub fn see(place: &str, module: &str, compiled: &[(&str, Option<&str>)]) {
     use std::io::Write;
-    let mut lines = String::new();
+    let mut lines = format!("{place} is in {module}\n");
     for (name, value) in compiled {
         let found = std::env::var(name).ok();
         lines += &format!("{place} {name} compiled {value:?} found {found:?}\n");
@@ -89,12 +98,16 @@ fn workspace(root: &Path) {
             &format!(
                 "/// ```\n/// {}\n/// ```\n{reader}#[test]\nfn unit() {{ {} }}\n",
                 see("doctest"),
-                see("unit test").replace(&format!("{package}::see"), "see"),
+                own("unit test"),
             ),
         );
         write(
             &dir.join("src/main.rs"),
-            &format!("fn main() {{ {} }}\n", see("program")),
+            &format!(
+                "fn main() {{ {} }}\n#[test]\nfn unit() {{ {} }}\n",
+                see("program"),
+                see("program's test"),
+            ),
         );
         write(
             &dir.join("tests/it.rs"),
@@ -102,10 +115,7 @@ fn workspace(root: &Path) {
         );
         write(
             &dir.join("build.rs"),
-            &format!(
-                "{reader}fn main() {{ {} }}\n",
-                see("build script").replace(&format!("{package}::see"), "see"),
-            ),
+            &format!("{reader}fn main() {{ {} }}\n", own("build script")),
         );
     }
 }
@@ -121,7 +131,7 @@ fn seen(tool: &str, base: &Path) -> BTreeSet<String> {
     let root = base.join("ws");
     workspace(&root);
     let file = base.join("seen.txt");
-    for package in ["heir", "own"] {
+    for (package, _) in PACKAGES {
         for args in [&["test", "-p"][..], &["run", "-p"]] {
             let mut command = Command::new(tool);
             // Of the suite's own run, which may be a Mitts or Cargo of any version.
@@ -179,8 +189,8 @@ fn packages_see_what_cargo_shows_them() {
     let base = resolved(temp.path());
     let expected = seen(&cargo, &base.join("c"));
     let actual = seen(env!("CARGO_BIN_EXE_mitts"), &base.join("m"));
-    // Five places in two packages, without the one line left out for each build script.
-    let lines = 5 * 2 * VARIABLES.len() - 2;
+    // Six places in two packages, without the one line left out for each build script.
+    let lines = 6 * 2 * (VARIABLES.len() + 1) - 2;
     assert_eq!(expected.len(), lines, "{expected:#?}");
     let missing: Vec<_> = expected.difference(&actual).collect();
     let extra: Vec<_> = actual.difference(&expected).collect();

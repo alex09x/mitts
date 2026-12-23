@@ -258,7 +258,8 @@ fn cargo_json_variants_and_pipelined_build_test_emit_expected_streams() {
         );
     }
 
-    // 4. `json-render-diagnostics` (+ short/ansi modifiers): diagnostics on stderr, ONLY build-finished on stdout.
+    // 4. `json-render-diagnostics` (+ short/ansi modifiers): diagnostics on stderr, the other
+    // records on stdout.
     for (fmt, expect_short, expect_ansi) in [
         ("json-render-diagnostics", false, false),
         ("json-render-diagnostics,json-diagnostic-short", true, false),
@@ -275,10 +276,13 @@ fn cargo_json_variants_and_pipelined_build_test_emit_expected_streams() {
         );
         assert!(out.status.success());
         let recs = parse_ndjson(&out.stdout);
-        assert_eq!(
-            recs,
-            vec![serde_json::json!({"reason": "build-finished", "success": true})],
+        assert!(
+            recs.iter().all(|r| r["reason"] != "compiler-message"),
             "{fmt} must omit compiler-message from stdout"
+        );
+        assert_eq!(
+            recs.last(),
+            Some(&serde_json::json!({"reason": "build-finished", "success": true})),
         );
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(

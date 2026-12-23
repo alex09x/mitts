@@ -19,38 +19,88 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-/// The dependency records of `manifest` (in `package_dir`), sorted as Cargo sorts them.
+/// The dependency records of `manifest` (in `package_dir`) in Cargo's order: the tables one
+/// after the other, those of a platform last, and each by its keys.
 pub(super) fn package_dependencies(
     manifest: &CargoToml,
     package_dir: &Path,
     registries: &RegistryConfig,
 ) -> Vec<Value> {
     let mut out = Vec::new();
-    let mut add = |table: &HashMap<String, TomlDependency>, kind, target| {
+    type Table = HashMap<String, TomlDependency>;
+    let mut add = |table: &Table, kind: Option<&str>, target: Option<&str>| {
+        let mut table: Vec<_> = table.iter().collect();
+        table.sort_by_key(|(key, _)| *key);
         for (key, dep) in table {
             out.push(record(key, dep, kind, target, package_dir, registries));
         }
     };
     add(&manifest.dependencies, None, None);
-    add(&manifest.build_dependencies, Some("build"), None);
     add(&manifest.dev_dependencies, Some("dev"), None);
-    for (target, spec) in &manifest.target {
-        add(&spec.dependencies, None, Some(target.as_str()));
-        add(
-            &spec.build_dependencies,
-            Some("build"),
-            Some(target.as_str()),
-        );
-        add(&spec.dev_dependencies, Some("dev"), Some(target.as_str()));
+    add(&manifest.build_dependencies, Some("build"), None);
+    let mut platforms: Vec<_> = manifest.target.iter().collect();
+    platforms.sort_by_key(|(spec, _)| *spec);
+    for (spec, tables) in platforms {
+        let spec = platform(spec);
+        add(&tables.dependencies, None, Some(&spec));
+        add(&tables.build_dependencies, Some("build"), Some(&spec));
+        add(&tables.dev_dependencies, Some("dev"), Some(&spec));
     }
-    out.sort_by_key(|d| {
-        (
-            d["name"].as_str().unwrap_or_default().to_string(),
-            d["kind"].as_str().unwrap_or_default().to_string(),
-            d["target"].as_str().unwrap_or_default().to_string(),
-        )
-    });
     out
+}
+
+/// The key of a `[target.<spec>]` table as Cargo prints it: `cfg(target_os="wasi")` becomes
+/// `cfg(target_os = "wasi")`.
+pub(super) fn platform(spec: &str) -> String {
+    if !spec.starts_with("cfg(") {
+        return spec.to_string();
+    }
+    let mut out = String::with_capacity(spec.len() + 8);
+    let mut chars = spec.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                out.push(c);
+                for c in chars.by_ref() {
+                    out.push(c);
+                    if c == '"' {
+                        break;
+                    }
+                }
+            }
+            c if c.is_whitespace() => {}
+            '=' => out.push_str(" = "),
+            ',' => out.push_str(", "),
+            ')' => {
+                // A comma before it says nothing.
+                let kept = out.trim_end_matches(", ").len();
+                out.truncate(kept);
+                out.push(')');
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Where a `{kind, target}` stands among those of an edge: normal, dev, then build
+/// dependencies, and each without a platform first, then by it as Cargo compares platforms.
+pub(super) fn kind_order(edge: &Value) -> (u8, u8, String) {
+    let kind = match edge["kind"].as_str() {
+        None => 0,
+        Some("dev") => 1,
+        Some(_) => 2,
+    };
+    let target = edge["target"].as_str().unwrap_or_default();
+    let form = match target.strip_prefix("cfg(") {
+        None => 0,
+        Some(cfg) if cfg.starts_with("not(") => 1,
+        Some(cfg) if cfg.starts_with("all(") => 2,
+        Some(cfg) if cfg.starts_with("any(") => 3,
+        Some(cfg) if !cfg.contains('=') => 4,
+        Some(_) => 5,
+    };
+    (kind, form, target.to_string())
 }
 
 /// `path` with `.` and `..` components removed, as Cargo normalizes a dependency path.

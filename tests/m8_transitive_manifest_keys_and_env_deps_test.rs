@@ -253,7 +253,7 @@ fn test_m8_fail_closed_unhashable_tracked_input() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     // Attempting to extract tracked extra inputs must FAIL (fail-closed, not dropping file silently)

@@ -469,6 +469,10 @@ fn clean_selective(
     target_dir: &std::path::Path,
     manifest: &std::path::Path,
 ) -> anyhow::Result<()> {
+    let is_pattern = |spec: &String| super::package_specs::is_pattern(spec);
+    if args.packages.iter().any(is_pattern) {
+        anyhow::bail!("glob patterns on package selection are not supported.");
+    }
     // The target's outputs are where a build puts them: the target directory joined with
     // the `--target` spec as given (a triple, or a target JSON path). It must stay inside
     // the owned target directory, symbolic links resolved.

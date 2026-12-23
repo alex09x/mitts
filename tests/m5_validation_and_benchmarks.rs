@@ -418,6 +418,7 @@ fn test_m5_build_progress_events_and_clean_ui_reporting() {
         mitts::adapter::BuildProgressEvent::Diagnostic(diag) => {
             events_clone.lock().unwrap().push(format!("diag:{}", diag));
         }
+        mitts::adapter::BuildProgressEvent::CompilerStdout(_) => {}
     }));
 
     let opt = RustBuildOptions {

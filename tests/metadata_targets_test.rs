@@ -40,7 +40,10 @@ fn metadata_lists_integration_targets_with_manifest_options() {
         .find(|target| target["name"] == "special")
         .unwrap();
     assert_eq!(target["kind"][0], "test");
-    assert_eq!(target["harness"], false);
+    assert!(
+        target.get("harness").is_none(),
+        "Cargo has no such field: {target}"
+    );
     assert_eq!(target["required-features"][0], "extra");
     // A target without `required-features` has no such field, as under Cargo; a `null`
     // there made cargo-nextest reject the document (#344).

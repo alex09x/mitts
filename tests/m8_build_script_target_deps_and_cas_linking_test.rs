@@ -121,7 +121,7 @@ fn main() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let extern_crates = vec![
@@ -189,7 +189,7 @@ fn test_m8_execute_build_script_compilation_failure() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let res = execute_build_script(&unit, &staging_dir, false, &[], None, &[], None);

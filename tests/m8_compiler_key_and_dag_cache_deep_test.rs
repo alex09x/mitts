@@ -94,7 +94,7 @@ fn test_m8_key_triples_and_parallel_chunks() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
     let pkg_dir = resolve_unit_pkg_dir(&unit);
     assert!(pkg_dir.ends_with("src"));
@@ -134,7 +134,7 @@ fn test_m8_compiler_non_semver_and_invocation() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let out_dir = temp.path().join("out");
@@ -243,6 +243,7 @@ fn test_m8_dag_cache_progress_and_non_native() {
         target_index: None,
         tracked_extra_files: None,
         tracked_env_vars: None,
+        script_results: None,
     };
 
     let unit = PlannedCompilationUnit {
@@ -263,7 +264,7 @@ fn test_m8_dag_cache_progress_and_non_native() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let restored = try_restore_from_cache(&unit, action_key, &ctx, false).unwrap();

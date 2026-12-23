@@ -114,7 +114,7 @@ fn main() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let target_dir = root.join("target");

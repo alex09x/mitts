@@ -95,6 +95,23 @@ pub fn library_file_name(crate_name: &str, ext: &str) -> String {
     }
 }
 
+/// What rustc calls the library it makes for a `--crate-type` and `triple`; `None` for a
+/// program.
+pub fn file_of_crate_type(crate_type: &str, crate_name: &str, triple: &str) -> Option<String> {
+    let windows = triple.contains("-windows");
+    let extension = match crate_type {
+        "lib" | "rlib" => "rlib",
+        "cdylib" if triple.starts_with("wasm") => return Some(format!("{crate_name}.wasm")),
+        "cdylib" | "dylib" | "proc-macro" if windows => "dll",
+        "cdylib" | "dylib" | "proc-macro" if triple.contains("-apple-") => "dylib",
+        "cdylib" | "dylib" | "proc-macro" => "so",
+        "staticlib" if windows && triple.ends_with("-msvc") => "lib",
+        "staticlib" => "a",
+        _ => return None,
+    };
+    Some(library_file_name(crate_name, extension))
+}
+
 /// Whether `file_name` is an output of crate `crate_name` (`libNAME…` or, for Windows
 /// libraries, `NAME…`).
 pub fn names_crate(file_name: &str, crate_name: &str) -> bool {

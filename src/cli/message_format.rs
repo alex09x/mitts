@@ -206,6 +206,7 @@ pub fn json_progress_for(format: MessageFormat) -> BuildProgressCallback {
                 }
             }
         }
+        BuildProgressEvent::CompilerStdout(text) => super::build_progress::to_stdout(&text),
         _ => {}
     }))
 }

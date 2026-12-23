@@ -41,6 +41,11 @@ use std::path::PathBuf;
 pub struct TomlTest {
     pub name: String,
     pub path: Option<String>,
+    /// Of an example only.
+    #[serde(default, rename = "crate-type", alias = "crate_type")]
+    pub crate_type: Vec<String>,
+    #[serde(default)]
+    pub doc: Option<bool>,
     #[serde(rename = "required-features", alias = "required_features")]
     pub required_features: Option<Vec<String>>,
     #[serde(default)]
@@ -213,6 +218,8 @@ pub struct TomlBin {
     pub test: Option<bool>,
     #[serde(default)]
     pub doctest: Option<bool>,
+    #[serde(default)]
+    pub doc: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

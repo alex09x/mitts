@@ -38,13 +38,12 @@ pub(crate) fn required(unit: &PlannedCompilationUnit, ctx: &ExecutionContext) ->
     Some(PathBuf::from(profile::profile_dir(ctx.opt.release)).join(format!("{name}.wasm")))
 }
 
+/// The version after the magic number is not the same for a module and for the component that
+/// `wasm32-wasip2` makes of it.
 fn check_module(path: &Path) -> Result<()> {
     let mut header = [0; 8];
     std::fs::File::open(path)?.read_exact(&mut header)?;
-    ensure!(
-        header == *b"\0asm\x01\0\0\0",
-        "invalid WebAssembly module header"
-    );
+    ensure!(header.starts_with(b"\0asm"), "invalid WebAssembly header");
     Ok(())
 }
 

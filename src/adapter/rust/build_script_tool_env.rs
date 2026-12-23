@@ -127,7 +127,7 @@ pub fn script_platform(
 
 /// The flags rustc gets for a target unit, as Cargo resolves them: `CARGO_ENCODED_RUSTFLAGS`,
 /// then `RUSTFLAGS`, then the Cargo config.
-fn rustflags(config_dir: &Path, explicit: Option<&str>) -> Vec<String> {
+pub fn rustflags(config_dir: &Path, explicit: Option<&str>) -> Vec<String> {
     if let Ok(encoded) = std::env::var("CARGO_ENCODED_RUSTFLAGS") {
         return encoded
             .split('\x1f')
