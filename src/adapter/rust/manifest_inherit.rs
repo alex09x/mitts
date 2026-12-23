@@ -11,7 +11,7 @@
 use super::manifest::CargoToml;
 use super::manifest_models::TomlDependency;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The `[package]` keys a manifest marks `{ workspace = true }` (`edition.workspace = true`
 /// or `edition = { workspace = true }`), the only ones Cargo fills from
@@ -61,6 +61,15 @@ fn loaded_enclosing_workspace(path: &Path) -> Option<(std::path::PathBuf, CargoT
         cur = dir.parent();
     }
     None
+}
+
+/// `path`, declared at the workspace root, as seen from the package directory.
+pub(crate) fn from_package(dir: &Path, root_dir: &Path, path: &str) -> String {
+    let absolute = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let depth = absolute(dir)
+        .strip_prefix(absolute(root_dir))
+        .map_or(0, |inner| inner.components().count());
+    format!("{}{path}", "../".repeat(depth))
 }
 
 /// Resolves inherited fields (version, edition, and dependencies) from workspace root.
@@ -157,10 +166,24 @@ pub fn resolve_inherited_workspace_fields(manifest: &mut CargoToml, path: &Path)
                 ("homepage", &mut pkg.homepage),
                 ("repository", &mut pkg.repository),
                 ("license", &mut pkg.license),
-                ("readme", &mut pkg.readme),
             ] {
                 if field.is_none() && opted.contains(key) {
                     *field = text(key);
+                }
+            }
+            // Declared relative to the workspace root. Cargo resolves such a path, which gives
+            // it the separators of the platform (`..\LICENSE` on Windows).
+            let native = |path: String| {
+                let path: PathBuf = Path::new(&path).components().collect();
+                path.to_string_lossy().into_owned()
+            };
+            for (key, field) in [
+                ("license-file", &mut pkg.license_file),
+                ("readme", &mut pkg.readme),
+            ] {
+                if field.is_none() && opted.contains(key) {
+                    let dir = path.parent().unwrap_or(Path::new("."));
+                    *field = text(key).map(|file| native(from_package(dir, &ws_root, &file)));
                 }
             }
             if pkg.authors.is_none() && opted.contains("authors") {

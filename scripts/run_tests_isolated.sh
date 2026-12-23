@@ -15,6 +15,8 @@
 # $MITTS_CACHE_DIR, $XDG_CACHE_HOME/mitts or ~/.cache/mitts. It gives the whole
 # run a throwaway HOME and XDG_CACHE_HOME, drops inherited MITTS_* variables and
 # CMake compiler launchers (compiles behind ccache are not cached: docs/cmake.md),
+# asks for colour as CI does (its toolchain action sets CARGO_TERM_COLOR: a test
+# that reads diagnostics removes the variable),
 # keeps the real Cargo and rustup homes so no sources are re-downloaded, reports
 # which stores (if any) still appeared under the throwaway home, and fails if
 # anything in the real default store changed during the run.
@@ -76,6 +78,7 @@ env ${drop[@]+"${drop[@]}"} \
   RUSTUP_HOME="${RUSTUP_HOME:-$real_home/.rustup}" \
   REFERENCE_CARGO="$reference_cargo" \
   PATH="$sandbox/guard:$PATH" CARGO="${MITTS_CI_BIN:-mitts}" \
+  CARGO_TERM_COLOR=always \
   RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= \
   CARGO_BUILD_RUSTC_WRAPPER= CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER= \
   "${command[@]}" "$@" || status=$?

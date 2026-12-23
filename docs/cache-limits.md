@@ -76,7 +76,8 @@ stays and nothing is compiled; when they change, the new version replaces the ol
 version another command needs again comes back from the cache (`.mitts-store` for your own
 crates, the shared cache for dependencies) as a link, without compiling. The rustc sessions in
 `target/<profile>/mitts-incremental` follow the same rule: one per crate and command (`check`,
-`clippy`, `build`, `test`), the last one written.
+`clippy`, `build`, `test`), the last one written. Of two processes that compile a crate at the
+same time, one uses the session; the other compiles that crate in full.
 Files Cargo built into the same target directory (they have an entry in `.fingerprint`) are
 left alone.
 

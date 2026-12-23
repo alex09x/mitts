@@ -26,6 +26,16 @@ pub fn reset() {
     *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(HashSet::new());
 }
 
+/// Whether `text` was not shown in this build before; from now on it was.
+pub fn first_time(text: &str) -> bool {
+    let mut hasher = DefaultHasher::new();
+    strip_ansi(text).hash(&mut hasher);
+    SEEN.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashSet::new)
+        .insert(hasher.finish())
+}
+
 fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();

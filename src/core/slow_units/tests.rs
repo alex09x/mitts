@@ -247,6 +247,21 @@ fn the_watcher_updates_the_progress_line_and_prints_slow_units_until_stopped() {
     );
 }
 
+/// A build with nothing to do can end before the watcher's thread has gone to sleep. The
+/// thread then missed the signal and slept a whole tick, and the command with it: on a busy
+/// machine one such build in a hundred took a second instead of two milliseconds.
+#[test]
+fn stopping_does_not_wait_for_the_next_tick() {
+    let _serial = serial();
+    configure(None, None).unwrap();
+    let started = Instant::now();
+    for _ in 0..20 {
+        drop(watch(Arc::new(|_| {})).expect("no other watcher runs"));
+    }
+    let took = started.elapsed();
+    assert!(took < watch::tick(threshold()), "20 stops took {took:?}");
+}
+
 #[test]
 fn notices_off_still_refresh_the_progress_line() {
     let _serial = serial();

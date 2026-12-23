@@ -121,6 +121,17 @@ pub fn report_of(cmd: &Command) -> Option<PathBuf> {
         .and_then(|(_, value)| value.map(PathBuf::from))
 }
 
+/// What rustc calls the linker of a command that [`wrap`] pointed at the wrapper, and the
+/// linker it stands for: `linking with /home/me/bin/mitts failed` blames the wrong program.
+pub fn stand_in(cmd: &Command) -> Option<(String, String)> {
+    let (_, real) = cmd.get_envs().find(|(key, _)| *key == REAL_LINKER_ENV)?;
+    let own = crate::core::process::own_executable().ok()?;
+    Some((
+        own.display().to_string(),
+        real?.to_string_lossy().into_owned(),
+    ))
+}
+
 /// Reads and removes a unit's report; adds its link time to this command's total and
 /// remembers the linker its driver was told to run.
 pub fn collect(report: &Path) -> Option<Duration> {

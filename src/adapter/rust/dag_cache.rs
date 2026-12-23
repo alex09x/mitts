@@ -282,6 +282,7 @@ pub(super) fn restore(
                 &crate::core::cache_root::from_cas_root(ctx.cas.root()),
                 action_key,
             )),
+            &super::split_debuginfo::Placed::of(ctx),
         ) {
             return refuse("split debug info (.pdb/.dwp/.dSYM) could not be restored");
         }
@@ -347,7 +348,7 @@ pub(super) fn restore(
         );
 
         for msg in [&entry.stdout, &entry.stderr] {
-            super::unit_output::publish(ctx, unit, msg, None);
+            super::unit_output::publish(ctx, unit, msg);
         }
 
         let kind = if is_bin {

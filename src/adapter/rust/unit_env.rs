@@ -40,6 +40,17 @@ pub fn cargo_bin_name(unit: &PlannedCompilationUnit) -> Option<String> {
     }
 }
 
+/// The name rustc compiles the unit's crate under (`--crate-name`, `CARGO_CRATE_NAME`): the
+/// target's with underscores; a library's unit tests have the library's.
+pub fn crate_name(unit: &PlannedCompilationUnit) -> String {
+    let target = if unit.kind == "test" && unit.target_name.ends_with("_unit_test") {
+        &unit.package_name
+    } else {
+        &unit.target_name
+    };
+    target.replace('-', "_")
+}
+
 /// Constructs Cargo-compatible environment variables for a unit's rustc invocation.
 pub fn compute_unit_rustc_env(
     unit: &PlannedCompilationUnit,
@@ -86,6 +97,10 @@ pub fn compute_unit_rustc_env_with_target(
         "CARGO_MANIFEST_DIR".to_string(),
         pkg_dir.to_string_lossy().to_string(),
     );
+    env.insert(
+        "CARGO_MANIFEST_PATH".to_string(),
+        unit.manifest_path.to_string_lossy().to_string(),
+    );
     let cargo_bin = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     env.insert("CARGO".to_string(), cargo_bin);
     env.insert("CARGO_PKG_NAME".to_string(), unit.package_name.clone());
@@ -94,7 +109,7 @@ pub fn compute_unit_rustc_env_with_target(
     env.insert("CARGO_PKG_VERSION_MINOR".to_string(), minor);
     env.insert("CARGO_PKG_VERSION_PATCH".to_string(), patch);
     env.insert("CARGO_PKG_VERSION_PRE".to_string(), pre);
-    env.insert("CARGO_CRATE_NAME".to_string(), unit.target_name.clone());
+    env.insert("CARGO_CRATE_NAME".to_string(), crate_name(unit));
     if let Some(name) = cargo_bin_name(unit) {
         env.insert("CARGO_BIN_NAME".to_string(), name);
     }
@@ -173,9 +188,21 @@ fn test_target_dir(unit: &PlannedCompilationUnit, target_dir: Option<&Path>) -> 
         })
 }
 
+/// The package's readme as Cargo names it: the declared file, else the first of its default
+/// names that exists. Empty without one, and with `readme = false`.
+pub(crate) fn readme_of(package: &super::manifest_models::TomlPackage, dir: &Path) -> String {
+    let found = || {
+        ["README.md", "README.txt", "README"]
+            .into_iter()
+            .find(|name| dir.join(name).is_file())
+            .map(str::to_string)
+    };
+    package.readme.clone().or_else(found).unwrap_or_default()
+}
+
 /// The `CARGO_PKG_*` metadata Cargo gives every rustc, build-script compile and
 /// build-script run of a package (description, authors, homepage, repository, license,
-/// readme, rust-version).
+/// license file, readme, rust-version).
 pub(crate) fn insert_manifest_pkg_metadata(
     env: &mut HashMap<String, String>,
     manifest_path: &Path,
@@ -199,9 +226,11 @@ pub(crate) fn insert_manifest_pkg_metadata(
                 p.license.clone().unwrap_or_default(),
             );
             env.insert(
-                "CARGO_PKG_README".to_string(),
-                p.readme.clone().unwrap_or_default(),
+                "CARGO_PKG_LICENSE_FILE".to_string(),
+                p.license_file.clone().unwrap_or_default(),
             );
+            let package_dir = manifest_path.parent().unwrap_or(Path::new("."));
+            env.insert("CARGO_PKG_README".to_string(), readme_of(p, package_dir));
             let authors = p.authors.as_deref().unwrap_or(&[]).join(":");
             env.insert("CARGO_PKG_AUTHORS".to_string(), authors);
             let rv = p.rust_version.as_deref().unwrap_or("");
@@ -325,6 +354,17 @@ pub fn apply_runtime_execution_env(
         .or_insert_with(|| pkg_dir.to_string_lossy().to_string());
 
     let manifest_path = pkg_dir.join("Cargo.toml");
+    merged
+        .entry("CARGO_MANIFEST_PATH".to_string())
+        .or_insert_with(|| manifest_path.to_string_lossy().to_string());
+    // Cargo says these to rustc only.
+    for name in [
+        "CARGO_PRIMARY_PACKAGE",
+        "CARGO_CRATE_NAME",
+        "CARGO_BIN_NAME",
+    ] {
+        merged.remove(name);
+    }
     if !merged.contains_key("CARGO_PKG_VERSION_MAJOR") && manifest_path.is_file() {
         if let Ok(pkg_toml) = CargoToml::from_file(&manifest_path) {
             if let Some(ref p) = pkg_toml.package {

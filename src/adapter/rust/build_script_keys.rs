@@ -55,6 +55,20 @@ pub fn compute_build_script_key(
         )
     })?;
     hasher.update(&script_bytes);
+    // Set or corrected in 0.6.8 (#398): what an earlier version recorded for a script that
+    // reads one of them is not reused.
+    let script_text = String::from_utf8_lossy(&script_bytes);
+    if [
+        "CARGO_CRATE_NAME",
+        "CARGO_MANIFEST_PATH",
+        "CARGO_PKG_LICENSE_FILE",
+        "CARGO_PKG_README",
+    ]
+    .iter()
+    .any(|name| script_text.contains(name))
+    {
+        hasher.update(b":package_vars_v2:");
+    }
     hasher.update(if release { b":release:" } else { b":dev:" });
     let profile = super::profile::resolve_unit_profile(
         &unit.manifest_path,

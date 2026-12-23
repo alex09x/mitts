@@ -282,6 +282,7 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
             &crate::core::cache_root::from_cas_root(ctx.cas.root()),
             args.compile_key,
         )),
+        &super::split_debuginfo::Placed::of(ctx),
     ) {
         Ok(extra) => {
             // Noted like the unit's other files: another compile's objects are old versions.

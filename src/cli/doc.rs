@@ -245,15 +245,10 @@ fn run(args: &DocArgs, single: bool) -> Result<i32> {
     if single && (args.workspace || args.packages.len() > 1) {
         bail!("`mitts rustdoc` documents one package; select it with -p");
     }
-    opt.progress = Some(super::build::create_quiet_progress_callback());
+    opt.progress = Some(super::build_progress::compiler_output_only());
     let (plan, result) = RustAdapter::build(&opt)?;
+    // The build has shown what failed.
     if !result.success {
-        if !result.stderr.is_empty() {
-            eprint!("{}", result.stderr);
-            if !result.stderr.ends_with('\n') {
-                eprintln!();
-            }
-        }
         return Ok(result.exit_code.max(1));
     }
     let mut explain_opt = opt.clone();

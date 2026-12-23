@@ -24,6 +24,7 @@ use crate::adapter::rust::diagnostic_dedupe;
 use crate::adapter::{
     BuildProgressCallback, BuildProgressEvent, DiagnosticFormat, RustAdapter, RustBuildOptions,
 };
+use crate::cli::build_progress::print_above;
 use crate::cli::ui::Ui;
 use std::fmt;
 use std::str::FromStr;
@@ -187,33 +188,21 @@ pub fn json_progress_for(format: MessageFormat) -> BuildProgressCallback {
     BuildProgressCallback(Arc::new(move |event| match event {
         BuildProgressEvent::CompilerMessage(text) | BuildProgressEvent::Diagnostic(text) => {
             for line in text.lines() {
-                if line.starts_with(RECORD_PREFIX) {
-                    if render_stderr {
-                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
-                            if val["reason"] == "compiler-message" {
-                                if let Some(rendered) = val["message"]["rendered"].as_str() {
-                                    let deduped = if short_dedupe {
-                                        diagnostic_dedupe::dedupe_short(rendered)
-                                    } else {
-                                        diagnostic_dedupe::dedupe(rendered)
-                                    };
-                                    if !deduped.is_empty() {
-                                        if deduped.ends_with('\n') {
-                                            eprint!("{deduped}");
-                                        } else {
-                                            eprintln!("{deduped}");
-                                        }
-                                    }
-                                }
-                                continue;
-                            }
-                        }
-                        println!("{line}");
-                    } else {
-                        println!("{line}");
+                if !line.starts_with(RECORD_PREFIX) {
+                    print_above(None, line);
+                    continue;
+                }
+                let record = render_stderr
+                    .then(|| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .flatten();
+                match record {
+                    Some(record) if record["reason"] == "compiler-message" => {
+                        let shown = rendered_once(&record["message"], short_dedupe);
+                        // Not through `anstream`: ANSI escapes that were asked for
+                        // (`json-diagnostic-rendered-ansi`) stay off a terminal too.
+                        eprint!("{}", super::highlight::for_stderr(&shown));
                     }
-                } else {
-                    eprintln!("{line}");
+                    _ => println!("{line}"),
                 }
             }
         }
@@ -221,26 +210,27 @@ pub fn json_progress_for(format: MessageFormat) -> BuildProgressCallback {
     }))
 }
 
-/// Progress callback for `--message-format=short`: prints short diagnostics to stderr only.
-pub fn short_progress() -> BuildProgressCallback {
-    short_progress_tracked(Arc::new(std::sync::atomic::AtomicBool::new(false)))
+/// A diagnostic's text for stderr; empty when this build has shown it. rustc's advice (`For
+/// more information about this error, ...`) comes once for every crate that has the error.
+fn rendered_once(message: &serde_json::Value, short: bool) -> String {
+    let rendered = message["rendered"].as_str().unwrap_or("");
+    if message["level"] == "failure-note" && !diagnostic_dedupe::first_time(rendered) {
+        return String::new();
+    }
+    let mut shown = if short {
+        diagnostic_dedupe::dedupe_short(rendered)
+    } else {
+        diagnostic_dedupe::dedupe(rendered)
+    };
+    if !shown.is_empty() && !shown.ends_with('\n') {
+        shown.push('\n');
+    }
+    shown
 }
 
-fn short_progress_tracked(emitted: Arc<std::sync::atomic::AtomicBool>) -> BuildProgressCallback {
-    BuildProgressCallback(Arc::new(move |event| match event {
-        BuildProgressEvent::CompilerMessage(text) | BuildProgressEvent::Diagnostic(text) => {
-            // Mitts' own notes (slow units, stats) are not compiler diagnostics.
-            if !text.trim().is_empty() && !crate::core::slow_units::is_mitts_note(&text) {
-                emitted.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-            if text.ends_with('\n') {
-                eprint!("{text}");
-            } else {
-                eprintln!("{text}");
-            }
-        }
-        _ => {}
-    }))
+/// Progress callback for `--message-format=short`: prints short diagnostics to stderr only.
+pub fn short_progress() -> BuildProgressCallback {
+    super::build_progress::compiler_output_only()
 }
 
 /// Emits the closing `build-finished` record on stdout.
@@ -287,22 +277,7 @@ pub fn run_non_human_build_then(
     opt.json_diagnostics = format.is_json();
     if format.is_json() {
         opt.progress = Some(json_progress_for(format));
-        let outcome = RustAdapter::build(opt).map(|(_, result)| {
-            if !result.success
-                && format.renders_diagnostics_to_stderr()
-                && !result.stderr.trim().is_empty()
-            {
-                // Non-rustc failure text (e.g. build.rs compile error) has no JSON lines; surface on stderr.
-                if !result
-                    .stderr
-                    .lines()
-                    .any(|l| l.trim_start().starts_with('{'))
-                {
-                    eprintln!("{}", result.stderr.trim());
-                }
-            }
-            (result.success, result.exit_code)
-        });
+        let outcome = RustAdapter::build(opt).map(|(_, result)| (result.success, result.exit_code));
         let outcome = match outcome {
             Ok((true, 0)) => {
                 if after_ok(opt) {
@@ -315,16 +290,9 @@ pub fn run_non_human_build_then(
         };
         finish_json(outcome)
     } else {
-        let emitted = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        opt.progress = Some(short_progress_tracked(Arc::clone(&emitted)));
+        opt.progress = Some(short_progress());
         match RustAdapter::build(opt) {
             Ok((_, result)) => {
-                if !result.success
-                    && !emitted.load(std::sync::atomic::Ordering::Relaxed)
-                    && !result.stderr.trim().is_empty()
-                {
-                    eprintln!("{}", result.stderr.trim());
-                }
                 if result.exit_code == 0 && !after_ok(opt) {
                     return 101;
                 }

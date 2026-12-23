@@ -71,6 +71,7 @@ fn a_warning_from_a_crate_compiled_for_host_and_target_is_shown_once() {
         .arg("--cache-dir")
         .arg(cache.path())
         .env("CI", "true")
+        .env_remove("CARGO_TERM_COLOR")
         .env_remove("MITTS_CACHE_DIR")
         .output()
         .expect("run mitts");

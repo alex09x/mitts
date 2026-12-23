@@ -16,7 +16,7 @@ use super::compiler::RustcInvocation;
 use super::dag_scheduler::{LockMode, UnitExecutionStatus};
 use super::types::{BuildProgressEvent, PlannedCompilationUnit};
 use crate::core::action::{Action, ActionKind};
-use anyhow::{bail, Result};
+use anyhow::Result;
 pub use context::ExecutionContext;
 pub(crate) use lock::{acquire_unit_job_token, UnitJobReservation};
 use std::fs;
@@ -323,15 +323,8 @@ pub(crate) fn execute_unit(
             cb.0(BuildProgressEvent::CompilerMessage(output.stdout.clone()));
         }
     }
-    // Shown once per build like Cargo; the cache entry keeps the full text.
-    super::unit_output::publish(
-        ctx,
-        unit,
-        &output.stderr,
-        (!output.success).then_some(output.command_line.as_str()),
-    );
-
     if !output.success {
+        super::unit_output::publish_failed(ctx, unit, &output);
         let _ = fs::remove_dir_all(&staging_dir);
         // Where rustc ran, which its `--> path:line:col` locations are relative to (the
         // workspace root for a member): the package directory left the human report of a
@@ -342,15 +335,18 @@ pub(crate) fn execute_unit(
                 .unwrap_or(std::path::Path::new("."))
                 .to_path_buf()
         });
-        bail!(
+        return Err(super::unit_output::UnitFailure::shown(format!(
             "rustc failed for unit '{}' (exit code {}):\n  command: {}\n  cwd: {}\n{}",
             unit.unit_id(),
             output.exit_code,
             output.command_line,
             pkg_dir.display(),
             output.stderr
-        );
+        ))
+        .into());
     }
+    // Shown once per build like Cargo; the cache entry keeps the full text.
+    super::unit_output::publish(ctx, unit, &output.stderr);
 
     let (final_key, final_purity) = resolve_post_rustc();
     let t_pub = std::time::Instant::now();

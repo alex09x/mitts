@@ -19,10 +19,10 @@
 //!
 //! So after a build every other version of the files it used is removed: two names are
 //! versions of one file when they differ only in the key (`librand-<a>.rlib`,
-//! `librand-<b>.d`); the keyless object files rustc keeps for debug info on macOS are versions
-//! when they come from another compile of the same crate ([`version_of`]). Files Cargo wrote
-//! into the same target (they have a `.fingerprint` entry) are left alone. The rustc sessions in `mitts-incremental` follow the same rule
-//! ([`sessions`]).
+//! `librand-<b>.d`); the object files rustc keeps for debug info on macOS are versions when
+//! they come from another compile of the same crate ([`version_of`]). Files Cargo wrote into
+//! the same target (they have a `.fingerprint` entry) are left alone. The rustc sessions in
+//! `mitts-incremental` follow the same rule ([`sessions`]).
 //!
 //! A process holds the target shared while it builds into it and, for `mitts test` and
 //! `mitts coverage`, until its test executables have run ([`TestRun`]), without letting go in
@@ -214,20 +214,33 @@ fn key(stem: &str) -> &str {
 }
 
 /// What a name is a version of, and which version: (`librand`, `<key>`) for
-/// `librand-<key>.rlib`. The object files rustc leaves in `deps` for debug info on macOS
-/// (`app.<codegen unit>.<session>.rcgu.o`, `.rcgu.dwo` with split DWARF) carry no key; all
-/// objects of one compile share the last part, so (`app` objects, `<session>`) for those.
+/// `librand-<key>.rlib`. The object files rustc leaves in `deps` for debug info
+/// (`app.<codegen unit>.<session>.rcgu.o` on macOS, `.rcgu.dwo` with split DWARF) are told
+/// apart by the compile they come from, whose name is their last part: a program's carry no
+/// key, and a library's (`app-<key>.<codegen unit>...`) one that an edit does not change.
 fn version_of(name: &str) -> Option<(String, String)> {
-    if let Some(stem) = versioned_stem(name) {
-        return Some((head(stem).to_string(), key(stem).to_string()));
-    }
-    let base = name
+    let stem = versioned_stem(name);
+    let compile = name
         .strip_suffix(".rcgu.o")
-        .or_else(|| name.strip_suffix(".rcgu.dwo"))?;
-    let mut parts = base.split('.');
+        .or_else(|| name.strip_suffix(".rcgu.dwo"))
+        .and_then(crate_and_session);
+    match (compile, stem) {
+        (Some((_, session)), Some(stem)) => Some((
+            format!("{}-.rcgu", head(stem)),
+            format!("{}.{session}", key(stem)),
+        )),
+        (Some((krate, session)), None) => Some((format!("{krate}.rcgu"), session.to_string())),
+        (None, Some(stem)) => Some((head(stem).to_string(), key(stem).to_string())),
+        (None, None) => None,
+    }
+}
+
+/// `<crate>.<codegen unit>.<session>`, the name of an object without its extensions.
+fn crate_and_session(object: &str) -> Option<(&str, &str)> {
+    let mut parts = object.split('.');
     let (krate, cgu, session) = (parts.next()?, parts.next()?, parts.next()?);
-    (parts.next().is_none() && [krate, cgu, session].iter().all(|p| !p.is_empty()))
-        .then(|| (format!("{krate}.rcgu"), session.to_string()))
+    let whole = parts.next().is_none() && [krate, cgu, session].iter().all(|p| !p.is_empty());
+    whole.then_some((krate, session))
 }
 
 /// After a build into `target_dir`: counts it as ended and, unless the process still needs
@@ -337,11 +350,13 @@ fn prune_dir(dir: &Path, used: &BTreeSet<String>) -> u64 {
         let Some(version) = version_of(&name) else {
             continue;
         };
-        let (head, key) = (&version.0, &version.1);
+        let head = &version.0;
         if keep.contains(&version)
             || !heads.contains(head.as_str())
-            || cargo_keys.contains(key)
+            || versioned_stem(&name).is_some_and(|stem| cargo_keys.contains(key(stem)))
             || cargo_objects.contains(head)
+            // rustc writes an object as a file: a directory with such a name is not ours.
+            || (head.ends_with(".rcgu") && !entry.file_type().is_ok_and(|t| t.is_file()))
         {
             continue;
         }

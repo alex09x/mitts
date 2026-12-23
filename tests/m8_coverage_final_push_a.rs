@@ -9,9 +9,8 @@
  */
 
 use mitts::cli::coverage::{handle_coverage, CoverageArgs};
-use mitts::cli::diagnostic::render_compiler_diagnostics;
 use mitts::cli::handlers::{handle_clean, handle_explain, handle_fetch, handle_gc};
-use mitts::cli::test::{create_test_progress_callback, handle_test, TestArgs};
+use mitts::cli::test::{handle_test, TestArgs};
 use mitts::cli::{CleanArgs, ExplainArgs, FetchArgs, GcArgs};
 use std::fs;
 
@@ -80,7 +79,7 @@ edition = "2021"
 }
 
 #[test]
-fn test_m8_cli_test_and_progress_callback() {
+fn test_m8_cli_test_in_release() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let manifest = root.join("Cargo.toml");
@@ -117,23 +116,6 @@ path = "tests/test.rs"
         ..Default::default()
     };
     assert_eq!(handle_test(&test_args), 0);
-
-    // Progress callback with None progress bar (prints to stdout)
-    let cb = create_test_progress_callback(None);
-    cb.0(mitts::adapter::BuildProgressEvent::InitTotal {
-        total: 5,
-        cached: 2,
-    });
-    cb.0(mitts::adapter::BuildProgressEvent::Compiling(
-        "crate_a".into(),
-    ));
-    cb.0(mitts::adapter::BuildProgressEvent::UnitFinished);
-    cb.0(mitts::adapter::BuildProgressEvent::CompilerMessage(
-        "warning: sample".into(),
-    ));
-    cb.0(mitts::adapter::BuildProgressEvent::Diagnostic(
-        "sample diagnostic".into(),
-    ));
 }
 
 #[test]
@@ -180,26 +162,4 @@ path = "tests/dummy.rs"
     };
     let code = handle_coverage(&cov_args);
     assert_eq!(code, 0);
-}
-
-#[test]
-fn test_m8_render_compiler_diagnostics_edge_cases() {
-    // 1. Unparseable error triggering diagnostics.is_empty() fallback
-    let unparseable = "Some unformatted fatal rustc panic or unexpected message\n";
-    render_compiler_diagnostics(unparseable, false);
-    render_compiler_diagnostics(unparseable, true);
-
-    // 2. Structured error with command and cwd in verbose mode
-    let structured = r#"
-rustc failed for unit 'pkg@1.0.0::bin:test'
-command: rustc src/main.rs -o target/test
-cwd: /tmp/project
-(exit code 1)
-error[E0308]: mismatched types
- --> src/main.rs:10:5
-  |
-  = help: expected bool, found integer
-"#;
-    render_compiler_diagnostics(structured, true);
-    render_compiler_diagnostics(structured, false);
 }

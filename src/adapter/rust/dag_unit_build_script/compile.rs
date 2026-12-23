@@ -8,19 +8,29 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use crate::adapter::rust::compiler_args::diagnostics::format_args;
+use crate::adapter::rust::compiler_resolve::RustcOutput;
 use crate::adapter::rust::manifest::CargoToml;
-use crate::adapter::rust::types::PlannedCompilationUnit;
+use crate::adapter::rust::types::{DiagnosticFormat, PlannedCompilationUnit};
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// What rustc said about a build script that does not compile.
+#[derive(Debug, thiserror::Error)]
+#[error("Failed to compile build.rs for '{package}': {}", .output.stderr)]
+pub struct ScriptNotCompiled {
+    package: String,
+    pub output: RustcOutput,
+}
+
 pub struct BuildScriptCompileArgs<'a> {
     pub unit: &'a PlannedCompilationUnit,
+    /// Where the executable (`build_script_build`) and its dep-info go.
     pub staging_dir: &'a Path,
     pub pkg_dir: &'a Path,
     pub pkg_toml: &'a CargoToml,
     pub build_rs: &'a Path,
-    pub bin_path: &'a Path,
     pub release: bool,
     pub features: &'a [String],
     pub cas_artifacts_dir: Option<&'a Path>,
@@ -33,6 +43,8 @@ pub struct BuildScriptCompileArgs<'a> {
     pub link_searches: &'a [String],
     /// The host linker and RUSTFLAGS the script is compiled with (both in its key).
     pub platform: &'a crate::adapter::rust::build_script_tool_env::ScriptPlatform,
+    /// The format the user asked diagnostics in (`--message-format`).
+    pub diagnostics: DiagnosticFormat,
 }
 
 pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<()> {
@@ -106,9 +118,12 @@ pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<(
     }
     let c_bin = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     compile_cmd
-        .args(["--emit=dep-info,link", "-o"])
-        .arg(args.bin_path)
+        .args(["--emit=dep-info,link", "--out-dir"])
+        .arg(args.staging_dir)
+        .args(format_args(args.diagnostics))
         .env("CARGO_MANIFEST_DIR", args.pkg_dir)
+        .env("CARGO_MANIFEST_PATH", &args.unit.manifest_path)
+        .env("CARGO_CRATE_NAME", "build_script_build")
         .envs([
             ("CARGO", &c_bin),
             ("CARGO_PKG_NAME", &args.unit.package_name),
@@ -248,23 +263,31 @@ pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<(
     }
 
     let verbosity = crate::core::verbosity::level();
+    let command_line = crate::core::verbosity::render_command(&compile_cmd, verbosity >= 2);
     if verbosity >= 1 {
-        eprintln!(
-            "     Running `{}`",
-            crate::core::verbosity::render_command(&compile_cmd, verbosity >= 2)
-        );
+        eprintln!("     Running `{command_line}`");
     }
     let running =
         crate::adapter::rust::unit_watch::track_build_script(args.unit, &compile_cmd, "compile");
-    let compile_status = compile_cmd.output().context("Failed to compile build.rs")?;
+    let compiled = compile_cmd.output().context("Failed to compile build.rs")?;
     drop(running);
-    if !compile_status.status.success() {
-        let err = String::from_utf8_lossy(&compile_status.stderr);
-        bail!(
-            "Failed to compile build.rs for '{}': {}",
-            args.unit.package_name,
-            err
-        );
+    if !compiled.status.success() {
+        return Err(ScriptNotCompiled {
+            package: args.unit.package_name.clone(),
+            output: RustcOutput {
+                success: false,
+                exit_code: 101,
+                status: compiled.status,
+                stdout: String::from_utf8_lossy(&compiled.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&compiled.stderr).into_owned(),
+                command_line,
+                working_dir: Some(args.pkg_dir.to_path_buf()),
+                primary_output: None,
+                metadata_output: None,
+                link_time: None,
+            },
+        }
+        .into());
     }
     Ok(())
 }

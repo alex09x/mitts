@@ -65,7 +65,7 @@ pub fn run_native_dag_build(
     for unit in &explanation.units {
         for var in &unit.env_vars {
             if var == "OUT_DIR"
-                || var == "CARGO_MANIFEST_DIR"
+                || super::env_macro_scope::holds_checkout_path(var)
                 || var == "CARGO_CRATE_NAME"
                 || var == "CARGO_BIN_NAME"
                 || var.starts_with("CARGO_PKG_")
@@ -119,6 +119,11 @@ pub fn run_native_dag_build(
     );
 
     let mut compile_errors: Vec<String> = Vec::new();
+    // A unit's own failure is shown when it happens; an error of the run itself, here.
+    let run_failed = |text: String| {
+        super::unit_output::show_error(opt, format!("error: {text}\n"));
+        text
+    };
     let concurrency = max_concurrency.min(total_units.max(1));
 
     let build_deps_dir = opt
@@ -252,9 +257,7 @@ pub fn run_native_dag_build(
 
         for handle in handles {
             match handle.join() {
-                Ok(Err(err)) => {
-                    compile_errors.push(format!("{:#}", err));
-                }
+                Ok(Err(err)) => compile_errors.push(run_failed(format!("{err:#}"))),
                 Err(panic_err) => {
                     let msg = if let Some(s) = panic_err.downcast_ref::<&str>() {
                         s.to_string()
@@ -263,7 +266,7 @@ pub fn run_native_dag_build(
                     } else {
                         "Unknown worker thread panic".to_string()
                     };
-                    compile_errors.push(format!("Worker thread panicked: {}", msg));
+                    compile_errors.push(run_failed(format!("Worker thread panicked: {msg}")));
                 }
                 Ok(Ok(())) => {}
             }
@@ -311,9 +314,9 @@ pub fn run_native_dag_build(
     if !aborted {
         let (done, total) = work_queue.completed_and_total();
         if done < total {
-            compile_errors.push(format!(
+            compile_errors.push(run_failed(format!(
                 "DAG execution stalled: only {done} of {total} compilation units completed"
-            ));
+            )));
         }
     }
 

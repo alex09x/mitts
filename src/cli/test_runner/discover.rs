@@ -27,6 +27,7 @@ pub fn discover_test_binaries(
     root_dir: &Path,
 ) -> Result<(DiscoveredBinaries, usize)> {
     let mut test_binaries = Vec::new();
+    let mut order = HashMap::new();
     let mut cli_binaries = HashMap::new();
     let mut pkg_cli_bins: HashMap<String, Vec<(String, PathBuf)>> = HashMap::new();
 
@@ -36,6 +37,7 @@ pub fn discover_test_binaries(
             if action.id.contains("::test:") || action.id.contains("::custom-test:") {
                 for out in &action.outputs {
                     if is_executable_binary(out) {
+                        order.insert(out.clone(), run_order(&action.id, &action.env));
                         test_binaries.push((
                             action.description.clone(),
                             out.clone(),
@@ -140,7 +142,7 @@ pub fn discover_test_binaries(
         manifest_test_target_count += test_targets.len();
     }
 
-    test_binaries.sort_by(|a, b| a.1.cmp(&b.1));
+    test_binaries.sort_by(|a, b| (order.get(&a.1), &a.1).cmp(&(order.get(&b.1), &b.1)));
     test_binaries.dedup_by(|a, b| a.1 == b.1);
 
     Ok((
@@ -150,6 +152,22 @@ pub fn discover_test_binaries(
         },
         manifest_test_target_count,
     ))
+}
+
+/// Where Cargo runs this test executable: packages by name, and in a package the library's unit
+/// tests, then those of each binary, then the integration tests by name. A run that stops at the
+/// first failure reports the same one, and a broken unit test before the longer tests (#395).
+fn run_order(action_id: &str, env: &HashMap<String, String>) -> (String, String, u8, String) {
+    use crate::adapter::rust::manifest_models::TestRole;
+    let (package_id, unit) = action_id.split_once("::").unwrap_or((action_id, ""));
+    let target = unit.split(':').nth(1).unwrap_or(unit);
+    let (rank, name) = match crate::adapter::rust::test_selection::test_role(target) {
+        TestRole::LibUnit => (0, String::new()),
+        TestRole::BinUnit(bin) => (1, bin),
+        _ => (2, target.to_string()),
+    };
+    let package = env.get("CARGO_PKG_NAME").cloned().unwrap_or_default();
+    (package, package_id.to_string(), rank, name)
 }
 
 pub(super) fn is_executable_binary(path: &Path) -> bool {

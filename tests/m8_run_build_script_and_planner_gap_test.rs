@@ -124,7 +124,7 @@ fn main() {
     assert!(err.is_err());
     let err_str = err.unwrap_err().to_string();
     assert!(
-        err_str.contains("build.rs failed for 'bs_fail'")
+        err_str.contains("failed to run custom build command for `bs_fail v0.1.0")
             && err_str.contains("custom build script fatal error")
     );
 }

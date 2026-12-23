@@ -290,7 +290,7 @@ fn create_unit(
     let env_vars: Vec<String> = env_vars
         .iter()
         .filter(|v| {
-            v.as_str() != "CARGO_MANIFEST_DIR"
+            !super::env_macro_scope::holds_checkout_path(v)
                 || super::env_macro_scope::unit_reads_manifest_dir_with(
                     pkg_dir,
                     &target.src_path,

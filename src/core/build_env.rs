@@ -33,6 +33,7 @@ fn relevant_env_vars(vars: impl Iterator<Item = (String, String)>) -> Vec<(Strin
     let mut relevant: Vec<(String, String)> = vars
         .filter(|(k, _)| {
             if k == "CARGO_MANIFEST_DIR"
+                || k == "CARGO_MANIFEST_PATH"
                 || k == "CARGO_TARGET_DIR"
                 || k == "CARGO_BUILD_TARGET_DIR"
                 || k == "CARGO_TERM_COLOR"

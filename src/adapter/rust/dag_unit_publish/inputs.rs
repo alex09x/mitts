@@ -20,7 +20,7 @@ pub fn record_extra_inputs_in_ctx(
     for (path_str, hash) in extra_inputs {
         if let Some(var_name) = path_str.strip_prefix("env:") {
             if var_name == "OUT_DIR"
-                || var_name == "CARGO_MANIFEST_DIR"
+                || crate::adapter::rust::env_macro_scope::holds_checkout_path(var_name)
                 || var_name == "CARGO_CRATE_NAME"
                 || var_name == "CARGO_BIN_NAME"
                 || var_name.starts_with("CARGO_PKG_")

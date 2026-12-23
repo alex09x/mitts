@@ -8,50 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use miette::Diagnostic;
-use mitts::cli::diagnostic::{render_compiler_diagnostics, CompilerDiagnostic};
 use mitts::core::build_logger::BuildLogger;
 use std::fs;
 use std::time::Duration;
-
-#[test]
-fn test_m8_compiler_diagnostic_rendering_and_methods() {
-    // 1. Diagnostic with all fields
-    let diag = CompilerDiagnostic {
-        header: "mismatched types".to_string(),
-        code: Some("E0308".to_string()),
-        src: None,
-        span: None,
-        label: Some("expected `i32`, found `&str`".to_string()),
-        help: Some("try calling `.parse()`".to_string()),
-    };
-
-    assert_eq!(diag.code().unwrap().to_string(), "E0308");
-    assert_eq!(diag.help().unwrap().to_string(), "try calling `.parse()`");
-    assert_eq!(diag.severity(), Some(miette::Severity::Error));
-    assert!(diag.source_code().is_none());
-    assert!(diag.labels().is_none());
-
-    // 2. render_compiler_diagnostics empty and fallback
-    render_compiler_diagnostics("", false);
-    render_compiler_diagnostics("   \n  \t", true);
-
-    // Unstructured error
-    render_compiler_diagnostics("error: link failure: cannot find -lmissing_lib\n", true);
-
-    // Standard compiler diagnostic format
-    let rustc_stderr = r#"
-error[E0425]: cannot find value `foo` in this scope
- --> src/main.rs:2:5
-  |
-2 |     foo();
-  |     ^^^ not found in this scope
-  |
-  = help: consider importing this function
-"#;
-    render_compiler_diagnostics(rustc_stderr, true);
-    render_compiler_diagnostics(rustc_stderr, false);
-}
 
 #[test]
 fn test_m8_build_logger_lifecycle_and_file_output() {

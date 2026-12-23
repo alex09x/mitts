@@ -74,8 +74,9 @@ pub fn watch(sink: Sink) -> Option<WatchGuard> {
             let (flag, wake) = &*stop_in_thread;
             loop {
                 let stopped = flag.lock().unwrap_or_else(PoisonError::into_inner);
+                // The flag is looked at before the wait: a build can be over by now.
                 let (stopped, _) = wake
-                    .wait_timeout(stopped, interval)
+                    .wait_timeout_while(stopped, interval, |stopped| !*stopped)
                     .unwrap_or_else(PoisonError::into_inner);
                 if *stopped {
                     return;

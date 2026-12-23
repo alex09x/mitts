@@ -26,10 +26,13 @@ fn fixture_manifest() -> PathBuf {
 fn test_m8_cli_handle_build_and_run() {
     let manifest = fixture_manifest();
     let temp_cache = tempfile::tempdir().expect("cache tempdir");
+    // The tests run in parallel: in the fixture's own `target` one replaced another's program.
+    let temp_target = tempfile::tempdir().expect("target tempdir");
 
     let b_args = BuildArgs {
         manifest_path: Some(manifest.clone()),
         cache_dir: Some(temp_cache.path().to_path_buf()),
+        target_dir: Some(temp_target.path().to_path_buf()),
         native: true,
         ..Default::default()
     };
@@ -48,10 +51,13 @@ fn test_m8_cli_handle_build_and_run() {
 fn test_m8_cli_handle_check_and_clippy() {
     let manifest = fixture_manifest();
     let temp_cache = tempfile::tempdir().expect("cache tempdir");
+    // The tests run in parallel: in the fixture's own `target` one replaced another's program.
+    let temp_target = tempfile::tempdir().expect("target tempdir");
 
     let c_args = CheckArgs {
         manifest_path: Some(manifest.clone()),
         cache_dir: Some(temp_cache.path().to_path_buf()),
+        target_dir: Some(temp_target.path().to_path_buf()),
         ..Default::default()
     };
     let code = handle_check(&c_args);
@@ -60,6 +66,7 @@ fn test_m8_cli_handle_check_and_clippy() {
     let clip_args = ClippyArgs {
         manifest_path: Some(manifest.clone()),
         cache_dir: Some(temp_cache.path().to_path_buf()),
+        target_dir: Some(temp_target.path().to_path_buf()),
         ..Default::default()
     };
     let clip_code = handle_clippy(&clip_args);
@@ -83,10 +90,13 @@ fn test_m8_cli_handle_fmt() {
 fn test_m8_cli_handle_test_and_filter() {
     let manifest = fixture_manifest();
     let temp_cache = tempfile::tempdir().expect("cache tempdir");
+    // The tests run in parallel: in the fixture's own `target` one replaced another's program.
+    let temp_target = tempfile::tempdir().expect("target tempdir");
 
     let t_args = TestArgs {
         manifest_path: Some(manifest.clone()),
         cache_dir: Some(temp_cache.path().to_path_buf()),
+        target_dir: Some(temp_target.path().to_path_buf()),
         filter: Some("test_answer".to_string()),
         ..Default::default()
     };
@@ -96,6 +106,7 @@ fn test_m8_cli_handle_test_and_filter() {
     let no_run_args = TestArgs {
         manifest_path: Some(manifest.clone()),
         cache_dir: Some(temp_cache.path().to_path_buf()),
+        target_dir: Some(temp_target.path().to_path_buf()),
         no_run: true,
         ..Default::default()
     };

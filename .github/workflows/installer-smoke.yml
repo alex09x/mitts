@@ -47,6 +47,7 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected-sha }}
           REQUIRE_NOTARIZED: ${{ inputs.require-notarized }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           temporary=$(mktemp -d)
@@ -78,6 +79,15 @@ jobs:
             "https://github.com/alex09x/mitts/releases/download/$tag/$asset" -o "$temporary/$asset"
           tar -xzf "$temporary/$asset" -C "$temporary" mitts BUILD.txt
           cmp "$temporary/mitts" "$temporary/prefix/bin/mitts"
+          # The command the release notes give a user for checking who built the archive.
+          gh attestation verify "$temporary/$asset" --repo alex09x/mitts
+          # What a new user does first: a project, built and run by the installed binary.
+          (
+            cd "$RUNNER_TEMP"
+            "$temporary/prefix/bin/mitts" new first-build
+            cd first-build
+            test "$("$temporary/prefix/bin/mitts" run -q)" = "Hello, world!"
+          )
           if [[ "$RUNNER_OS" == macOS && "$REQUIRE_NOTARIZED" == true ]]; then
             [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
             codesign --verify --strict -R "=anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$temporary/prefix/bin/mitts"
@@ -101,6 +111,7 @@ jobs:
         env:
           EXPECTED_TAG: ${{ inputs.expected-tag }}
           EXPECTED_SHA: ${{ inputs.expected-sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $temporary = Join-Path $env:RUNNER_TEMP 'public-install'
@@ -132,5 +143,12 @@ jobs:
           New-Item -ItemType Directory -Path $unpacked | Out-Null
           & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $unpacked mitts.exe BUILD.txt
           if ((Get-FileHash (Join-Path $unpacked 'mitts.exe')).Hash -ne (Get-FileHash $binary).Hash) { throw 'installed bytes differ from the release archive' }
+          gh attestation verify $archive --repo alex09x/mitts
+          if ($LASTEXITCODE -ne 0) { throw 'the archive has no valid build attestation' }
+          Set-Location $env:RUNNER_TEMP
+          & $binary new first-build
+          Set-Location first-build
+          $hello = (& $binary run -q)
+          if ($hello -ne 'Hello, world!') { throw "the first build printed: $hello" }
           Get-Content (Join-Path $unpacked 'BUILD.txt')
           Write-Host "PUBLIC INSTALL OK: $version / x86_64-pc-windows-msvc"

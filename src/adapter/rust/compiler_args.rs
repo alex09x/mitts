@@ -45,11 +45,7 @@ pub(super) fn build_compiler_command_with_linker(
         }
     }
 
-    let clean_crate = if inv.unit.kind == "test" && inv.unit.target_name.ends_with("_unit_test") {
-        inv.unit.package_name.replace('-', "_")
-    } else {
-        inv.unit.target_name.replace('-', "_")
-    };
+    let clean_crate = super::unit_env::crate_name(inv.unit);
     let edition = inv.unit.edition.as_deref().unwrap_or("2015");
     let profile = super::profile::resolve_unit_profile_for(
         &inv.unit.manifest_path,
@@ -70,15 +66,10 @@ pub(super) fn build_compiler_command_with_linker(
         inv.unit.kind.as_str(),
         "proc-macro" | "custom-build" | "build-script"
     );
-    let is_primary_target = inv.unit.is_primary && (!inv.unit.for_host || is_host_kind);
-    // The mode the action key uses: a non-primary unit is compiled by rustc for `clippy`
-    // exactly as for `check`, so both must agree on its crate identity and session.
-    let effective_mode = if inv.mode == BuildMode::Clippy && !is_primary_target {
-        BuildMode::Check
-    } else {
-        inv.mode
-    };
-    let incremental_dir = incremental::session_root(inv, &profile, effective_mode);
+    let is_primary_target = inv.unit.is_primary_target();
+    // The session is the unit's only while this process holds it; the identity always is.
+    let is_incremental = incremental::applies(inv.unit, &profile);
+    let incremental_dir = incremental::held_session(inv.out_dir).filter(|_| is_incremental);
     let compiler_bin = if inv.mode == BuildMode::Clippy && is_primary_target {
         resolve_clippy_driver()
     } else {
@@ -143,7 +134,7 @@ pub(super) fn build_compiler_command_with_linker(
     } else {
         is_proc_macro || is_check_only || (!is_bin && native_crate_types.is_empty())
     };
-    let meta_pair: Vec<&str> = if incremental_dir.is_some() {
+    let meta_pair: Vec<&str> = if is_incremental {
         Vec::new()
     } else {
         vec!["-C", &meta_arg, "-C", &extra_fn_arg]
@@ -444,7 +435,7 @@ pub(super) fn build_compiler_command_with_linker(
             crate_types::is_path_package(inv.unit),
             unit_triple,
         );
-    if native_library && incremental_dir.is_none() {
+    if native_library && !is_incremental {
         cmd.args(["-C", &meta_arg]);
         if native_library_suffixed {
             cmd.args(["-C", &extra_fn_arg]);
@@ -491,14 +482,14 @@ pub(super) fn build_compiler_command_with_linker(
             super::compiler_remap::append_aliases(&mut cmd, inv.out_dir, &recorded);
         }
     }
-    if incremental_dir.is_some() {
+    if is_incremental {
         // The arguments rustc really gets for this unit, filtered as the action key is.
         let unit_is_host = inv.unit.for_host || is_host_kind;
         let forwarded = diagnostics::forwarded_extra_args(inv, unit_is_host, is_primary_target);
         let stable = incremental::stable_metadata_key(
             inv,
             &profile,
-            effective_mode,
+            inv.unit.effective_mode(inv.mode),
             &forwarded,
             &target_rustflags,
             explicit_target.as_deref(),

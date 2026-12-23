@@ -59,16 +59,14 @@ impl<'a> RustcInvocation<'a> {
         let (mut cmd, clean_crate, is_pipelined_lib) =
             super::compiler_args::build_compiler_command_with_linker(&self, native_linker)?;
 
-        let command_line = format!("{:?}", cmd);
         let working_dir = cmd.get_current_dir().map(Path::to_path_buf);
         let verbosity = crate::core::verbosity::level();
+        let command_line = crate::core::verbosity::render_command(&cmd, verbosity >= 2);
         if verbosity >= 1 {
-            eprintln!(
-                "     Running `{}`",
-                crate::core::verbosity::render_command(&cmd, verbosity >= 2)
-            );
+            eprintln!("     Running `{command_line}`");
         }
         let link_report = super::link_timing::report_of(&cmd);
+        let linker_stand_in = super::link_timing::stand_in(&cmd);
         let running = super::unit_watch::track_rustc(self.unit, &cmd);
         if is_pipelined_lib && super::unit_watch::emits_metadata(&cmd) {
             // rustc writes the `.rmeta` when its front end is done: the rest is codegen.
@@ -84,7 +82,7 @@ impl<'a> RustcInvocation<'a> {
         #[cfg(windows)]
         let _args_file = response::shorten(&mut cmd, self.out_dir)?;
 
-        let (success, mut exit_code, stdout, stderr, mut primary_output, mut metadata_output) =
+        let (status, mut exit_code, stdout, mut stderr, mut primary_output, mut metadata_output) =
             if is_pipelined_lib {
                 let preserve_json = super::compiler_args::diagnostics::resolve_diagnostic_format(
                     self.extra_compiler_args,
@@ -96,7 +94,7 @@ impl<'a> RustcInvocation<'a> {
                     on_metadata,
                 )?;
                 (
-                    res.success,
+                    res.status,
                     res.exit_code,
                     res.stdout,
                     res.stderr,
@@ -108,14 +106,17 @@ impl<'a> RustcInvocation<'a> {
                     format!("Failed to execute rustc for unit '{}'", self.unit.unit_id())
                 })?;
                 let code = output.status.code().unwrap_or(1);
-                let success = output.status.success();
                 let stdout = String::from_utf8_lossy(&output.stdout).to_string();
                 let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-                (success, code, stdout, stderr, None, None)
+                (output.status, code, stdout, stderr, None, None)
             };
 
+        let success = status.success();
         if !success {
             exit_code = 101;
+            if let Some((stand_in, linker)) = &linker_stand_in {
+                stderr = stderr.replace(stand_in, linker);
+            }
         }
         let link_time = link_report.as_deref().and_then(super::link_timing::collect);
 
@@ -214,6 +215,7 @@ impl<'a> RustcInvocation<'a> {
         Ok(RustcOutput {
             success,
             exit_code,
+            status,
             stdout,
             stderr,
             command_line,

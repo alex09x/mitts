@@ -8,14 +8,14 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use crate::adapter::{BuildProgressCallback, BuildProgressEvent, RustAdapter, RustBuildOptions};
-use crate::cli::diagnostic::render_compiler_diagnostics;
+use crate::adapter::{RustAdapter, RustBuildOptions};
+use crate::cli::build_progress;
 use crate::cli::message_format::{self, MessageFormat};
 use crate::cli::terminal::TerminalGuard;
 use crate::cli::ui::Ui;
 use crate::cli::BuildArgs;
 use crate::core::ActionKind;
-use anstream::{eprint, eprintln, println};
+use anstream::eprintln;
 
 pub fn to_rust_options(args: &BuildArgs) -> RustBuildOptions {
     let mut extra_args = args.extra_args.clone();
@@ -78,105 +78,11 @@ pub fn to_rust_options(args: &BuildArgs) -> RustBuildOptions {
     opt
 }
 
-pub fn create_progress_callback(progress: Option<indicatif::ProgressBar>) -> BuildProgressCallback {
-    let progress_clone = progress;
-    BuildProgressCallback(std::sync::Arc::new(move |event| match event {
-        BuildProgressEvent::InitTotal { total, cached } => {
-            if let Some(ref pb) = progress_clone {
-                Ui::set_build_progress_total(pb, total, cached);
-                pb.set_message("Compiling...".to_string());
-            } else {
-                println!(
-                    "[mitts::dag] Initialized DAG: {} units ({} pre-cached)",
-                    total, cached
-                );
-            }
-        }
-        BuildProgressEvent::Compiling(crate_name) => {
-            if let Some(ref pb) = progress_clone {
-                pb.set_message(format!("• {}", crate_name));
-            } else {
-                println!("[mitts::compile] • {}", crate_name);
-            }
-        }
-        BuildProgressEvent::Running(message) => {
-            if let Some(ref pb) = progress_clone {
-                pb.set_message(message);
-            }
-        }
-        BuildProgressEvent::UnitFinished => {
-            if let Some(ref pb) = progress_clone {
-                if pb.position() >= pb.length().unwrap_or(0) {
-                    pb.set_length(pb.position() + 1);
-                }
-                pb.inc(1);
-                super::term_progress::set(pb.position(), pb.length());
-            }
-        }
-        BuildProgressEvent::UnitFailed => super::term_progress::fail(),
-        BuildProgressEvent::CompilerMessage(rendered) => {
-            if let Some(ref pb) = progress_clone {
-                if pb.is_hidden() {
-                    if rendered.ends_with('\n') {
-                        eprint!("{}", rendered);
-                    } else {
-                        eprintln!("{}", rendered);
-                    }
-                } else {
-                    pb.println(rendered);
-                }
-            } else if rendered.ends_with('\n') {
-                eprint!("{}", rendered);
-            } else {
-                eprintln!("{}", rendered);
-            }
-        }
-        BuildProgressEvent::Diagnostic(line) => {
-            if let Some(ref pb) = progress_clone {
-                if pb.is_hidden() {
-                    if line.ends_with('\n') {
-                        eprint!("{}", line);
-                    } else {
-                        eprintln!("{}", line);
-                    }
-                } else {
-                    pb.println(line);
-                }
-            } else if line.ends_with('\n') {
-                eprint!("{}", line);
-            } else {
-                eprintln!("{}", line);
-            }
-        }
-    }))
-}
-
-pub(crate) fn create_quiet_progress_callback() -> BuildProgressCallback {
-    BuildProgressCallback(std::sync::Arc::new(|event| {
-        let text = match event {
-            BuildProgressEvent::CompilerMessage(text) | BuildProgressEvent::Diagnostic(text) => {
-                text
-            }
-            BuildProgressEvent::InitTotal { .. }
-            | BuildProgressEvent::Compiling(_)
-            | BuildProgressEvent::Running(_)
-            | BuildProgressEvent::UnitFinished
-            | BuildProgressEvent::UnitFailed => return,
-        };
-        if text.ends_with('\n') {
-            eprint!("{text}");
-        } else {
-            eprintln!("{text}");
-        }
-    }))
-}
-
 pub fn render_build_result(
     plan: &crate::core::BuildPlan,
     result: &crate::core::ActionResult,
     profile: &str,
     start: std::time::Instant,
-    is_verbose: bool,
 ) -> i32 {
     let dur = format!("{:.2}s", start.elapsed().as_secs_f64());
     if result.success {
@@ -236,7 +142,7 @@ pub fn render_build_result(
         }
         0
     } else {
-        render_compiler_diagnostics(&result.stderr, is_verbose);
+        // The build has shown what failed.
         result.exit_code
     }
 }
@@ -278,9 +184,9 @@ pub fn handle_build(args: &BuildArgs) -> i32 {
     };
 
     opt.progress = Some(if args.quiet {
-        create_quiet_progress_callback()
+        build_progress::compiler_output_only()
     } else {
-        create_progress_callback(progress.clone())
+        build_progress::callback(progress.clone(), "Compiling...", "mitts::compile")
     });
 
     let build_res = RustAdapter::build(&opt);
@@ -306,7 +212,7 @@ pub fn handle_build(args: &BuildArgs) -> i32 {
     }
     match build_res {
         Ok((_plan, result)) if args.quiet && result.success => 0,
-        Ok((plan, result)) => render_build_result(&plan, &result, profile, start, is_verbose),
+        Ok((plan, result)) => render_build_result(&plan, &result, profile, start),
         Err(err) => {
             Ui::report_error(&err);
             1

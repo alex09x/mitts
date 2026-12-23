@@ -23,6 +23,8 @@ use std::time::{Duration, SystemTime};
 pub struct RustcOutput {
     pub success: bool,
     pub exit_code: i32,
+    /// How the process ended: `exit_code` does not tell a killed compiler from a failed one.
+    pub status: std::process::ExitStatus,
     pub stdout: String,
     pub stderr: String,
     pub command_line: String,

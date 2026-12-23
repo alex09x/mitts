@@ -19,26 +19,12 @@ use mitts::adapter::rust::inputs::append_unit_dep_info_inputs;
 use mitts::adapter::rust::source_lookup::find_crate_source_dir;
 use mitts::adapter::rust::types::PlannedCompilationUnit;
 use mitts::adapter::rust::{BuildMode, RustAdapter, RustBuildOptions};
-use mitts::cli::diagnostic::render_compiler_diagnostics;
 use mitts::cli::handlers::handle_gc;
 use mitts::cli::test::{handle_test, TestArgs};
 use mitts::cli::GcArgs;
 use mitts::core::lock::FileLock;
 use mitts::core::reflink::reflink_or_copy;
 use mitts::core::source_store::SourceStore;
-
-#[test]
-fn test_m8_diagnostic_fallback_and_malformed_sections() {
-    // 1. Diagnostics empty fallback (unstructured panic/abort)
-    render_compiler_diagnostics("fatal: unexpected internal compiler error\n", false);
-    render_compiler_diagnostics("aborting due to 1 internal error", true);
-
-    // 2. Split section without trailing quote
-    render_compiler_diagnostics(
-        "=== Compilation failed for unit malformed_no_quote\nerror: internal issue\n",
-        false,
-    );
-}
 
 #[test]
 fn test_m8_adapter_detect_toolchain_cache_and_build_native() {

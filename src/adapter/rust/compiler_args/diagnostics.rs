@@ -164,24 +164,19 @@ pub(crate) fn append_extra_and_diagnostic_args(
             }
         }
     } else {
-        match diag_format {
-            DiagnosticFormat::Human => {
-                cmd.arg("--color=never");
-            }
-            DiagnosticFormat::Short => {
-                cmd.args([SHORT_DIAGNOSTICS_ARG, "--color=never"]);
-            }
-            DiagnosticFormat::Json => {
-                cmd.arg(JSON_DIAGNOSTICS_ARG);
-            }
-            DiagnosticFormat::JsonShort => {
-                cmd.args([JSON_DIAGNOSTICS_ARG, JSON_DIAG_SHORT_ARG]);
-            }
-            DiagnosticFormat::JsonAnsi => {
-                cmd.args([JSON_DIAGNOSTICS_ARG, JSON_DIAG_ANSI_ARG]);
-            }
-        }
+        cmd.args(format_args(diag_format));
     }
 
     is_pipelined_lib
+}
+
+/// The arguments that make a compiler write its diagnostics in `format`.
+pub(crate) fn format_args(format: DiagnosticFormat) -> &'static [&'static str] {
+    match format {
+        DiagnosticFormat::Human => &["--color=never"],
+        DiagnosticFormat::Short => &[SHORT_DIAGNOSTICS_ARG, "--color=never"],
+        DiagnosticFormat::Json => &[JSON_DIAGNOSTICS_ARG],
+        DiagnosticFormat::JsonShort => &[JSON_DIAGNOSTICS_ARG, JSON_DIAG_SHORT_ARG],
+        DiagnosticFormat::JsonAnsi => &[JSON_DIAGNOSTICS_ARG, JSON_DIAG_ANSI_ARG],
+    }
 }

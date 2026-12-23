@@ -78,6 +78,55 @@ fn keyless_object_files_are_versions_by_their_compile() {
     }
 }
 
+/// A library's objects carry the library's key, which stays the same from edit to edit: the
+/// key did not tell the versions apart, and every edit left a full set of objects behind
+/// (1.8 GB in one macOS checkout).
+#[test]
+fn objects_with_a_key_are_versions_by_their_compile_too() {
+    assert_eq!(
+        version_of(&format!("app-{K1}.aaa.s1.rcgu.o")),
+        Some(("app-.rcgu".to_string(), format!("{K1}.s1")))
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let deps = dir.path().join("debug/deps");
+    let old = [
+        format!("app-{K1}.aaa.s1.rcgu.o"),
+        format!("app-{K1}.bbb.s1.rcgu.dwo"),
+        // Without incremental compilation the key changes instead.
+        format!("app-{K2}.aaa.s0.rcgu.o"),
+    ];
+    let new = [
+        format!("app-{K1}.aaa.s2.rcgu.o"),
+        format!("app-{K1}.bbb.s2.rcgu.dwo"),
+    ];
+    let others = [
+        // The program `app`, which this build did not use, and the library's other files.
+        "app.ccc.s1.rcgu.o".to_string(),
+        format!("libapp-{K1}.rlib"),
+    ];
+    let all: Vec<String> = old.iter().chain(&new).chain(&others).cloned().collect();
+    files(&deps, &all);
+    let kept = deps.join(format!("app-{K1}.aaa.saved.rcgu.o"));
+    fs::create_dir(&kept).unwrap();
+    fs::write(kept.join("notes"), "x").unwrap();
+
+    let used: BTreeSet<String> = new.iter().cloned().collect();
+    assert!(prune_dir(&deps, &used) > 0);
+    assert!(kept.join("notes").exists(), "a directory is not an object");
+    for name in &old {
+        assert!(!deps.join(name).exists(), "{name}");
+    }
+    for name in new.iter().chain(&others) {
+        assert!(deps.join(name).exists(), "{name}");
+    }
+
+    // Cargo's library objects have a key of their own and stay.
+    files(&deps, &[format!("app-{K3}.aaa.s1.rcgu.o")]);
+    fs::create_dir_all(dir.path().join(format!("debug/.fingerprint/app-{K3}"))).unwrap();
+    prune_dir(&deps, &used);
+    assert!(deps.join(format!("app-{K3}.aaa.s1.rcgu.o")).exists());
+}
+
 /// Cargo's objects in the same target carry no key either: a crate Cargo built there keeps
 /// all of them.
 #[test]

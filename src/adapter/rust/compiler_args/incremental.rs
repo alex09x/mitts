@@ -25,6 +25,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod stale;
+
 /// Directory under `<target>/<profile>` holding Mitts' rustc incremental sessions.
 pub(crate) const SESSIONS_DIR: &str = "mitts-incremental";
 
@@ -49,28 +51,57 @@ pub(crate) fn unit_applies(unit: &PlannedCompilationUnit, release: bool, mode: B
         .is_ok_and(|p| applies(unit, &p))
 }
 
-/// A staging directory that is the same on every build of this unit in this checkout.
+/// A staging directory that is the same on every build of this unit in this checkout, held by
+/// this process together with the unit's session ([`held_session`]).
 ///
 /// rustc drops an incremental session whose tracked command-line options changed, and
 /// the staging path is one of them (`--remap-path-prefix <staging>=/mitts/out/<crate>`).
 /// A fresh random staging directory per build therefore made every session useless. The
 /// directory is emptied before use and guarded by an exclusive lock; a concurrent build
-/// of the same unit gets `None` and falls back to a private directory (correct, just not
-/// incremental that time). The lock stays registered until [`release_stable_staging`]
-/// (usually through a [`StableStageRelease`] guard) once the unit is done with it.
+/// of the same unit gets `None` and falls back to a private directory, without a session
+/// (correct, just not incremental that time). The locks stay registered until
+/// [`release_stable_staging`] (usually through a [`StableStageRelease`] guard) once the
+/// unit is done with them.
 pub(crate) fn stable_staging_dir(
     cas_root: &Path,
     target_dir: &Path,
     unit: &PlannedCompilationUnit,
     clean_crate: &str,
     release: bool,
+    mode: BuildMode,
 ) -> Option<PathBuf> {
-    let (dir, lock) = acquire_stable_staging(cas_root, target_dir, unit, clean_crate, release)?;
-    HELD_STAGES.lock().unwrap().insert(dir.clone(), lock);
+    let session = session_dir(target_dir, unit, release, mode);
+    stale::prune_once(session.parent()?);
+    let session_lock = FileLock::try_acquire_exclusive(&session.with_extension("lock")).ok()??;
+    let (dir, stage_lock) =
+        acquire_stable_staging(cas_root, target_dir, unit, clean_crate, release, mode)?;
+    let held = Held {
+        session,
+        _locks: [session_lock, stage_lock],
+    };
+    HELD_STAGES.lock().unwrap().insert(dir.clone(), held);
     Some(dir)
 }
 
-static HELD_STAGES: Mutex<BTreeMap<PathBuf, FileLock>> = Mutex::new(BTreeMap::new());
+struct Held {
+    session: PathBuf,
+    _locks: [FileLock; 2],
+}
+
+static HELD_STAGES: Mutex<BTreeMap<PathBuf, Held>> = Mutex::new(BTreeMap::new());
+
+/// `-C incremental` directory for a compile in `staging`: the unit's session, when this
+/// process holds it.
+///
+/// Two compilers of one crate never share it. rustc reads the last session in place and, at
+/// the end, removes the older ones: the other compiler then lost files it had yet to copy
+/// ("unable to copy ... No such file or directory", issue 394). The session has a lock of its
+/// own because the staging directory lies in the store, which `--no-cache` and a compiler
+/// wrapper make private to a process.
+pub(crate) fn held_session(staging: &Path) -> Option<PathBuf> {
+    let held = HELD_STAGES.lock().unwrap();
+    held.get(staging).map(|held| held.session.clone())
+}
 
 /// rustc tracks the paths of linked rlibs when validating binary codegen units.
 /// Hold a read-only name for each local dependency inside this invocation's
@@ -120,14 +151,16 @@ fn acquire_stable_staging(
     unit: &PlannedCompilationUnit,
     clean_crate: &str,
     release: bool,
+    mode: BuildMode,
 ) -> Option<(PathBuf, FileLock)> {
-    // No build mode here: `check` and `clippy` must see one path for a unit both compile
-    // with rustc. Their sessions still differ by crate identity (`stable_metadata_key`).
+    // One path for `check` and `clippy` of a unit both compile with rustc: they share its
+    // session. Another mode has another, so that `check` and `test` can run side by side.
     let mut identity = format!(
-        "{}\n{}\n{}\nrelease={release}",
+        "{}\n{}\n{}\nrelease={release}\nmode={:?}",
         target_dir.display(),
         session_unit(unit),
-        unit.src_path.display()
+        unit.src_path.display(),
+        unit.effective_mode(mode),
     );
     // A bitcode-only build of the unit is a different output; it must not share the
     // staging directory with the object-code build (`lto_plan`).
@@ -183,26 +216,29 @@ fn link_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `-C incremental` directory for this invocation, or `None` when it does not apply.
+/// Where the unit's sessions are.
 ///
 /// Each mode has its own: `check`, `test` and `clippy` never use each other's sessions, and a
 /// build removes the other sessions of a unit it compiles (`target_versions::sessions`). In one
 /// directory the three commands removed each other's in turn, and each compiled the crate in
 /// full after every edit.
-pub(crate) fn session_root(
-    inv: &RustcInvocation,
-    profile: &UnitProfileSettings,
-    effective_mode: BuildMode,
-) -> Option<PathBuf> {
-    if !applies(inv.unit, profile) {
-        return None;
+fn session_dir(
+    target_dir: &Path,
+    unit: &PlannedCompilationUnit,
+    release: bool,
+    mode: BuildMode,
+) -> PathBuf {
+    let mode = unit.effective_mode(mode);
+    let mut owner = format!("{}\nmode={mode:?}", session_unit(unit));
+    // Another crate identity (`stable_metadata_key`), so not one session to wait for.
+    if unit.lto_bitcode_only && mode == BuildMode::Build {
+        owner.push_str("\nlto-bitcode-only");
     }
-    let profile_dir = &crate::adapter::rust::profile::profile_dir(inv.release);
-    let root = inv.target_dir?.join(profile_dir).join(SESSIONS_DIR);
-    prune_once(&root);
-    let owner = format!("{}\nmode={effective_mode:?}", session_unit(inv.unit));
-    let key = Sha256::digest(owner.as_bytes());
-    Some(root.join(format!("u{}", &key[..16])))
+    let profile_dir = crate::adapter::rust::profile::profile_dir(release);
+    target_dir
+        .join(profile_dir)
+        .join(SESSIONS_DIR)
+        .join(format!("u{}", &Sha256::digest(owner.as_bytes())[..16]))
 }
 
 /// Unlike legacy flat rustc session names, unit directories contain no dash.
@@ -227,51 +263,6 @@ fn session_unit(unit: &PlannedCompilationUnit) -> String {
         unit.target_name,
         if unit.for_host { ":host" } else { "" }
     )
-}
-
-/// How long a session directory may stay untouched before a build removes it.
-const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
-
-static PRUNED: Mutex<std::collections::BTreeSet<PathBuf>> =
-    Mutex::new(std::collections::BTreeSet::new());
-
-/// Removes, once per process and directory, the crate session directories nobody compiled
-/// into for [`STALE_AFTER`]: a feature set, a target or a crate identity no longer built
-/// (sessions of earlier Mitts versions included). rustc rewrites a directory on every
-/// compile into it; one only restored from the cache for a week loses its session and
-/// compiles in full once on its next edit.
-fn prune_once(root: &Path) {
-    if PRUNED.lock().unwrap().insert(root.to_path_buf()) {
-        prune_stale(root, std::time::SystemTime::now());
-    }
-}
-
-fn prune_stale(root: &Path, now: std::time::SystemTime) {
-    prune_level(root, now, true);
-}
-
-fn prune_level(root: &Path, now: std::time::SystemTime, top: bool) {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let stale = entry
-            .metadata()
-            .ok()
-            .filter(|m| m.is_dir())
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| now.duration_since(t).ok())
-            .is_some_and(|age| age > STALE_AFTER);
-        if top && is_session_unit(&entry) {
-            // rustc updates the child session, not the parent directory.
-            prune_level(&entry.path(), now, false);
-            if stale {
-                let _ = std::fs::remove_dir(entry.path());
-            }
-        } else if stale {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
 }
 
 /// A `-C metadata` value that stays the same across source edits of one unit, so rustc
@@ -331,28 +322,43 @@ mod alias_tests;
 mod tests {
     use super::*;
 
+    /// Issue 394. `flock` belongs to the open file, so this process stands for two.
     #[test]
-    fn only_session_directories_untouched_for_a_week_are_pruned() {
+    fn a_session_is_used_by_one_compiler_at_a_time() {
         let temp = tempfile::tempdir().unwrap();
-        let session = temp.path().join("vb-0jp4m9j6la1j3");
-        let unit = temp.path().join("u0123456789abcdef");
-        let nested = unit.join("vb-0jp4m9j6la1j3");
-        std::fs::create_dir_all(nested.join("s-1-working")).unwrap();
-        std::fs::create_dir_all(session.join("s-1-working")).unwrap();
-        std::fs::write(temp.path().join("not-a-session"), "").unwrap();
-        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        let target = temp.path().join("target");
+        let mut unit = PlannedCompilationUnit {
+            package_name: "app".into(),
+            target_name: "app".into(),
+            kind: "lib".into(),
+            is_workspace: true,
+            is_primary: true,
+            ..Default::default()
+        };
+        // Stores of their own, as two `--no-cache` builds have.
+        let stage = |unit: &PlannedCompilationUnit, store: &str, mode| {
+            let store = temp.path().join(store);
+            stable_staging_dir(&store, &target, unit, "app", false, mode)
+        };
+        let first = stage(&unit, "one", BuildMode::Test).unwrap();
+        let session = held_session(&first).unwrap();
+        assert!(stage(&unit, "two", BuildMode::Test).is_none());
+        assert!(held_session(&temp.path().join("two/private")).is_none());
 
-        prune_stale(temp.path(), std::time::SystemTime::now() + 6 * day);
-        assert!(session.exists(), "six days old: kept");
-        assert!(nested.exists());
+        // Another command compiles into a session of its own meanwhile.
+        let check = stage(&unit, "one", BuildMode::Check).unwrap();
+        assert_ne!(held_session(&check).unwrap(), session);
+        // Clippy lints an asked-for unit; for a dependency it is the check of `check`.
+        let clippy = stage(&unit, "one", BuildMode::Clippy).unwrap();
+        unit.is_primary = false;
+        assert!(stage(&unit, "one", BuildMode::Clippy).is_none());
 
-        prune_stale(temp.path(), std::time::SystemTime::now() + 8 * day);
-        assert!(!session.exists(), "eight days old: removed");
-        assert!(!unit.exists());
-        assert!(
-            temp.path().join("not-a-session").exists(),
-            "files are left alone"
-        );
+        release_stable_staging(&first);
+        let next = stage(&unit, "two", BuildMode::Test).unwrap();
+        assert_eq!(held_session(&next).unwrap(), session, "free again");
+        for dir in [check, clippy, next] {
+            release_stable_staging(&dir);
+        }
     }
 
     #[test]

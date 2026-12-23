@@ -32,6 +32,7 @@ fn mitts_with_env(root: &Path, cache: &Path, args: &[&str], envs: &[(&str, &str)
         .arg(root.join("target"))
         .env("CARGO_HOME", root.join("cargo-home"))
         .env_remove("MITTS_CACHE_DIR")
+        .env_remove("CARGO_TERM_COLOR")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
@@ -96,12 +97,12 @@ fn short_format_works_across_check_build_clippy_and_test() {
         assert!(
             !stderr.contains("\n  --> ")
                 && !stderr.contains("Mitts Build")
-                && !stderr.contains("Command:"),
+                && !stderr.contains("--crate-name"),
             "{subcmd:?} stderr must not contain multi-line snippet or Mitts banners:\n{stderr}"
         );
     }
 
-    // Failing build in `short` format exits 101 without `Command:` or miette box.
+    // A failing build in `short` format exits 101 and closes with one line, as Cargo.
     write_crate(&proj, "pub fn bad() -> u8 { \"nope\" }\n");
     let fail = mitts(&proj, &cache, &["check", "--message-format=short"]);
     let f_stdout = String::from_utf8_lossy(&fail.stdout);
@@ -113,8 +114,8 @@ fn short_format_works_across_check_build_clippy_and_test() {
         "short error missing:\n{f_stderr}"
     );
     assert!(
-        !f_stderr.contains("Command:") && !f_stderr.contains("mitts::compiler::failed"),
-        "short failure must not emit Command: prefix or miette wrapper:\n{f_stderr}"
+        !f_stderr.contains("--crate-name") && !f_stderr.contains("aborting due to"),
+        "short failure must not show the command or rustc's own closing line:\n{f_stderr}"
     );
 }
 
@@ -132,7 +133,7 @@ fn a_failed_compile_shows_the_command_line_only_when_verbose() {
     assert_eq!(quiet.status.code(), Some(101), "{stderr}");
     assert!(stderr.contains("error[E0308]"), "{stderr}");
     assert!(
-        !stderr.contains("Command:"),
+        !stderr.contains("--crate-name"),
         "no command line by default:\n{stderr}"
     );
 
@@ -141,7 +142,8 @@ fn a_failed_compile_shows_the_command_line_only_when_verbose() {
     assert_eq!(verbose.status.code(), Some(101), "{stderr}");
     assert!(stderr.contains("error[E0308]"), "{stderr}");
     assert!(
-        stderr.contains("Command:") && stderr.contains("--crate-name"),
+        stderr.contains("\n\nCaused by:\n  process didn't exit successfully: `")
+            && stderr.contains("--crate-name"),
         "with -v the failed rustc command line is shown:\n{stderr}"
     );
 }

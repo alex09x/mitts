@@ -19,29 +19,7 @@ use mitts::adapter::rust::types::PlannedCompilationUnit;
 use mitts::adapter::rust::unescape::unescape_rust_string;
 use mitts::adapter::rust::{BuildMode, RustAdapter, RustBuildOptions};
 use mitts::cli::coverage_tools::resolve_llvm_tool;
-use mitts::cli::diagnostic::render_compiler_diagnostics;
 use mitts::core::reflink::reflink_or_copy;
-
-#[test]
-fn test_m8_diagnostic_source_span_resolution() {
-    let temp = TempDir::new().unwrap();
-    let src_dir = temp.path().join("src");
-    fs::create_dir_all(&src_dir).unwrap();
-    let lib_rs = src_dir.join("lib.rs");
-    fs::write(
-        &lib_rs,
-        "fn hello() {\n    let val: u32 = \"not a number\";\n    println!(\"{}\", val);\n}\n",
-    )
-    .unwrap();
-
-    let stderr = format!(
-        "rustc failed for unit 'demo@0.1.0::lib:demo' (exit code 1):\n  command: \"rustc\" \"--crate-name\" \"demo\"\n  cwd: {}\nerror[E0308]: mismatched types\n --> src/lib.rs:2:20\n  |\n2 |     let val: u32 = \"not a number\";\n  |                    ^^^^^^^^^^^^^^ expected `u32`, found `&str`\n  = help: remove the quotes\n",
-        temp.path().display()
-    );
-
-    render_compiler_diagnostics(&stderr, false);
-    render_compiler_diagnostics(&stderr, true);
-}
 
 #[test]
 fn test_m8_inputs_immutable_registry_without_cargo_toml() {
@@ -53,16 +31,6 @@ fn test_m8_inputs_immutable_registry_without_cargo_toml() {
     // Outside $CARGO_HOME/registry/src the marker is ignored, so the missing
     // Cargo.toml is an error rather than an immutable fast path.
     assert!(hash_package_base_inputs(&pkg_dir, None, false).is_err());
-}
-
-#[test]
-fn test_m8_diagnostic_unstructured_and_missing_sections() {
-    // 1. Diagnostics with section having no quotes in first line
-    let text = "=== Compilation failed for unit raw_unit_without_quotes\nerror: something bad\n";
-    render_compiler_diagnostics(text, false);
-
-    // 2. Diagnostics completely empty
-    render_compiler_diagnostics("", false);
 }
 
 #[test]

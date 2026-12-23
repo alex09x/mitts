@@ -9,9 +9,9 @@
  */
 
 use crate::adapter::rust::manifest::{CargoToml, TomlBuild};
-use crate::adapter::rust::types::PlannedCompilationUnit;
+use crate::adapter::rust::types::{DiagnosticFormat, PlannedCompilationUnit};
 use crate::core::hash::Sha256;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -142,6 +142,7 @@ pub fn execute_build_script(
         true,
         None,
         &[],
+        DiagnosticFormat::Human,
     )
 }
 
@@ -160,6 +161,7 @@ pub(crate) fn execute_build_script_with_key(
     jobserver_auth: Option<&str>,
     // `rustc-link-search` directories of the build dependencies' build scripts.
     link_searches: &[String],
+    diagnostics: DiagnosticFormat,
 ) -> Result<BuildScriptDirectives> {
     let pkg_dir = unit.manifest_path.parent().unwrap_or(Path::new("."));
     let pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
@@ -234,7 +236,6 @@ pub(crate) fn execute_build_script_with_key(
             pkg_dir,
             pkg_toml: &pkg_toml,
             build_rs: &build_rs,
-            bin_path: &bin_path,
             release,
             features,
             cas_artifacts_dir,
@@ -243,6 +244,7 @@ pub(crate) fn execute_build_script_with_key(
             target: &target,
             link_searches,
             platform: &platform,
+            diagnostics,
         },
     )?;
 
@@ -282,15 +284,7 @@ pub(crate) fn execute_build_script_with_key(
         }
     }
     if !run_status.status.success() {
-        // Like Cargo, a failed script's whole output is shown, its `cargo:warning=` lines
-        // (on stdout) included.
-        bail!(
-            "build.rs failed for '{}' ({})\n--- stdout\n{}\n--- stderr\n{}",
-            unit.package_name,
-            run_status.status,
-            String::from_utf8_lossy(&run_status.stdout).trim_end(),
-            String::from_utf8_lossy(&run_status.stderr).trim_end()
-        );
+        return Err(super::unit_output::build_script_failure(unit, &build_rs, &run_status).into());
     }
 
     let stdout_str = String::from_utf8_lossy(&run_status.stdout);
