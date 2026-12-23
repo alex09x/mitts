@@ -47,7 +47,7 @@ fn workspace(root: &Path) {
         "license-file.workspace = true\ncategories = [\"cli\"]\nkeywords = [\"k\"]\npublish = false\n\n\
          [package.metadata.docs.rs]\ntargets = [\"x\"]\n\n\
          [lib]\nname = \"engine\"\ncrate-type = [\"rlib\", \"cdylib\"]\ndoctest = false\n\n\
-         [[bin]]\nname = \"z-tool\"\npath = \"src/z.rs\"\ndoc = false\n\n\
+         [[bin]]\nname = \"z-tool\"\npath = \"./src/../src/z.rs\"\ndoc = false\n\n\
          [[example]]\nname = \"plug\"\ncrate-type = [\"cdylib\"]\nrequired-features = [\"extra\"]\n\n\
          [[example]]\nname = \"tested\"\ntest = true\n\n[[bench]]\nname = \"speed\"\nharness = false\n\n\
          [features]\ndefault = [\"extra\"]\nextra = [\"dep:hidden\", \"maybe/more\"]\n\n\
