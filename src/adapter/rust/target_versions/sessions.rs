@@ -64,8 +64,8 @@ fn unit_sessions(root: &Path) -> Sessions {
         .collect()
 }
 
-/// Removes the other session directories of every unit a build wrote into (compared with
-/// `before`). The bytes freed.
+/// Removes the session directories of every crate a build wrote into (compared with
+/// `before`) other than the ones it wrote. The bytes freed.
 pub(super) fn prune(root: &Path, before: &Snapshot) -> u64 {
     snapshot(root)
         .into_iter()
@@ -82,15 +82,15 @@ fn prune_unit(root: &Path, before: &Sessions, now: &Sessions) -> u64 {
         .filter(|(name, time)| before.get(name.as_str()) != Some(time))
         .map(|(name, _)| name.as_str())
         .collect();
-    if written.is_empty() {
-        return 0;
+    let crates: HashSet<&str> = written.iter().filter_map(|n| crate_of(n)).collect();
+    let mut freed = 0;
+    for name in now.keys() {
+        let replaced = crate_of(name).is_some_and(|k| crates.contains(k));
+        if replaced && !written.contains(name.as_str()) {
+            freed += super::remove(&root.join(name));
+        }
     }
-    // Every session here is of one unit, so the others are of its earlier compiles, under
-    // whatever name: the unit tests of `app` were the crate `app_bin_test` before 0.6.9.
-    now.keys()
-        .filter(|name| !written.contains(name.as_str()))
-        .map(|name| super::remove(&root.join(name)))
-        .sum()
+    freed
 }
 
 #[cfg(test)]
@@ -108,7 +108,7 @@ mod tests {
         let unit = dir.path().join("u0123456789abcdef");
         let root = unit.as_path();
         session(root, "app-0old");
-        session(root, "app_bin_test-0older");
+        session(root, "app-0older");
         let other = dir.path().join("ufedcba9876543210");
         session(&other, "app-0x");
         // The target lock resolves the root before cleanup, after the snapshot.
@@ -119,7 +119,7 @@ mod tests {
 
         assert!(root.join("app-0new").is_dir(), "this build's session");
         assert!(!root.join("app-0old").exists(), "replaced");
-        assert!(!root.join("app_bin_test-0older").exists(), "replaced");
+        assert!(!root.join("app-0older").exists(), "replaced");
         assert!(other.join("app-0x").is_dir(), "same name, different target");
         assert_eq!(freed, 10);
     }
