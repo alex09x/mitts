@@ -14,7 +14,7 @@ use mitts::adapter::rust::manifest::CargoToml;
 use mitts::adapter::rust::planner_deps::{
     resolve_unit_dependencies, resolve_unit_dependencies_with_manifests,
 };
-use mitts::adapter::rust::types::{PlannedCompilationUnit, RustBuildOptions};
+use mitts::adapter::rust::types::{BuildMode, PlannedCompilationUnit, RustBuildOptions};
 use mitts::adapter::rust::unit_env::compute_unit_rustc_env;
 use mitts::adapter::RustAdapter;
 use std::fs;
@@ -136,7 +136,7 @@ version = "0.1.0"
         Some("1")
     );
 
-    // 3. Verify action keys for core differ between primary and non-primary
+    // 3. rustc compiles core the same way whether it was selected or is a dependency
     let key_ctx_app =
         mitts::adapter::rust::key::derive_unit_action_key_context(&opt_app, &plan_app).unwrap();
     let key_ctx_core =
@@ -146,10 +146,19 @@ version = "0.1.0"
     let core_prim_key = key_ctx_core
         .compute_dynamic_key(core_primary_unit, &[])
         .unwrap();
-    assert_ne!(
-        core_dep_key, core_prim_key,
-        "Primary and dependency builds of member crate must have distinct action keys"
-    );
+    assert_eq!(core_dep_key, core_prim_key);
+
+    // Clippy lints it only when it was selected.
+    let clippy = |opt: &RustBuildOptions| {
+        let mut opt = opt.clone();
+        opt.mode = BuildMode::Clippy;
+        let plan = RustAdapter::explain_plan(&opt).unwrap();
+        let keys = mitts::adapter::rust::key::derive_unit_action_key_context(&opt, &plan).unwrap();
+        let mut units = plan.units.iter();
+        let core = units.find(|u| u.package_name == "core").unwrap();
+        keys.compute_dynamic_key(core, &[]).unwrap()
+    };
+    assert_ne!(clippy(&opt_app), clippy(&opt_core));
 }
 
 #[test]
