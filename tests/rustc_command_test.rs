@@ -75,6 +75,31 @@ fn the_arguments_go_to_the_selected_target_alone() {
     assert!(text.contains("the library got the arguments"), "{text}");
 }
 
+/// An example, integration test or benchmark links the library, which gets no arguments.
+#[test]
+fn every_kind_of_target_can_be_the_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    package(root);
+    for file in ["examples/show.rs", "tests/it.rs", "benches/speed.rs"] {
+        let file = root.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let text =
+            "#[cfg(not(special))]\ncompile_error!(\"no arguments\");\nfn main() { demo::f() }\n";
+        fs::write(file, text).unwrap();
+    }
+    for target in [
+        &["--example", "show"][..],
+        &["--examples"],
+        &["--test", "it"],
+        &["--bench", "speed"],
+    ] {
+        let args = [target, &["--", "--cfg", "special"]].concat();
+        let (output, text) = rustc(root, &args);
+        assert!(output.status.success(), "{target:?}\n{text}");
+    }
+}
+
 #[test]
 fn arguments_for_several_targets_are_refused() {
     let temp = tempfile::tempdir().unwrap();

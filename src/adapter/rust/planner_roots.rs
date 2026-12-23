@@ -141,10 +141,16 @@ pub fn prune_plan_root_units(
                     b == &u.target_name || b.replace('-', "_") == u.target_name.replace('-', "_")
                 })
             };
-        let lib_matches = selecting_examples
-            || (!only_tests_sel
-                && !lib_tests_only
-                && (is_test_mode || opt.lib_only || (opt.bin_targets.is_empty() && !opt.all_bins)));
+        let lib_matches = if opt.for_one_target && selecting_examples {
+            opt.lib_only
+        } else {
+            selecting_examples
+                || (!only_tests_sel
+                    && !lib_tests_only
+                    && (is_test_mode
+                        || opt.lib_only
+                        || (opt.bin_targets.is_empty() && !opt.all_bins)))
+        };
         let example_matches = u.kind == "example"
             && ((selecting_examples
                 && (opt.all_examples
