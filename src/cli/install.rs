@@ -758,7 +758,7 @@ fn install_one(args: &InstallArgs, root: &Path, spec: &str) -> Result<()> {
     let exe = crate::core::process::own_executable()?;
     let mut cmd = Command::new(exe);
     cmd.arg("build")
-        .args(crate::adapter::rust::cargo_config_cli::child_args())
+        .args(super::child_args::child_args())
         .arg("--manifest-path")
         .arg(&manifest)
         .arg("--target-dir")

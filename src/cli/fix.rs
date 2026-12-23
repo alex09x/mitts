@@ -19,6 +19,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod pass;
+use pass::run_check;
+
 #[derive(Args, Debug, Clone, Default)]
 pub struct FixArgs {
     /// Fix in local packages even if they have errors
@@ -135,6 +138,10 @@ pub struct FixArgs {
     /// Path to Cargo.toml
     #[arg(long)]
     pub manifest_path: Option<PathBuf>,
+
+    /// Do not read from or write to the shared action cache
+    #[arg(long)]
+    pub no_cache: bool,
 
     /// Directory for the shared artifact and action cache
     #[arg(long)]
@@ -264,7 +271,11 @@ fn run(args: &FixArgs) -> Result<i32> {
              (and run `mitts fix --edition` again if it reports more)"
         );
     }
-    Ok(if last.status.success() { 0 } else { 101 })
+    Ok(match last.status.code() {
+        // A failure of `mitts clippy` has the same code with `--fix` and without.
+        Some(code) if code == 0 || args.clippy.is_some() => code,
+        _ => 101,
+    })
 }
 
 fn package_edition(manifest: &Path) -> String {
@@ -329,119 +340,6 @@ fn check_vcs(dir: &Path, args: &FixArgs) -> Result<()> {
          `--allow-dirty`, or commit the changes to these files:\n\n{files}",
         args.command_name()
     )
-}
-
-fn run_check(args: &FixArgs, lint_flags: &[String], json: bool) -> Result<std::process::Output> {
-    let exe = crate::core::process::own_executable().context("locate the mitts executable")?;
-    let mut cmd = Command::new(exe);
-    cmd.arg(if args.clippy.is_some() {
-        "clippy"
-    } else {
-        "check"
-    });
-    cmd.args(crate::adapter::rust::cargo_config_cli::child_args());
-    if json {
-        cmd.args(["--message-format", "json"]);
-    } else if let Some(format) = &args.message_format {
-        cmd.args(["--message-format", format]);
-    }
-    if args.keep_going {
-        cmd.arg("--keep-going");
-    }
-    let selected = args.lib
-        || args.bins
-        || args.examples
-        || args.tests
-        || args.benches
-        || !args.bin.is_empty()
-        || !args.example.is_empty()
-        || !args.test.is_empty()
-        || !args.bench.is_empty();
-    // `cargo fix` defaults to every target; `cargo clippy --fix`, whatever its help
-    // says, fixes the default check targets (library and binaries).
-    if args.all_targets || (!selected && args.clippy.is_none()) {
-        cmd.arg("--all-targets");
-    }
-    for (flag, on) in [
-        ("--lib", args.lib),
-        ("--bins", args.bins),
-        ("--examples", args.examples),
-        ("--tests", args.tests),
-        ("--benches", args.benches),
-        ("--workspace", args.workspace),
-        ("--all-features", args.all_features),
-        ("--no-default-features", args.no_default_features),
-        ("--release", args.release),
-        ("--locked", args.locked),
-        ("--offline", args.offline),
-        ("--frozen", args.frozen),
-        ("--quiet", args.quiet || json),
-    ] {
-        if on {
-            cmd.arg(flag);
-        }
-    }
-    for (flag, values) in [
-        ("--package", &args.packages),
-        ("--exclude", &args.exclude),
-        ("--bin", &args.bin),
-        ("--example", &args.example),
-        ("--test", &args.test),
-        ("--bench", &args.bench),
-    ] {
-        for v in values {
-            cmd.args([flag, v]);
-        }
-    }
-    if !args.features.is_empty() {
-        cmd.args(["--features", &args.features.join(",")]);
-    }
-    for (flag, value) in [
-        ("--target", args.target.as_ref().map(|t| t.to_string())),
-        ("--profile", args.profile.clone()),
-        ("--jobs", args.jobs.map(|j| j.to_string())),
-        (
-            "--manifest-path",
-            args.manifest_path.as_ref().map(|p| p.display().to_string()),
-        ),
-        (
-            "--cache-dir",
-            args.cache_dir.as_ref().map(|p| p.display().to_string()),
-        ),
-        (
-            "--target-dir",
-            args.target_dir.as_ref().map(|p| p.display().to_string()),
-        ),
-    ] {
-        if let Some(v) = value {
-            cmd.args([flag, &v]);
-        }
-    }
-    if !lint_flags.is_empty() {
-        let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
-        for f in lint_flags {
-            if !flags.is_empty() {
-                flags.push(' ');
-            }
-            flags.push_str(f);
-        }
-        cmd.env("RUSTFLAGS", flags);
-    }
-    if let Some(clippy_args) = args.clippy.as_ref().filter(|a| !a.is_empty()) {
-        cmd.arg("--");
-        cmd.args(clippy_args);
-    }
-    if json {
-        cmd.stderr(std::process::Stdio::piped());
-        cmd.output().context("run mitts check")
-    } else {
-        let status = cmd.status().context("run mitts check")?;
-        Ok(std::process::Output {
-            status,
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        })
-    }
 }
 
 /// One replacement in a file: bytes `start..end` become `text`.
