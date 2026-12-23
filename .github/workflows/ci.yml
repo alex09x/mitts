@@ -10,6 +10,26 @@ on:
   pull_request:
   push:
     branches: [main]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**/*.md'
+      - 'docs/**/*.txt'
+      - 'docs/**/*.svg'
+      - 'docs/**/*.png'
+      - 'docs/**/*.gif'
+      - 'readme/**/*.md'
+      - 'site/**/*.html'
+      - 'site/**/*.txt'
+      - 'site/**/*.css'
+      - 'site/**/*.svg'
+      - 'site/**/*.png'
+      - 'site/**/*.jpg'
+      - 'site/**/*.ico'
+      - 'site/**/*.gif'
+      - 'site/**/*.mp4'
+      - 'site/**/*.xml'
+      - 'site/**/*.webmanifest'
+      - 'site/_headers'
   workflow_call:
     inputs:
       ref:
@@ -29,14 +49,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # A pull request that touches only the setup/save actions, their tests, the site or
-  # documentation does not run the Mitts suite: the automation and action jobs cover it. Pushes to main
-  # and release runs always run everything.
+  # Branch protection requires gate even on a documentation PR. Only the
+  # path check and gate run for those PRs. Release calls always run in full.
   changes:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
       code: ${{ steps.scope.outputs.code }}
+      static: ${{ steps.scope.outputs.static }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: github.event_name == 'pull_request'
@@ -52,17 +72,34 @@ jobs:
         run: |
           set -euo pipefail
           code=true
+          static=false
           if [ "$EVENT" = pull_request ]; then
-            files=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+            files=$(git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA")
             printf '%s\n' "$files"
-            other=$(printf '%s\n' "$files" | awk 'NF && !/^(action\.yml|save\/|docs\/|readme\/|site\/|editors\/|\.github\/workflows\/vscode-extension\.yml$|scripts\/site\/build_docs\.py$|scripts\/release\/test_github_action\.py$|[^\/]*\.md$)/')
-            if [ -z "$other" ]; then
-              code=false
-              echo 'Only the actions, their tests or documentation changed; the Mitts suite is skipped.'
+            static=true
+            code=false
+            while IFS= read -r path; do
+              case "$path" in
+                docs/*.md|docs/*.txt|docs/*.svg|docs/*.png|docs/*.gif|readme/*.md) continue ;;
+                site/*.html|site/*.txt|site/*.css|site/*.svg|site/*.png|site/*.jpg|site/*.ico|site/*.gif|site/*.mp4|site/*.xml|site/*.webmanifest|site/_headers) continue ;;
+                */*) ;;
+                *.md) continue ;;
+              esac
+              static=false
+              case "$path" in
+                action.yml|save/*|editors/*|.github/workflows/vscode-extension.yml|scripts/site/build_docs.py|scripts/release/test_github_action.py) ;;
+                *) code=true ;;
+              esac
+            done <<< "$files"
+            if [ "$static" = true ]; then
+              echo 'Only static files or documentation changed.'
             fi
           fi
           printf 'code=%s\n' "$code" >> "$GITHUB_OUTPUT"
+          printf 'static=%s\n' "$static" >> "$GITHUB_OUTPUT"
   automation:
+    needs: changes
+    if: needs.changes.outputs.static == 'false'
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -310,6 +347,8 @@ jobs:
         run: gh run cancel "$RUN_ID"
   # The published setup and save actions, run from this checkout exactly as a consumer would.
   action:
+    needs: changes
+    if: needs.changes.outputs.static == 'false'
     name: action (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -379,8 +418,9 @@ jobs:
   # is installed): a job whose runner does not exist stays queued, and a queued job keeps
   # the whole run from completing, which the release waits for.
   riscv-driver:
+    needs: changes
     if: >-
-      vars.RISE_RUNNERS == 'true' && (
+      needs.changes.outputs.code == 'true' && vars.RISE_RUNNERS == 'true' && (
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-22.04
@@ -583,6 +623,7 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
+          STATIC_ONLY: ${{ needs.changes.outputs.static }}
           AUTOMATION: ${{ needs.automation.result }}
           NATIVE: ${{ needs.native.result }}
           PROBE: ${{ needs.probe.result }}
@@ -598,6 +639,8 @@ jobs:
             if [ "$result" = success ]; then continue; fi
             # The suite jobs may be skipped only when the changes job said so.
             case $job in
+              AUTOMATION|ACTION)
+                if [ "${STATIC_ONLY:-}" = true ] && [ "$CODE" = false ] && [ "$result" = skipped ]; then continue; fi ;;
               NATIVE|PROBE|WINDOWS)
                 if [ "$CODE" = false ] && [ "$result" = skipped ]; then continue; fi ;;
             esac

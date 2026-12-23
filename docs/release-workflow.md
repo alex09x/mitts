@@ -20,8 +20,11 @@ Dependency/test-harness files are excluded from this summary. Documentation test
 run separately because the current coverage command does not support them.
 No arbitrary coverage percentage threshold is imposed before measuring a baseline.
 
-`CI` runs on PRs and `main`, and is reused by `Release` for its exact source
-commit. It checks automation/installer controls, workflow syntax, Rust formatting,
+PRs that change only documentation or static website files run the path check
+and the required `gate`. Merging those files alone skips CI on `main`.
+Changes to installer scripts, JavaScript or Rust code still run the full suite.
+`Release` reuses CI for its exact source commit or runs the full checks itself.
+CI checks automation/installer controls, workflow syntax, Rust formatting,
 Clippy and the existing full suite on Linux x86-64 and macOS ARM64. Tests run
 through `run_tests_isolated.sh`; the per-target `probe_store_isolation.sh` is
 mandatory too. Rust1.98.0 includes clippy, rustfmt and llvm-tools-preview. Network

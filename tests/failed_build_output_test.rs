@@ -114,6 +114,11 @@ fn every_command_shows_a_compile_error_once_and_closes_like_cargo() {
             1,
             "{what}: the error once\n{stderr}"
         );
+        let before_summary = stderr.split_once("error: could not compile").unwrap().0;
+        assert!(
+            before_summary.contains("mismatched types"),
+            "{what}: the diagnostic must precede the first target summary\n{stderr}"
+        );
         assert_eq!(
             stderr
                 .matches("For more information about this error")
