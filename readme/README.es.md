@@ -294,7 +294,7 @@ Un acierto de caché requiere que coincidan todas las entradas indicadas a conti
 | Dependencias | Las claves de acción de todas las unidades de dependencia |
 | Entorno | Parámetros relevantes de `CARGO_*` y `RUST_*`, y variables leídas mediante `env!` / `option_env!`, registrando explícitamente `<unset>` |
 | Configuración de Cargo | Los archivos `.cargo/config(.toml)` que leería Cargo |
-| Scripts de compilación | Sus directivas, `OUT_DIR`, el contenido de las rutas `rerun-if-changed` y los valores de las variables `rerun-if-env-changed` |
+| Scripts de compilación | Sus directivas, `OUT_DIR`, el contenido de las rutas `rerun-if-changed` y de las bibliotecas estáticas que nombran, y los valores de las variables `rerun-if-env-changed` |
 
 Los programas `rustc-wrapper` y `rustc-workspace-wrapper` configurados se invocan para la compilación. Dado que un wrapper arbitrario puede depender de entradas no rastreadas, Mitts deshabilita la reutilización de la caché de acciones y de la caché de scripts de compilación mientras cualquiera de los dos wrappers esté activo. Esto puede hacer que esas compilaciones sean más lentas.
 

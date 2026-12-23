@@ -368,7 +368,7 @@ Eingabe nicht erfassen, wird das Ergebnis nicht wiederverwendet.
 | Abhängigkeiten | Die Aktionsschlüssel aller Abhängigkeitseinheiten |
 | Umgebung | Relevante `CARGO_*`- und `RUST_*`-Einstellungen sowie über `env!` / `option_env!` gelesene Variablen, mit `<unset>` explizit erfasst |
 | Cargo-Konfiguration | Die `.cargo/config(.toml)`-Dateien, die Cargo einlesen würde |
-| Build-Skripte | Deren Direktiven, `OUT_DIR` und der Inhalt von `rerun-if-changed`-Pfaden sowie Werte von `rerun-if-env-changed`-Variablen |
+| Build-Skripte | Deren Direktiven, `OUT_DIR`, der Inhalt von `rerun-if-changed`-Pfaden und der von ihnen genannten statischen Bibliotheken sowie Werte von `rerun-if-env-changed`-Variablen |
 
 Konfigurierte `rustc-wrapper`- und `rustc-workspace-wrapper`-Programme werden für
 die Kompilierung aufgerufen. Da ein beliebiger Wrapper von nicht erfassten Eingaben abhängen kann, deaktiviert

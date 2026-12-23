@@ -28,6 +28,17 @@ pub(crate) fn prepare_unit_build_script_keys(
     current_directives: Option<&BuildScriptDirectives>,
     staging_dir_holder: Option<&PathBuf>,
 ) -> PreCompileKeyInfo {
+    let natives = ctx
+        .natives
+        .map(|natives| natives.of_unit(unit, current_directives));
+    let natives = natives.unwrap_or_default();
+    if let Some(files) = ctx
+        .tracked_extra_files
+        .filter(|_| !natives.watched.is_empty())
+    {
+        files.lock().unwrap().extend(natives.watched);
+    }
+    let natives = natives.key;
     // A writable OUT_DIR (`scratch`) changes as other build scripts write into it: its key is
     // the directory, not the contents.
     if let Some(d) = current_directives
@@ -37,7 +48,7 @@ pub(crate) fn prepare_unit_build_script_keys(
             return PreCompileKeyInfo {
                 effective_action_key: crate::adapter::rust::writable_out_dir::action_key(
                     action_key,
-                    &d.compute_compile_hash(),
+                    &super::reads::compile_hash(unit, d, &natives),
                     out,
                 ),
                 ws_fallback_key: None,
@@ -89,7 +100,7 @@ pub(crate) fn prepare_unit_build_script_keys(
     }
 
     if let Some(d) = current_directives {
-        let bd = d.compute_compile_hash();
+        let bd = super::reads::compile_hash(unit, d, &natives);
         let ws_hash = crate::core::hash::Sha256::digest(ws_root.to_string_lossy().as_bytes());
         let ws_key = format!("{action_key}:bd:{bd}:ws:{ws_hash}");
         if let Some(ref purity) = build_purity_opt {
@@ -125,7 +136,7 @@ pub(crate) fn prepare_unit_build_script_keys(
         }
     } else {
         PreCompileKeyInfo {
-            effective_action_key: action_key.to_string(),
+            effective_action_key: super::reads::key_without_script(action_key, &natives),
             ws_fallback_key: None,
             build_purity_opt,
         }

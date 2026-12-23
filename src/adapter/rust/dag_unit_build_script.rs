@@ -10,6 +10,7 @@
 
 pub mod compile;
 pub mod keys;
+pub(crate) mod reads;
 pub mod results;
 pub mod script_inputs;
 

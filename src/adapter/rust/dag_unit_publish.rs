@@ -339,6 +339,13 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
         result_key.clone()
     };
 
+    if ctx
+        .natives
+        .is_some_and(|natives| natives.has_changed_during(unit))
+    {
+        can_publish_cache = false;
+    }
+
     // 7. Publish Action Cache entry
     if can_publish_cache && ctx.is_cache_enabled && !cached_outputs.is_empty() {
         let now_secs = std::time::SystemTime::now()

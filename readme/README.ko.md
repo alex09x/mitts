@@ -287,7 +287,7 @@ Mitts는 언어 중립적인 코어 위에 언어 어댑터가 얹힌 구조입�
 | 종속성 | 모든 종속성 유닛의 액션 키 |
 | 환경 변수 | 관련된 `CARGO_*` 및 `RUST_*` 설정, 그리고 `env!` / `option_env!`를 통해 읽은 변수 (`<unset>` 명시적 기록 포함) |
 | Cargo 설정 | Cargo가 읽는 `.cargo/config(.toml)` 파일들 |
-| 빌드 스크립트 | 지시문, `OUT_DIR`, 그리고 `rerun-if-changed` 경로의 콘텐츠 및 `rerun-if-env-changed` 변수 값 |
+| 빌드 스크립트 | 지시문, `OUT_DIR`, `rerun-if-changed` 경로와 스크립트가 지정한 정적 라이브러리의 콘텐츠, 그리고 `rerun-if-env-changed` 변수 값 |
 
 구성된 `rustc-wrapper` 및 `rustc-workspace-wrapper` 프로그램은 컴파일을 위해 호출됩니다. 임의의 래퍼가 추적되지 않는 입력에 의존할 수 있으므로, 두 래퍼 중 하나라도 활성화되어 있으면 Mitts는 액션 캐시 및 빌드 스크립트 캐시 재사용을 비활성화합니다. 이로 인해 빌드가 느려질 수 있습니다.
 

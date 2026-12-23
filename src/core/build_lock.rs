@@ -128,7 +128,12 @@ impl FastBuildLock {
                         file_path.display()
                     ));
                 }
-                let Ok(cur_hash) = crate::core::watched::digest_path(&full_p) else {
+                let is_metadata = expected_hash.starts_with(super::watched::METADATA);
+                let current = match is_metadata {
+                    true => super::watched::metadata(&full_p),
+                    false => super::watched::digest_path(&full_p).ok(),
+                };
+                let Some(cur_hash) = current else {
                     return FreshnessResult::Stale(format!(
                         "Tracked extra input unreadable: {}",
                         file_path.display()

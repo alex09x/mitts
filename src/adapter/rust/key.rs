@@ -63,6 +63,8 @@ pub struct UnitKeyDeriver {
     pub inputs_by_unit: Arc<HashMap<String, Vec<(String, String)>>>,
     pub flags_by_unit: Arc<HashMap<String, Vec<String>>>,
     pub initial_base_keys: Arc<HashMap<String, String>>,
+    /// The Rust flags of units for the target.
+    pub(crate) target_rustflags: Vec<String>,
 }
 
 impl UnitKeyDeriver {
@@ -470,6 +472,7 @@ pub fn derive_unit_action_key_context(
         inputs_by_unit: Arc::new(inputs_by_unit),
         flags_by_unit: Arc::new(flags_by_unit),
         initial_base_keys: Arc::new(unit_keys),
+        target_rustflags: effective_target_rustflags,
     })
 }
 

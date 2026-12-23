@@ -368,7 +368,7 @@ entrée, il ne réutilise pas le résultat.
 | Dépendances | Clés d'action de toutes les unités de dépendance |
 | Environnement | Paramètres `CARGO_*` et `RUST_*` pertinents, et variables lues via `env!` / `option_env!`, avec `<unset>` consigné explicitement |
 | Configuration Cargo | Fichiers `.cargo/config(.toml)` que Cargo lirait |
-| Scripts de build | Leurs directives, `OUT_DIR`, et le contenu des chemins `rerun-if-changed` ainsi que les valeurs des variables `rerun-if-env-changed` |
+| Scripts de build | Leurs directives, `OUT_DIR`, le contenu des chemins `rerun-if-changed` et des bibliothèques statiques qu'ils nomment, ainsi que les valeurs des variables `rerun-if-env-changed` |
 
 Les programmes configurés `rustc-wrapper` et `rustc-workspace-wrapper` sont invoqués pour
 la compilation. Comme un wrapper arbitraire peut dépendre d'entrées non suivies, Mitts

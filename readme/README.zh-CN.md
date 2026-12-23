@@ -286,7 +286,7 @@ Mitts 是一个语言无关的核心，上层覆盖语言适配器。核心对 C
 | 依赖项 | 所有依赖单元的动作键 |
 | 环境变量 | 相关的 `CARGO_*` 和 `RUST_*` 设置，以及通过 `env!` / `option_env!` 读取的变量，并显式记录 `<unset>` |
 | Cargo 配置 | Cargo 会读取的 `.cargo/config(.toml)` 文件 |
-| Build script | 它们的指令、`OUT_DIR`，以及 `rerun-if-changed` 路径的内容与 `rerun-if-env-changed` 变量的值 |
+| Build script | 它们的指令、`OUT_DIR`、`rerun-if-changed` 路径和所指定的静态库的内容，以及 `rerun-if-env-changed` 变量的值 |
 
 配置的 `rustc-wrapper` 和 `rustc-workspace-wrapper` 程序会被调用以进行编译。由于任意 wrapper 都可能依赖未经追踪的输入，因此只要任一 wrapper 处于激活状态，Mitts 就会禁用动作缓存与 build-script 缓存的复用。这可能会使这些构建变慢。
 

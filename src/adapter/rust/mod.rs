@@ -83,6 +83,7 @@ pub mod manifest_snapshot;
 pub mod manifest_tests;
 pub mod manifest_workspace;
 pub mod member_store;
+pub mod native_inputs;
 pub mod native_linker;
 pub mod native_toolchain;
 pub mod net_retry;
