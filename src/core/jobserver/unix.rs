@@ -132,9 +132,8 @@ pub(crate) fn try_open_inherited(
 /// non-blocking. Those it was given are shared with the outer build and all its jobs, which
 /// may read in blocking mode, so their flags stay as they are.
 ///
-/// Elsewhere than on Linux a pipe cannot be opened again. A job that loses the race for a
-/// token then waits in `read` until one is given back. That comes: a process that runs `mitts`
-/// as one of its jobs keeps no other token once its other jobs are done.
+/// Elsewhere than on Linux a pipe cannot be opened again. A job that loses the race for a token
+/// is then waiting in `read`, and [`super::interrupt`] ends that.
 fn own_ends(
     read: std::os::raw::c_int,
     write: std::os::raw::c_int,

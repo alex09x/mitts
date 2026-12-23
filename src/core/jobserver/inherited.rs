@@ -82,7 +82,9 @@ impl JobserverPool {
         let limit = ms.map_or(-1, |ms| ms as std::os::raw::c_int);
         loop {
             let byte = match wait_readable(*fd, limit) {
-                true => try_read_token(*fd)?,
+                // Without a limit it may as well wait in `read`.
+                true if ms.is_none() => try_read_token(*fd)?,
+                true => take(*fd)?,
                 false => None,
             };
             if byte.is_some() || ms.is_some() {
@@ -106,6 +108,23 @@ impl JobserverPool {
     fn inherited_byte(&self, _ms: Option<u32>) -> Result<Option<u8>> {
         Ok(None)
     }
+}
+
+/// Reads the token that was there a moment ago. `None` when another job was faster, also where
+/// `read` would wait for the next one.
+#[cfg(unix)]
+fn take(fd: std::os::raw::c_int) -> Result<Option<u8>> {
+    use super::unit_share::{is_nonblocking, try_read_token};
+    if is_nonblocking(fd) {
+        return try_read_token(fd);
+    }
+    let limit = std::time::Duration::from_millis(LOOK_AGAIN_MS.into());
+    let read = super::interrupt::within(limit, || try_read_token(fd));
+    read.unwrap_or_else(|| {
+        // Such a read could wait for ever: the build goes on with its own place alone.
+        std::thread::sleep(limit);
+        Ok(None)
+    })
 }
 
 #[cfg(all(test, any(unix, windows)))]
@@ -137,6 +156,63 @@ mod tests {
         server.acquire_within(None).unwrap();
         let pool = JobserverPool::from_auth(&name);
         (pool, move || server.release().unwrap())
+    }
+
+    /// Another job takes the token between `poll` and `read`, and gives it back only after this
+    /// build has ended.
+    #[cfg(unix)]
+    #[test]
+    fn a_job_that_lost_the_race_in_a_blocking_pipe_goes_on() {
+        let mut ends = [0; 2];
+        assert_eq!(unsafe { libc::pipe(ends.as_mut_ptr()) }, 0);
+        let [read, write] = ends;
+        let inherited = || JobserverPool::Inherited {
+            auth: format!("{read},{write}"),
+            read_fd: Some(read),
+            write_fd: Some(write),
+            owned: false,
+        };
+        // The token is gone when `read` begins.
+        for _ in 0..3 {
+            assert_eq!(take(read).unwrap(), None);
+        }
+
+        // A job that takes it and gives it back all the time.
+        let token = *b"+";
+        let give = || assert_eq!(unsafe { libc::write(write, token.as_ptr().cast(), 1) }, 1);
+        give();
+        let own = AtomicBool::new(false);
+        let (pool, busy) = (inherited(), AtomicBool::new(true));
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| {
+                let pool = inherited();
+                while busy.load(Ordering::SeqCst) {
+                    drop(pool.inherited_token(None).unwrap());
+                }
+                // Now for good.
+                std::mem::forget(pool.inherited_token(None).unwrap());
+            });
+            for _ in 0..500 {
+                let (place, token) = pool.acquire_place(&own).unwrap();
+                assert!(place.is_none() && token.is_some());
+            }
+            busy.store(false, Ordering::SeqCst);
+            other.join().unwrap();
+            own.store(true, Ordering::SeqCst);
+            assert!(pool.acquire_place(&own).unwrap().0.is_some());
+        });
+        drop(pool);
+
+        // The next build gets the token, once.
+        give();
+        let next = inherited();
+        let first = next.inherited_token(Some(1000)).unwrap();
+        assert!(first.is_some());
+        assert!(next.inherited_token(Some(50)).unwrap().is_none());
+        std::mem::forget(first);
+        for end in ends {
+            unsafe { libc::close(end) };
+        }
     }
 
     /// The second job got nothing but a token before, and `cargo build -j1` has none.

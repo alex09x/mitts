@@ -133,6 +133,12 @@ pub(crate) fn release(fd: c_int, implicit: &AtomicBool, slot: &ManagedSlotLease,
     }
 }
 
+/// Whether a read of `fd` returns at once when there is nothing to read.
+pub(super) fn is_nonblocking(fd: c_int) -> bool {
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    flags >= 0 && flags & libc::O_NONBLOCK != 0
+}
+
 /// Makes `fd` non-blocking, so a reader that lost the race for a token does not hang.
 pub(crate) fn set_nonblocking(fd: c_int) {
     unsafe {
