@@ -78,11 +78,10 @@ pub(crate) fn sweep_dead_in(tmp_root: &Path) {
         if !entry.file_name().to_string_lossy().starts_with(DEPS_PREFIX) {
             continue;
         }
-        let dir = entry.path();
-        if !dir.is_dir() {
-            continue;
+        // Not what a link leads to.
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            crate::core::owned_dir::remove_owned(&entry.path());
         }
-        crate::core::owned_dir::remove_owned(&dir);
     }
     crate::core::owned_dir::sweep_abandoned_staging(tmp_root, DEPS_PREFIX);
 }
@@ -325,4 +324,25 @@ pub(crate) fn restore_importable_unit_outputs(
             .insert(uid, extern_path);
     }
     true
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The directory a link leads to is not a build's, whatever the link is called.
+    #[test]
+    fn only_directories_of_ended_builds_are_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let (root, other) = (temp.path().join("tmp"), temp.path().join("other"));
+        fs::create_dir_all(root.join("deps-1")).unwrap();
+        fs::write(root.join("deps-1/libx.rmeta"), "").unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("keep"), "").unwrap();
+        std::os::unix::fs::symlink(&other, root.join("deps-2")).unwrap();
+        sweep_dead_in(&root);
+        assert!(!root.join("deps-1").exists());
+        assert!(other.join("keep").is_file());
+        assert_eq!(fs::read_dir(&other).unwrap().count(), 1);
+    }
 }

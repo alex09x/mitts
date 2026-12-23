@@ -32,26 +32,35 @@ const SETTLED_AFTER: Duration = Duration::from_secs(2);
 struct Stamp {
     size: u64,
     modified: SystemTime,
-    /// Device, inode and time of the last change of either.
-    #[cfg(unix)]
-    identity: (u64, u64, i64, i64),
+    /// When the file or anything about it last changed. A program can set `modified`, not this.
+    changed: SystemTime,
+    device_and_inode: (u64, u64),
 }
 
 impl Stamp {
+    #[cfg(unix)]
     fn of(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
-        #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path).ok()?;
+        let seconds = u64::try_from(meta.ctime()).ok()?;
+        let nanos = u32::try_from(meta.ctime_nsec()).ok()?;
         Some(Self {
             size: meta.len(),
             modified: meta.modified().ok()?,
-            #[cfg(unix)]
-            identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+            changed: SystemTime::UNIX_EPOCH + Duration::new(seconds, nanos),
+            device_and_inode: (meta.dev(), meta.ino()),
         })
     }
 
+    /// Size and `modified` alone do not tell whether a file is the one that was read, so every
+    /// file is read each time.
+    #[cfg(not(unix))]
+    fn of(_: &Path) -> Option<Self> {
+        None
+    }
+
     fn is_settled(&self) -> bool {
-        let age = SystemTime::now().duration_since(self.modified);
+        let age = SystemTime::now().duration_since(self.modified.max(self.changed));
         age.is_ok_and(|age| age > SETTLED_AFTER)
     }
 }
@@ -90,6 +99,22 @@ pub fn digest_path(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use std::fs;
+
+    /// The text is replaced by one of the same length, with the time set back.
+    #[test]
+    fn the_time_of_a_file_alone_does_not_settle_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("a.toml");
+        let time = SystemTime::now() - Duration::from_secs(60);
+        for text in ["one", "two"] {
+            fs::write(&file, text).unwrap();
+            let handle = fs::File::options().write(true).open(&file).unwrap();
+            let times = fs::FileTimes::new().set_modified(time);
+            handle.set_times(times).unwrap();
+            assert!(!Stamp::of(&file).is_some_and(|stamp| stamp.is_settled()));
+            assert_eq!(digest_file(&file).unwrap(), Sha256::digest(text.as_bytes()));
+        }
+    }
 
     #[test]
     fn a_changed_file_is_read_again() {
