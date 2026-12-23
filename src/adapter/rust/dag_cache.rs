@@ -380,8 +380,9 @@ pub(super) fn restore(
             .iter()
             .map(|o| ctx.target_dir.join(&o.relative_path))
             .collect();
-        if let Some(module) = module.filter(|_| unit.is_primary) {
-            outputs.push(wasm::place(ctx, &module)?);
+        let module = module.filter(|_| unit.is_primary);
+        if let Some(module) = &module {
+            outputs.push(wasm::place(ctx, module)?);
         }
         ctx.recorded_actions.lock().unwrap().push(Action {
             id: entry.action_id.clone(),
@@ -394,6 +395,7 @@ pub(super) fn restore(
             env,
             dependencies: Vec::new(),
         });
+        entry.outputs.extend(module);
         let made = super::cargo_json::Made {
             outputs: &entry.outputs,
             artifact_key: &artifact_key,

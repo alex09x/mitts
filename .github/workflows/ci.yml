@@ -131,7 +131,7 @@ jobs:
         with:
           toolchain: 1.98.0
           components: rustfmt, clippy, llvm-tools-preview
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, wasm32-wasip2
       # Setup Mitts (GitHub Marketplace): the latest stable release and the cache of the
       # driver's dependencies, saved at the end of this job (the isolated suite has its own).
       - uses: alex09x/mitts@v0
@@ -265,7 +265,7 @@ jobs:
         with:
           toolchain: 1.98.0
           components: rustfmt, clippy, llvm-tools-preview
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, wasm32-wasip2
       # Restores the driver cache the native job of this OS saved; shards do not save.
       - uses: alex09x/mitts@v0
         with:
@@ -520,7 +520,7 @@ jobs:
         with:
           toolchain: 1.98.0
           components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, wasm32-wasip2
       # The released Windows Mitts through Setup Mitts, with the driver cache this job saves.
       - uses: alex09x/mitts@v0
         with:

@@ -152,7 +152,7 @@ fn profile(ctx: &ExecutionContext, unit: &PlannedCompilationUnit) -> Value {
 }
 
 /// Where `output` of the unit is once the command has ended: in the target directory, or in the
-/// store when it is a dependency's.
+/// store when it is a dependency's. The WebAssembly module of a dependency is at neither place.
 fn file(
     ctx: &ExecutionContext,
     unit: &PlannedCompilationUnit,
@@ -161,7 +161,7 @@ fn file(
 ) -> Option<PathBuf> {
     let name = &output.relative_path;
     if name.components().count() > 1 {
-        return Some(ctx.target_dir.join(name));
+        return Some(ctx.target_dir.join(name)).filter(|path| path.is_file());
     }
     let kind = classify(name)?;
     let extension = name.extension()?.to_str()?;
