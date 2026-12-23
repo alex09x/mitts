@@ -141,7 +141,7 @@ pub fn save_build_script_cas(
                 if reflink_or_copy_dir_recursive(out_dir, &tmp_out).is_err() {
                     ok = false;
                 } else {
-                    rewrite_out_dir_in_text_files(&tmp_out, &out_str, &cas_out_str);
+                    ok &= rewrite_out_dir(&tmp_out, &out_str, &cas_out_str).is_ok();
                     // In a project's store (inside its target) the files are read-only but
                     // the directories stay writable, so `rm -rf target` still works.
                     make_tree_readonly_recursive(
@@ -178,21 +178,23 @@ pub fn save_build_script_cas(
     }
 }
 
-/// Rewrites the staging `OUT_DIR` path inside the text files of a saved output tree. A
+/// Rewrites the staging `OUT_DIR` path in the text files and links of a saved output tree. A
 /// build script that writes the absolute `OUT_DIR` into its generated sources (grpc-xds:
 /// `#[path = "<OUT_DIR>/generated/cel/mod.rs"] pub mod cel;`) works under Cargo because
 /// Cargo's `OUT_DIR` is permanent; Mitts ran the script in a staging directory that is
 /// gone by the next build, so every restore would hand rustc files pointing nowhere. The
-/// directives get the same remap (`remap_out_dir`); binary files are left alone.
-fn rewrite_out_dir_in_text_files(dir: &Path, from: &str, to: &str) {
+/// directives get the same remap (`remap_out_dir`); binary files are left alone. A tree that
+/// could not be rewritten is of no use.
+fn rewrite_out_dir(dir: &Path, from: &str, to: &str) -> std::io::Result<()> {
     if from.is_empty() || from == to {
-        return;
+        return Ok(());
     }
     // A Windows path may be written escaped (a Rust literal) or with `/`: each spelling of
     // `from` becomes the same spelling of `to`.
     for (from, to) in path_spellings(from).iter().zip(path_spellings(to).iter()) {
-        rewrite_spelling(dir, from, to);
+        rewrite_spelling(dir, from, to)?;
     }
+    Ok(())
 }
 
 /// The ways a path is written into generated text: as given and, when it has backslashes
@@ -209,47 +211,57 @@ pub(crate) fn path_spellings(path: &str) -> Vec<String> {
     ]
 }
 
-fn rewrite_spelling(dir: &Path, from: &str, to: &str) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
+fn rewrite_spelling(dir: &Path, from: &str, to: &str) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
         let path = entry.path();
-        let Ok(ft) = entry.file_type() else {
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            redirect_link(&path, from, to)?;
             continue;
-        };
+        }
         if ft.is_dir() {
-            rewrite_spelling(&path, from, to);
+            rewrite_spelling(&path, from, to)?;
             continue;
         }
         if !ft.is_file() {
             continue;
         }
-        let Ok(bytes) = fs::read(&path) else {
-            continue;
-        };
+        let bytes = fs::read(&path)?;
         if !bytes.windows(from.len()).any(|w| w == from.as_bytes()) {
             continue;
         }
         let Ok(text) = std::str::from_utf8(&bytes) else {
             continue;
         };
-        let rewritten = text.replace(from, to);
         // A fresh inode: the copy may share one with the staging file (hard link), and
         // the staging tree is what the running compile may still read.
-        let name = entry.file_name();
-        let tmp = dir.join(format!(".{}.mitts-rewrite", name.to_string_lossy()));
-        if fs::write(&tmp, rewritten).is_err() {
-            let _ = fs::remove_file(&tmp);
-            continue;
-        }
-        if let Ok(meta) = fs::metadata(&path) {
-            let _ = fs::set_permissions(&tmp, meta.permissions());
-        }
-        if fs::rename(&tmp, &path).is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
+        let tmp = free_name_beside(&path);
+        fs::write(&tmp, text.replace(from, to))?;
+        fs::set_permissions(&tmp, fs::metadata(&path)?.permissions())?;
+        fs::rename(&tmp, &path)?;
     }
+    Ok(())
+}
+
+/// Leads a link that names a place in `from` to the same place in `to`.
+fn redirect_link(link: &Path, from: &str, to: &str) -> std::io::Result<()> {
+    let target = fs::read_link(link)?;
+    let Ok(inside) = target.strip_prefix(from) else {
+        return Ok(());
+    };
+    let tmp = free_name_beside(link);
+    crate::core::reflink::make_link(&Path::new(to).join(inside), link, &tmp)
+        .map_err(std::io::Error::other)?;
+    fs::rename(&tmp, link)
+}
+
+/// A name in the directory of `path` that nothing has: a script may give its files any.
+fn free_name_beside(path: &Path) -> std::path::PathBuf {
+    let mut names = (0..).map(|n: u32| path.with_file_name(format!(".mitts-{n}")));
+    names
+        .find(|path| fs::symlink_metadata(path).is_err())
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// Sets files to `0o444` (`0o555` when they were executable: a vendored `protoc` written

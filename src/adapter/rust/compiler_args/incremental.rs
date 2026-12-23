@@ -207,8 +207,7 @@ fn link_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         if kind.is_dir() {
             link_tree(&src, &dst)?;
         } else if kind.is_symlink() {
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(std::fs::read_link(&src)?, &dst)?;
+            crate::core::reflink::copy_link(&src, &dst).map_err(std::io::Error::other)?;
         } else if std::fs::hard_link(&src, &dst).is_err() {
             std::fs::copy(&src, &dst)?;
         }

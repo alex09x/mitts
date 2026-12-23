@@ -126,7 +126,7 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
             (Vec::new(), false)
         }
     };
-    record_extra_inputs_in_ctx(ctx, ws_root.as_deref(), &extra_inputs);
+    record_extra_inputs_in_ctx(ctx, ws_root.as_deref(), args.out_dir, &extra_inputs);
 
     // 2. Compute result_key; shared artifact names follow it, not the coarse action key
     let deterministic_rk =

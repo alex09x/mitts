@@ -74,6 +74,7 @@ pub(super) fn keys(
                     rust::dag_unit_publish::record_extra_inputs_in_ctx(
                         ctx,
                         ws_root.as_deref(),
+                        out_dir,
                         &matched_entry.extra_inputs,
                     );
                 }
