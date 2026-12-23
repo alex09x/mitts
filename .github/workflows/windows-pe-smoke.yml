@@ -2,6 +2,26 @@ name: Windows PE loader smoke
 
 on:
   pull_request:
+    paths-ignore:
+      - '*.md'
+      - 'docs/**/*.md'
+      - 'docs/**/*.txt'
+      - 'docs/**/*.svg'
+      - 'docs/**/*.png'
+      - 'docs/**/*.gif'
+      - 'readme/**/*.md'
+      - 'site/**/*.html'
+      - 'site/**/*.txt'
+      - 'site/**/*.css'
+      - 'site/**/*.svg'
+      - 'site/**/*.png'
+      - 'site/**/*.jpg'
+      - 'site/**/*.ico'
+      - 'site/**/*.gif'
+      - 'site/**/*.mp4'
+      - 'site/**/*.xml'
+      - 'site/**/*.webmanifest'
+      - 'site/_headers'
   workflow_dispatch:
 
 permissions:

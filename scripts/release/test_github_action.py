@@ -230,11 +230,11 @@ class GateTests(unittest.TestCase):
 
     JOBS = ("CHANGES", "AUTOMATION", "ACTION", "NATIVE", "PROBE", "WINDOWS")
 
-    def gate(self, code="true", **results):
+    def gate(self, code="true", static="false", **results):
         text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
         start = text.index("run: |\n", text.index("- name: Require every check"))
         script = textwrap.dedent(text[start + len("run: |\n"):])
-        env = {"PATH": os.environ["PATH"], "CODE": code}
+        env = {"PATH": os.environ["PATH"], "CODE": code, "STATIC_ONLY": static}
         env.update({job: results.get(job, "success") for job in self.JOBS})
         # As GitHub runs a step: bash -e.
         return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode
@@ -251,6 +251,50 @@ class GateTests(unittest.TestCase):
         self.assertNotEqual(self.gate(code="", **suite), 0)
         self.assertNotEqual(self.gate(code="false", NATIVE="cancelled"), 0)
         self.assertNotEqual(self.gate(code="false", ACTION="skipped"), 0)
+
+    def test_static_pr_still_requires_a_successful_path_check(self):
+        skipped = {job: "skipped" for job in self.JOBS if job != "CHANGES"}
+        self.assertEqual(self.gate(code="false", static="true", **skipped), 0)
+        self.assertNotEqual(self.gate(static="true", **skipped), 0)
+        for job in self.JOBS:
+            self.assertNotEqual(
+                self.gate(code="false", static="true", **{**skipped, job: "failure"}), 0
+            )
+
+    def test_static_files_do_not_hide_code_or_release_checks(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        scope = ci[ci.index("      - id: scope"):ci.index("\n  automation:")]
+        script = textwrap.dedent(scope.split("run: |\n", 1)[1])
+        # Simulate the output of git diff in the actual workflow step.
+        script = 'git() { printf "%s\\n" "$FILES"; }\n' + script
+        site = "site/robots.txt\nsite/llms.txt\nsite/404.html\nREADME.md\ndocs/release-installation.md"
+        for event, files, code, static in [
+            ("pull_request", site, "false", "true"),
+            ("pull_request", "site/docs/index.html", "false", "true"),
+            ("pull_request", site + "\nsrc/main.rs", "true", "false"),
+            ("pull_request", site + "\nsite/install.sh", "true", "false"),
+            ("pull_request", "site/install.ps1", "true", "false"),
+            ("pull_request", "site/hundred.js", "true", "false"),
+            ("pull_request", "action.yml", "false", "false"),
+            ("workflow_dispatch", site, "true", "false"),
+        ]:
+            with self.subTest(event=event, files=files), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                env = dict(PATH=os.environ["PATH"], EVENT=event, FILES=files,
+                           BASE_SHA="base", HEAD_SHA="head", GITHUB_OUTPUT=str(output))
+                subprocess.run(["bash", "-e", "-c", script], env=env, check=True, capture_output=True)
+                self.assertEqual(output.read_text(), f"code={code}\nstatic={static}\n")
+
+    def test_main_and_pe_smoke_skip_the_same_static_paths(self):
+        def ignored(workflow):
+            text = (ROOT / ".github/workflows" / workflow).read_text()
+            lines = text.split("    paths-ignore:\n", 1)[1].splitlines()
+            return [line.strip()[3:-1] for line in lines if line.startswith("      - '")]
+
+        paths = ignored("ci.yml")
+        self.assertEqual(paths, ignored("windows-pe-smoke.yml"))
+        self.assertIn("site/**/*.txt", paths)
+        self.assertNotIn("site/**", paths)
 
 
 def policy_script():
