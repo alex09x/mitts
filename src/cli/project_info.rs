@@ -234,7 +234,7 @@ fn select(lock: &CargoLock, spec: &str) -> Result<CargoLockPackage> {
 }
 
 /// A spec version may leave out the minor or patch number (`foo@1`), as in Cargo.
-fn version_matches(version: &str, wanted: &str) -> bool {
+pub(super) fn version_matches(version: &str, wanted: &str) -> bool {
     let have: Vec<&str> = version.split(['.', '-', '+']).collect();
     wanted
         .split('.')

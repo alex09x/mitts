@@ -83,7 +83,7 @@ fn a_member_that_is_only_a_path_dependency_is_one_for_every_command() {
                 "passes ... ok",
             ),
             (root, &["run", "-q", "-p", "reached"], "reached runs"),
-            (root, &["check", "-p", "reached"], ""),
+            (root, &["check", "-p", "reach*"], ""),
             (root, &["fmt", "-p", "reached", "--check"], ""),
             (
                 root,
