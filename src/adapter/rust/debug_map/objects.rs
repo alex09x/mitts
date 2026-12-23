@@ -1,0 +1,395 @@
+/*
+ * Mitts Build — Rust-first build and package tooling with shared artifact cache
+ * Copyright (c) 2026 Alexander Panasenko
+ *
+ * Contact: alex@prod.codes
+ * Author: https://prod.codes/about/
+ * Project: https://github.com/alex09x/mitts
+ * SPDX-License-Identifier: MIT OR Apache-2.0
+ */
+
+//! The directories where the objects of the project's programs stay.
+//!
+//! The objects of a new compile have other names than those of the last one and lie beside them
+//! until the new program is published. A program that is still there because a compile failed or
+//! was stopped has its objects all the time. Which they are says [`LIST`] in each directory; a
+//! directory without it is not Mitts' own, and nothing is removed from it.
+
+use crate::core::action_cache::CachedOutput;
+use crate::core::lock::FileLock;
+use crate::core::owned_dir::{is_directory, numbered};
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{Error, ErrorKind, Result};
+use std::path::{Path, PathBuf};
+
+pub(crate) const DIR: &str = ".mitts-objects";
+/// Processes that compile one unit at the same time, beyond this many, leave no objects.
+const MOST: usize = 4;
+/// The key of the stored program and the digests of what was compiled with it, then a line for
+/// each of its objects.
+const LIST: &str = ".mitts-list";
+/// In place of the key: the program is not stored.
+const NOT_STORED: &str = "-";
+/// The crate of a build script. It is compiled in the directory of its package's unit.
+const SCRIPT: &str = "build_script_build";
+
+/// The directories of the unit whose first is `dir`, one for each process that compiles it at
+/// the same time: the same name in `.mitts-objects`, `.mitts-objects-1` and so on.
+pub(crate) fn places(dir: &Path) -> Vec<PathBuf> {
+    let profile_dir = dir.parent().and_then(Path::parent);
+    let Some((profile_dir, unit)) = profile_dir.zip(dir.file_name()) else {
+        return Vec::new();
+    };
+    roots(profile_dir).map(|root| root.join(unit)).collect()
+}
+
+fn roots(profile_dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    (0..MOST).map(|n| profile_dir.join(numbered(DIR, n)))
+}
+
+/// Whether `staging` is a directory whose objects stay.
+pub(crate) fn is_kept(staging: &Path) -> bool {
+    let root = staging.parent().and_then(Path::file_name);
+    let root = root.and_then(OsStr::to_str);
+    root.is_some_and(|name| (0..MOST).any(|n| name == numbered(DIR, n)))
+}
+
+/// Those of every unit in `profile_dir`.
+pub(crate) fn all_in(profile_dir: &Path) -> Vec<PathBuf> {
+    roots(profile_dir)
+        .flat_map(|root| units_in(&root))
+        .collect()
+}
+
+fn units_in(root: &Path) -> Vec<PathBuf> {
+    let entries = is_directory(root)
+        .then(|| fs::read_dir(root).ok())
+        .flatten();
+    let dirs = entries.into_iter().flatten().flatten();
+    dirs.map(|entry| entry.path())
+        .filter(|dir| is_directory(dir) && dir.join(LIST).is_file())
+        .collect()
+}
+
+/// What [`LIST`] says.
+struct List {
+    key: String,
+    outputs: HashSet<String>,
+    objects: HashSet<String>,
+}
+
+impl List {
+    fn read(dir: &Path) -> Result<Self> {
+        let text = fs::read_to_string(dir.join(LIST))?;
+        let mut lines = text.lines().map(str::to_string);
+        let first = lines.next().unwrap_or_default();
+        let mut words = first.split(' ').map(str::to_string);
+        Ok(Self {
+            key: words.next().unwrap_or_default(),
+            outputs: words.collect(),
+            objects: lines.collect(),
+        })
+    }
+}
+
+/// An object file rustc has made.
+pub(crate) fn is_object(name: &str) -> bool {
+    name.ends_with(".rcgu.o")
+}
+
+/// The objects in `dir` that are the unit's, not its build script's.
+fn made_in(dir: &Path) -> Result<HashSet<String>> {
+    let unit = dir.file_name().and_then(OsStr::to_str).unwrap_or_default();
+    let is_script = |name: &str| name.split('.').next() == Some(SCRIPT);
+    let is_script_unit = unit
+        .rsplit_once('-')
+        .is_some_and(|(krate, _)| krate == SCRIPT);
+    let mut names = HashSet::new();
+    for entry in fs::read_dir(dir)? {
+        if let Ok(name) = entry?.file_name().into_string() {
+            if is_object(&name) && (is_script_unit || !is_script(&name)) {
+                names.insert(name);
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// Whether the program among `outputs` still has its objects in one of the [`places`] of `dir`.
+pub(crate) fn are_there(dir: &Path, outputs: &[CachedOutput]) -> bool {
+    let is_there = |hash: &String| outputs.iter().any(|output| output.cas_hash == *hash);
+    places(dir).iter().any(|dir| {
+        List::read(dir).is_ok_and(|list| {
+            !list.outputs.is_empty()
+                && list.outputs.iter().all(is_there)
+                && made_in(dir).is_ok_and(|made| list.objects.is_subset(&made))
+        })
+    })
+}
+
+/// Makes the directory that `dir` lies in. Fails when it is a link.
+pub(crate) fn make_root(dir: &Path) -> Result<()> {
+    let root = dir.parent().unwrap_or(dir);
+    fs::create_dir_all(root)?;
+    match is_directory(root) {
+        true => Ok(()),
+        false => Err(Error::new(ErrorKind::AlreadyExists, "a link")),
+    }
+}
+
+/// Readies `dir` for a compile: what stays in it are the objects of the last program. Fails when
+/// `dir` is not Mitts' own.
+pub(crate) fn begin(dir: &Path) -> Result<()> {
+    make_root(dir)?;
+    match fs::create_dir(dir) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists || !is_directory(dir) => {
+            return Err(error)
+        }
+        _ => {}
+    }
+    let is_new = || fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
+    // An older rustc gives the objects of every compile the same names and writes over them.
+    let is_overwritten = |list: List| {
+        let mut names = list.objects.iter();
+        !names.all(|name| crate::adapter::rust::target_versions::names_its_compile(name))
+    };
+    if is_new() || is_overwritten(List::read(dir)?) {
+        fs::write(dir.join(LIST), NOT_STORED)?;
+    }
+    clear(dir)
+}
+
+/// The `outputs` of the compile in `dir` are published, and stored under `key` if there is one:
+/// from now on its objects are the ones that stay. If that cannot be written down, those of the
+/// last program stay as well, and this one is not restored.
+pub(crate) fn settle(dir: &Path, key: Option<&str>, outputs: &[CachedOutput]) -> Result<()> {
+    let last = List::read(dir)?.objects;
+    let made = made_in(dir)?;
+    let mut new: HashSet<&String> = made.difference(&last).collect();
+    if new.is_empty() {
+        // All written again under their old names.
+        new = made.iter().collect();
+    }
+    let mut list = key.unwrap_or(NOT_STORED).to_string();
+    for output in outputs {
+        list.push(' ');
+        list += &output.cas_hash;
+    }
+    for name in new {
+        list.push('\n');
+        list += name;
+    }
+    let written = dir.join(format!("{LIST}.new"));
+    fs::write(&written, list)?;
+    fs::rename(&written, dir.join(LIST))?;
+    clear(dir)
+}
+
+/// Removes everything but the objects of the last program from `dir`.
+fn clear(dir: &Path) -> Result<()> {
+    let stay = List::read(dir)?.objects;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == LIST || stay.contains(&*name) {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Removes the staging directory of a compile that has failed or was not needed.
+pub(crate) fn remove_staging(dir: &Path) {
+    let _ = match is_kept(dir) {
+        true => clear(dir),
+        false => fs::remove_dir_all(dir),
+    };
+}
+
+/// Removes the further directories of units in `profile_dir` whose program was stored and is no
+/// longer: `keys` are those of the entries in the store. The first one of a unit is used again by
+/// its next compile, another one only when two processes compile it at the same time.
+pub(crate) fn prune(profile_dir: &Path, keys: &HashSet<String>) {
+    for dir in roots(profile_dir).skip(1).flat_map(|root| units_in(&root)) {
+        let Ok(list) = List::read(&dir) else {
+            continue;
+        };
+        if list.key == NOT_STORED || list.key.is_empty() || keys.contains(&list.key) {
+            continue;
+        }
+        if let Ok(Some(_alone)) = FileLock::try_acquire_exclusive(&dir.with_extension("lock")) {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Unit(tempfile::TempDir, PathBuf);
+
+    impl Unit {
+        fn new(name: &str) -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path().join(DIR).join(name);
+            Self(temp, dir)
+        }
+
+        /// What a compile leaves before its outputs are published.
+        fn compile(&self, object: &str) {
+            begin(&self.1).unwrap();
+            fs::create_dir_all(self.1.join("out/generated")).unwrap();
+            for name in [object, "app", "build_script_build.0.1.rcgu.o"] {
+                fs::write(self.1.join(name), "").unwrap();
+            }
+        }
+
+        fn left(&self) -> Vec<String> {
+            let names = fs::read_dir(&self.1).unwrap().flatten();
+            let names = names.filter_map(|entry| entry.file_name().into_string().ok());
+            let mut names: Vec<_> = names.filter(|name| name != LIST).collect();
+            names.sort();
+            names
+        }
+    }
+
+    fn program(hash: &str) -> [CachedOutput; 1] {
+        [CachedOutput {
+            relative_path: "debug/app".into(),
+            cas_hash: hash.to_string(),
+            file_size: 0,
+            executable: true,
+        }]
+    }
+
+    const UNIT: &str = "app-0123456789abcdef";
+
+    #[test]
+    fn the_objects_of_a_program_stay_until_the_next_one_is_there() {
+        let unit = Unit::new(UNIT);
+        let dir = &unit.1;
+        assert!(is_kept(dir) && !is_kept(unit.0.path()));
+        unit.compile("app.0.a.rcgu.o");
+        settle(dir, Some("k1"), &program("h1")).unwrap();
+        assert_eq!(unit.left(), ["app.0.a.rcgu.o"]);
+        assert!(are_there(dir, &program("h1")) && !are_there(dir, &program("h2")));
+
+        // This one is stopped, and the next one fails.
+        unit.compile("app.0.b.rcgu.o");
+        assert!(are_there(dir, &program("h1")));
+        unit.compile("app.0.c.rcgu.o");
+        assert!(!unit.left().contains(&"app.0.b.rcgu.o".to_string()));
+        remove_staging(dir);
+        assert_eq!(unit.left(), ["app.0.a.rcgu.o"]);
+
+        // What was made cannot be written down.
+        unit.compile("app.0.d.rcgu.o");
+        fs::create_dir(dir.join(".mitts-list.new")).unwrap();
+        assert!(settle(dir, Some("k2"), &program("h2")).is_err());
+        for object in ["app.0.a.rcgu.o", "app.0.d.rcgu.o"] {
+            assert!(unit.left().contains(&object.to_string()));
+        }
+        assert!(are_there(dir, &program("h1")) && !are_there(dir, &program("h2")));
+
+        unit.compile("app.0.e.rcgu.o");
+        settle(dir, None, &program("h3")).unwrap();
+        assert_eq!(unit.left(), ["app.0.e.rcgu.o"]);
+        assert!(are_there(dir, &program("h3")) && !are_there(dir, &program("h1")));
+        fs::remove_file(dir.join("app.0.e.rcgu.o")).unwrap();
+        assert!(!are_there(dir, &program("h3")));
+    }
+
+    /// An older rustc writes over the objects of the last compile.
+    #[test]
+    fn objects_of_the_same_name_belong_to_the_last_compile() {
+        for object in ["app.0.rcgu.o", "app.0.a.rcgu.o"] {
+            let unit = Unit::new(UNIT);
+            for hash in ["h1", "h2"] {
+                unit.compile(object);
+                settle(&unit.1, Some(hash), &program(hash)).unwrap();
+                assert_eq!(unit.left(), [object]);
+                assert!(are_there(&unit.1, &program(hash)));
+            }
+            assert!(!are_there(&unit.1, &program("h1")));
+        }
+    }
+
+    #[test]
+    fn a_program_may_be_called_like_a_build_script() {
+        for (name, objects) in [
+            (
+                "build_script_builder",
+                vec!["build_script_builder.0.a.rcgu.o"],
+            ),
+            (
+                "build_script_build",
+                vec![
+                    "build_script_build.0.1.rcgu.o",
+                    "build_script_build.0.a.rcgu.o",
+                ],
+            ),
+        ] {
+            let unit = Unit::new(&format!("{name}-0123456789abcdef"));
+            unit.compile(&format!("{name}.0.a.rcgu.o"));
+            settle(&unit.1, None, &program("h")).unwrap();
+            assert_eq!(unit.left(), objects);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_mitts_did_not_make_is_left_alone() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let (target, other) = (temp.path().join("debug"), temp.path().join("other"));
+        let unit = other.join(UNIT);
+        fs::create_dir_all(&unit).unwrap();
+        fs::write(unit.join("keep"), "").unwrap();
+        fs::write(unit.join(LIST), "k1").unwrap();
+        fs::create_dir_all(&target).unwrap();
+        symlink(&other, target.join(DIR)).unwrap();
+        assert!(begin(&target.join(DIR).join(UNIT)).is_err());
+        assert!(all_in(&target).is_empty());
+        prune(&target, &HashSet::new());
+
+        let second = target.join(numbered(DIR, 1));
+        fs::create_dir(&second).unwrap();
+        symlink(&unit, second.join(UNIT)).unwrap();
+        fs::create_dir(second.join("mine")).unwrap();
+        fs::write(second.join("mine/keep"), "").unwrap();
+        for name in [UNIT, "mine"] {
+            assert!(begin(&second.join(name)).is_err());
+        }
+        assert!(all_in(&target).is_empty());
+        prune(&target, &HashSet::new());
+        assert!(unit.join("keep").is_file() && second.join("mine/keep").is_file());
+    }
+
+    #[test]
+    fn objects_from_builds_at_the_same_time_go_with_their_program() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join(DIR).join(UNIT);
+        let places = places(&first);
+        assert_eq!(places.len(), MOST);
+        for (n, key) in [Some("k0"), Some("k1"), None, Some("k3")]
+            .iter()
+            .enumerate()
+        {
+            begin(&places[n]).unwrap();
+            fs::write(places[n].join("app.0.a.rcgu.o"), "").unwrap();
+            settle(&places[n], *key, &program(&format!("h{n}"))).unwrap();
+            assert!(are_there(&first, &program(&format!("h{n}"))));
+        }
+        prune(temp.path(), &HashSet::from(["k1".to_string()]));
+        assert_eq!(all_in(temp.path()), places[..3]);
+    }
+}

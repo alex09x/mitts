@@ -27,6 +27,9 @@ use std::thread;
 
 /// Executes the compilation DAG natively using direct `rustc` invocations in parallel.
 /// Shared artifacts and private workspace outputs use separate stores.
+///
+/// The store of the project may still be cleaned when it returns: see
+/// `member_store::finish_pruning`.
 pub fn run_native_dag_build(
     opt: &RustBuildOptions,
     explanation: &EffectivePlanExplanation,
@@ -93,7 +96,7 @@ pub fn run_native_dag_build(
 
     let is_cache_enabled = !opt.no_cache;
     // The project's own crates: in the target's store, not the shared one (`member_store`).
-    let share = opt.share_workspace_crates || super::member_store::shares_workspace_crates();
+    let share = super::member_store::is_shared(opt);
     let member_store = (is_cache_enabled && !share)
         .then(|| super::member_store::MemberStore::open(&target_dir, profile_name))
         .transpose()?;
@@ -127,10 +130,9 @@ pub fn run_native_dag_build(
     };
     let concurrency = max_concurrency.min(total_units.max(1));
 
-    let build_deps_dir = opt
-        .native
-        .then(|| super::build_deps::create_session_dir(cas.root(), opt.no_cache))
-        .transpose()?;
+    let build_deps =
+        super::build_deps::SessionDir::open(opt, cas.root(), &target_dir, profile_name)?;
+    let build_deps_dir = build_deps.as_ref().map(|deps| deps.path().to_path_buf());
     let jobserver = Some(Arc::new(
         crate::core::JobserverPool::acquire_or_create_lazy(&cache_root, max_concurrency),
     ));
@@ -203,7 +205,9 @@ pub fn run_native_dag_build(
         && !opt.release
         && opt.profile.is_none()
         && crate::core::FastBuildLock::lock_path_in_target(&target_dir, "dev").is_file();
-    let cache_budget = crate::core::cache_phase::CachePhaseBudget::for_platform(rebuilding);
+    let is_filled = build_deps.as_ref().is_some_and(|deps| deps.is_filled());
+    let cache_budget =
+        crate::core::cache_phase::CachePhaseBudget::for_platform(rebuilding || is_filled);
     thread::scope(|s| {
         let mut handles = Vec::new();
 
@@ -266,6 +270,7 @@ pub fn run_native_dag_build(
                     tracked_env_vars: Some(&tracked_env_vars),
                     script_results: Some(script_results),
                     natives: Some(natives),
+                    unit_flags: Some(&*shared.deriver.flags_by_unit),
                 };
 
                 super::dag_worker::run_worker_loop(shared, &ctx)
@@ -301,7 +306,7 @@ pub fn run_native_dag_build(
         build_started_secs,
     });
     if let Some(store) = member_store {
-        store.prune_after_build(&format!("{:?}", opt.mode));
+        store.prune_beside(&format!("{:?}", opt.mode));
     }
     // `mitts test` runs the executables it built next: it keeps the target held until then.
     target_build.end(opt.mode == super::types::BuildMode::Test);

@@ -97,6 +97,16 @@ impl TargetArtifactIndex {
         dest_path: &Path,
         rel_key: &str,
     ) -> bool {
+        Self::matches(self.artifacts.get(rel_key), cas, cas_hash, dest_path)
+    }
+
+    /// [`Self::is_intact`] with the `record` of the file, if there is one.
+    pub fn matches(
+        record: Option<&TargetArtifactRecord>,
+        cas: &ContentAddressedStore,
+        cas_hash: &str,
+        dest_path: &Path,
+    ) -> bool {
         let Ok(dest_meta) = fs::metadata(dest_path) else {
             return false;
         };
@@ -130,7 +140,7 @@ impl TargetArtifactIndex {
             return false;
         }
 
-        if let Some(record) = self.artifacts.get(rel_key) {
+        if let Some(record) = record {
             if record.cas_hash != cas_hash || record.size != dest_meta.len() {
                 return false;
             }

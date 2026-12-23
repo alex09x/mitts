@@ -14,6 +14,7 @@ pub(crate) mod lock;
 
 use super::compiler::RustcInvocation;
 use super::dag_scheduler::{LockMode, UnitExecutionStatus};
+use super::debug_map::objects;
 use super::types::{BuildProgressEvent, PlannedCompilationUnit};
 use crate::core::action::{Action, ActionKind};
 use anyhow::Result;
@@ -187,9 +188,13 @@ pub(crate) fn execute_unit(
 
     let early_metadata_files = std::sync::Mutex::new(Vec::<PathBuf>::new());
     let t_rustc = std::time::Instant::now();
-    let native_linker = ctx.opt.native_linker.as_deref();
+    let setup = super::compiler::Setup {
+        native_linker: ctx.opt.native_linker.as_deref(),
+        stays: !super::member_store::is_shared(ctx.opt),
+        names_root: super::debug_map::of(ctx, unit) != super::debug_map::DebugMap::None,
+    };
     let output = if let Some(cb) = ctx.on_metadata_ready {
-        invocation.execute_pipelined_with_linker(native_linker, |rmeta_path| {
+        invocation.execute_pipelined_with(setup, |rmeta_path| {
             let (final_key, final_purity) = resolve_post_rustc();
             let ws_root = if super::unit_inputs::is_mutable_unit(unit) {
                 Some(super::compiler::find_workspace_root(&unit.manifest_path))
@@ -244,9 +249,10 @@ pub(crate) fn execute_unit(
                         .as_deref()
                         .zip(rmeta_path.file_name())
                         .and_then(|(bdeps, fname)| {
-                            super::build_deps::materialize_in_dir(
-                                ctx.cas,
+                            super::build_deps::place_library(
+                                ctx,
                                 bdeps,
+                                unit,
                                 Path::new(fname),
                                 &meta_hash,
                             )
@@ -283,7 +289,7 @@ pub(crate) fn execute_unit(
             }
         })
     } else {
-        invocation.execute_pipelined_with_linker(native_linker, |_| {})
+        invocation.execute_pipelined_with(setup, |_| {})
     };
     // A unit that fails after signalling its metadata takes that metadata back (issue 89):
     // its target/ copy and per-build dependency file, its completed artifact and its
@@ -324,7 +330,7 @@ pub(crate) fn execute_unit(
     }
     if !output.success {
         super::unit_output::publish_failed(ctx, unit, &output);
-        let _ = fs::remove_dir_all(&staging_dir);
+        objects::remove_staging(&staging_dir);
         // Where rustc ran, which its `--> path:line:col` locations are relative to (the
         // workspace root for a member): the package directory left the human report of a
         // member's error without its location and snippet (#195).
@@ -364,7 +370,12 @@ pub(crate) fn execute_unit(
     crate::core::metrics::record_publish_duration(t_pub.elapsed());
 
     // Clean up staging directory immediately to guarantee zero workspace target pollution
-    let _ = fs::remove_dir_all(&staging_dir);
+    if objects::is_kept(&staging_dir) {
+        let key = published.stored_key.as_deref();
+        let _ = objects::settle(&staging_dir, key, &published.outputs);
+    } else {
+        let _ = fs::remove_dir_all(&staging_dir);
+    }
 
     ctx.recorded_actions.lock().unwrap().push(Action {
         id: unit.unit_id(),

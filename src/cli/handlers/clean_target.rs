@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use crate::adapter::rust::{build_deps, debug_map};
 use crate::core::hash::Sha256;
 use crate::core::{FileLock, GcOptions, TargetArtifactIndex, TargetArtifactRecord};
 use anyhow::{bail, Result};
@@ -395,6 +396,20 @@ pub(super) fn remove_matching(target: &Path, filter: &CleanFilter) -> Result<(us
                 fs::remove_dir_all(&dir)?;
             }
         }
+        // The object files that programs name on macOS (`debug_map`).
+        for dir in debug_map::objects::all_in(&target.join(profile)) {
+            let unit = dir.file_name().map(Path::new);
+            if selective && !unit.is_some_and(|unit| belongs_to(unit, &filter.packages)) {
+                continue;
+            }
+            removed += 1;
+            if filter.verbose {
+                eprintln!("{:>12} {}", "Removing", dir.display());
+            }
+            if !filter.dry_run {
+                fs::remove_dir_all(&dir)?;
+            }
+        }
         if filter.dry_run {
             continue;
         }
@@ -417,6 +432,11 @@ pub(super) fn remove_matching(target: &Path, filter: &CleanFilter) -> Result<(us
                 .is_ok_and(|p| p.starts_with(&canonical_root))
         {
             fs::remove_dir_all(&sessions)?;
+            removed += 1;
+        }
+        // The libraries of the dependencies that stay for the next build on macOS.
+        for dir in build_deps::lasting_dirs(&target.join(profile)) {
+            fs::remove_dir_all(&dir)?;
             removed += 1;
         }
     }

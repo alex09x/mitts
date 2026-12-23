@@ -63,7 +63,7 @@ pub(super) fn publish_link_outputs(
         let priority = extern_artifact_priority(path);
         let extern_candidate = if let Some(ref bdeps) = active_bdeps {
             crate::adapter::rust::build_deps::place_library(
-                ctx.cas,
+                ctx,
                 bdeps,
                 unit,
                 Path::new(file_name),

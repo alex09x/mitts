@@ -12,7 +12,6 @@ use crate::adapter::rust::{
     dag_unit_build_script::{keys::PreCompileKeyInfo, BuildScriptOutcome},
 };
 use anyhow::Result;
-use std::fs;
 
 pub(super) struct Admission<'a> {
     pub state: lock::UnitMissAdmission<'a>,
@@ -79,7 +78,7 @@ pub(super) fn prepare<'a>(
         if restored {
             crate::core::metrics::record_restore_duration(t0.elapsed());
             if let Some(ref p) = staging_dir_holder {
-                let _ = fs::remove_dir_all(p);
+                rust::debug_map::objects::remove_staging(p);
             }
             return Ok(true);
         }

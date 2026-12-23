@@ -10,19 +10,27 @@
 
 //! A build that changes nothing leaves the split debug-info files in `target/` alone. They were
 //! removed and placed again on every run: 6000 objects and 2 s for a workspace of 100 test
-//! executables on macOS. A file someone changed or removed is still put back.
+//! executables on macOS. A file someone changed or removed is still put back. (On macOS the
+//! objects now stay where they are linked, one directory for each program.)
 
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
+#[cfg(not(target_os = "macos"))]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn debug_objects(deps: &Path) -> BTreeMap<PathBuf, (u64, u64)> {
-    fs::read_dir(deps)
-        .unwrap()
+    let of_programs = deps.with_file_name(".mitts-objects");
+    let of_programs = fs::read_dir(of_programs).into_iter().flatten().flatten();
+    let mut dirs: Vec<PathBuf> = of_programs.map(|entry| entry.path()).collect();
+    dirs.push(deps.to_path_buf());
+    dirs.iter()
+        .filter_map(|dir| fs::read_dir(dir).ok())
+        .flatten()
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|e| e == "o" || e == "dwo"))
@@ -33,6 +41,7 @@ fn debug_objects(deps: &Path) -> BTreeMap<PathBuf, (u64, u64)> {
         .collect()
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn an_unchanged_build_leaves_debug_files_in_place_and_repairs_damaged_ones() {
     let temp = tempfile::tempdir().unwrap();
@@ -164,9 +173,12 @@ fn an_edit_leaves_the_objects_of_each_targets_last_compile_only() {
                 seen.push(parts[2].to_string());
             }
         }
+        // A library has its objects inside on macOS.
+        let mut expected = vec!["app", "app-bintest", "kit", "kit-libtest"];
+        expected.retain(|target| !(cfg!(target_os = "macos") && *target == "kit"));
         assert_eq!(
             compiles.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["app", "app-bintest", "kit", "kit-libtest"],
+            expected,
             "edit {edit}: {compiles:?}"
         );
         assert!(

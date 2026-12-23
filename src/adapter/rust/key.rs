@@ -254,6 +254,10 @@ pub fn derive_unit_action_key_context(
             u_flags.push(format!("S3_SOURCE_REMAP_V2={root}"));
         }
 
+        let stays = !super::member_store::is_shared(opt);
+        let paths = super::compiler_args::source_path::key_flag(unit, stays);
+        u_flags.extend(paths.map(str::to_string));
+
         // The `-C split-debuginfo` the unit gets, and with it the debug-info files its
         // entry carries (Apple's default included: such entries hold the object files).
         let unit_triple = if super::split_debuginfo::is_host_unit(unit) {
@@ -299,6 +303,13 @@ pub fn derive_unit_action_key_context(
             ],
         );
         let final_split = from_cli.or(from_rustflags).or(from_profile);
+        u_flags.extend(super::debug_map::key_flag(
+            unit,
+            opt,
+            &explanation.target_directory,
+            unit_triple,
+            final_split.as_deref(),
+        ));
         if let Some(split) = final_split {
             u_flags.push(format!("SPLIT_DEBUGINFO={split}"));
         }

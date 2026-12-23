@@ -17,8 +17,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// The files already in the target directory, so that a build that changes nothing leaves them:
-/// an unpacked dev build of 100 test executables has 6000 objects, and placing them again took
-/// `mitts test` 2 s.
+/// debug info, and on macOS the libraries of the dependencies.
 pub(crate) struct Placed<'a> {
     index: Option<&'a Arc<Mutex<TargetArtifactIndex>>>,
     target_dir: &'a Path,
@@ -33,22 +32,26 @@ impl<'a> Placed<'a> {
         }
     }
 
-    pub(super) fn put(&self, cas: &ContentAddressedStore, hash: &str, dest: &Path) -> Result<()> {
+    pub(crate) fn put(&self, cas: &ContentAddressedStore, hash: &str, dest: &Path) -> Result<()> {
         let key = dest.strip_prefix(self.target_dir).ok();
         let key = key.map(|rel| rel.to_string_lossy().into_owned());
         let known = self.index.zip(key);
         if let Some((index, key)) = known.as_ref().filter(|_| !cas.verifies_restores()) {
-            let index = index.lock().unwrap();
-            if index.is_intact(cas, hash, dest, key) {
+            // The files are looked at without the lock: other units place theirs meanwhile.
+            let record = index.lock().unwrap().artifacts.get(key).cloned();
+            if TargetArtifactIndex::matches(record.as_ref(), cas, hash, dest) {
                 return Ok(());
             }
         }
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
-        let _ = fs::remove_file(dest);
+        // Elsewhere the new file takes the place of the old one in one step.
+        if cfg!(windows) {
+            let _ = fs::remove_file(dest);
+        }
         cas.restore_object(hash, dest, false)
-            .with_context(|| format!("placing debug info {}", dest.display()))?;
+            .with_context(|| format!("placing {}", dest.display()))?;
         if let Some((index, key)) = known {
             index.lock().unwrap().record(key, hash.to_string(), dest);
         }

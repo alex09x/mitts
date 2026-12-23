@@ -9,13 +9,13 @@
  */
 
 //! On macOS the linker records each linked object's absolute path in the output's N_OSO
-//! stabs. Direct dependencies reach rustc through `--extern <store>/artifacts/…`, but
-//! transitive ones are found through `-L dependency=<checkout>/target/…/deps`, so a
-//! binary with a two-hop dependency chain named its checkout and was keyed per checkout.
-//! With `-oso_prefix` those paths are relative to the workspace: no checkout path in the
-//! binary, and a second checkout restores it instead of linking again. Workspace rlibs
-//! leave no OSO entry of their own (their debug info is remapped away), so the transitive
-//! hop is a crates.io crate: the test needs the network once.
+//! stabs, so a binary named its checkout and was keyed per checkout. With
+//! `MITTS_SHARE_WORKSPACE_CRATES=1` those paths are relative to the workspace
+//! (`-oso_prefix`): no checkout path in the binary, and a second checkout restores it instead
+//! of linking again. (Without it nobody else uses the binary, and the paths are whole:
+//! `macos_debug_map_test`.) Workspace rlibs leave no OSO entry of their own here (their debug
+//! info names no directory), so the transitive hop is a crates.io crate: the test needs the
+//! network once.
 
 #![cfg(target_os = "macos")]
 
@@ -101,7 +101,7 @@ fn a_linked_binary_names_no_checkout_path_and_is_shared_across_checkouts() {
             "OSO entry still names the checkout: {line}"
         );
     }
-    // The transitive rlib was linked from the checkout's deps directory and is recorded
+    // The transitive rlib was linked from the checkout's dependency directory and is recorded
     // relative to the workspace: this is the entry that used to be absolute.
     assert!(
         oso.iter()

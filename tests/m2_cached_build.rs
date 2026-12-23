@@ -795,11 +795,13 @@ fn test_cargo_manifest_dir_isolates_different_worktrees() {
     let opt1 = RustBuildOptions {
         cache_dir: Some(isolated_cache.path().to_path_buf()),
         manifest_path: Some(temp_ws1.path().join("Cargo.toml")),
+        share_workspace_crates: true,
         ..Default::default()
     };
     let opt2 = RustBuildOptions {
         cache_dir: Some(isolated_cache.path().to_path_buf()),
         manifest_path: Some(temp_ws2.path().join("Cargo.toml")),
+        share_workspace_crates: true,
         ..Default::default()
     };
 

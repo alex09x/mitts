@@ -51,6 +51,8 @@ pub struct ExecutionContext<'a> {
     pub tracked_env_vars: Option<&'a TrackedEnvVarsMap>,
     pub script_results: Option<&'a ScriptResults>,
     pub natives: Option<&'a Natives<'a>>,
+    /// The flags in the keys of the units, by unit id.
+    pub unit_flags: Option<&'a HashMap<String, Vec<String>>>,
 }
 
 impl<'a> ExecutionContext<'a> {
@@ -90,6 +92,7 @@ impl<'a> ExecutionContext<'a> {
             tracked_env_vars: self.tracked_env_vars,
             script_results: self.script_results,
             natives: self.natives,
+            unit_flags: self.unit_flags,
         }
     }
 }

@@ -33,10 +33,13 @@
 //! one that lets go last removes what is left. A process never removes a file it used itself,
 //! nor anything whose real location is outside the target (a `deps` linked elsewhere).
 
+mod names;
 mod sessions;
 
 use crate::core::action_cache::CachedOutput;
 use crate::core::lock::FileLock;
+use names::{head, key, version_of, versioned_stem};
+pub(crate) use names::{is_version, names_its_compile};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -119,6 +122,7 @@ impl TestRun {
 
 impl Drop for TestRun {
     fn drop(&mut self) {
+        super::member_store::finish_pruning(&self.0);
         release(&self.0);
     }
 }
@@ -185,6 +189,14 @@ pub fn note(target_dir: &Path, release: bool, outputs: &[CachedOutput]) {
     }
 }
 
+/// Records that this build compiled the crate of the object `name` and placed none of its
+/// objects: those that Mitts 0.6.9 or older put in `deps` for the same crate are old.
+pub(crate) fn note_object(target_dir: &Path, release: bool, name: &str) {
+    let deps = super::split_debuginfo::deps_dir(target_dir, release);
+    let mut placed = PLACED.lock().unwrap();
+    placed.entry(deps).or_default().insert(name.to_string());
+}
+
 /// The `deps`/`examples` directory `path` lies in and its name there (`app-<key>.dSYM` for
 /// a file inside that bundle).
 fn versioned_dir_and_name(path: &Path) -> Option<(PathBuf, String)> {
@@ -194,53 +206,6 @@ fn versioned_dir_and_name(path: &Path) -> Option<(PathBuf, String)> {
         .rposition(|c| VERSIONED_DIRS.iter().any(|d| c.as_os_str() == *d))?;
     let name = parts.get(at + 1)?.as_os_str().to_str()?.to_string();
     Some((parts[..=at].iter().collect(), name))
-}
-
-/// `name` up to its first dot when it ends in a `-<16 hex digits>` key: `librand-<key>` for
-/// `librand-<key>.rlib`, `.d`, `.rmeta` or `.dSYM`.
-fn versioned_stem(name: &str) -> Option<&str> {
-    let stem = name.split('.').next()?;
-    let (head, key) = stem.rsplit_once('-')?;
-    (!head.is_empty() && key.len() == 16 && key.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then_some(stem)
-}
-
-fn head(stem: &str) -> &str {
-    stem.rsplit_once('-').map_or(stem, |(head, _)| head)
-}
-
-fn key(stem: &str) -> &str {
-    stem.rsplit_once('-').map_or("", |(_, key)| key)
-}
-
-/// What a name is a version of, and which version: (`librand`, `<key>`) for
-/// `librand-<key>.rlib`. The object files rustc leaves in `deps` for debug info
-/// (`app.<codegen unit>.<session>.rcgu.o` on macOS, `.rcgu.dwo` with split DWARF) are told
-/// apart by the compile they come from, whose name is their last part: a program's carry no
-/// key, and a library's (`app-<key>.<codegen unit>...`) one that an edit does not change.
-fn version_of(name: &str) -> Option<(String, String)> {
-    let stem = versioned_stem(name);
-    let compile = name
-        .strip_suffix(".rcgu.o")
-        .or_else(|| name.strip_suffix(".rcgu.dwo"))
-        .and_then(crate_and_session);
-    match (compile, stem) {
-        (Some((_, session)), Some(stem)) => Some((
-            format!("{}-.rcgu", head(stem)),
-            format!("{}.{session}", key(stem)),
-        )),
-        (Some((krate, session)), None) => Some((format!("{krate}.rcgu"), session.to_string())),
-        (None, Some(stem)) => Some((head(stem).to_string(), key(stem).to_string())),
-        (None, None) => None,
-    }
-}
-
-/// `<crate>.<codegen unit>.<session>`, the name of an object without its extensions.
-fn crate_and_session(object: &str) -> Option<(&str, &str)> {
-    let mut parts = object.split('.');
-    let (krate, cgu, session) = (parts.next()?, parts.next()?, parts.next()?);
-    let whole = parts.next().is_none() && [krate, cgu, session].iter().all(|p| !p.is_empty());
-    whole.then_some((krate, session))
 }
 
 /// After a build into `target_dir`: counts it as ended and, unless the process still needs
@@ -343,6 +308,14 @@ fn prune_dir(dir: &Path, used: &BTreeSet<String>) -> u64 {
     if heads.is_empty() {
         return 0;
     }
+    // A check makes no libraries. Those of the last build stay with the programs linked against
+    // them, whose debug maps name them on macOS, and the next build finds them.
+    let is_library = |name: &str| name.ends_with(".rlib");
+    let relinked: HashSet<String> = used
+        .iter()
+        .filter(|name| is_library(name))
+        .filter_map(|name| Some(version_of(name)?.0))
+        .collect();
     let (cargo_keys, cargo_objects) = cargo_built(dir);
     let mut freed = 0;
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -353,6 +326,7 @@ fn prune_dir(dir: &Path, used: &BTreeSet<String>) -> u64 {
         let head = &version.0;
         if keep.contains(&version)
             || !heads.contains(head.as_str())
+            || (is_library(&name) && !relinked.contains(head))
             || versioned_stem(&name).is_some_and(|stem| cargo_keys.contains(key(stem)))
             || cargo_objects.contains(head)
             // rustc writes an object as a file: a directory with such a name is not ours.

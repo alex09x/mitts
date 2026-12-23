@@ -45,6 +45,7 @@ pub mod dag_unit_build_script;
 pub mod dag_unit_externs;
 pub mod dag_unit_publish;
 pub mod dag_worker;
+pub(crate) mod debug_map;
 pub mod dep_info;
 pub mod dependency_check;
 pub mod diagnostic_dedupe;
@@ -283,7 +284,9 @@ impl RustAdapter {
     pub fn build_native(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
         let explanation = Self::explain_plan(opt)?;
         let deriver = key::derive_unit_action_key_context(opt, &explanation)?;
-        dag_runner::run_native_dag_build(opt, &explanation, &deriver)
+        let built = dag_runner::run_native_dag_build(opt, &explanation, &deriver);
+        member_store::finish_pruning(&explanation.target_directory);
+        built
     }
 
     /// Resolves or validates the project's Cargo.lock according to the two-phase contract.

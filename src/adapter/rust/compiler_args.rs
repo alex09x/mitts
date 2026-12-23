@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use super::compiler::RustcInvocation;
+use super::compiler::{RustcInvocation, Setup};
 use super::compiler_resolve::{find_workspace_root, resolve_clippy_driver, resolve_rustc};
 use super::types::BuildMode;
 use crate::adapter::rust::compiler_remap::append_path_remaps;
@@ -28,12 +28,12 @@ use std::process::Command;
 /// rustc gives an executable of the unit (without the target's suffix) and whether the unit is
 /// a library that pipelines.
 pub fn build_compiler_command(inv: &RustcInvocation) -> Result<(Command, String, bool)> {
-    build_compiler_command_with_linker(inv, None)
+    build_compiler_command_with(inv, Setup::default())
 }
 
-pub(super) fn build_compiler_command_with_linker(
+pub(super) fn build_compiler_command_with(
     inv: &RustcInvocation,
-    native_linker: Option<&super::native_linker::NativeLinker>,
+    setup: Setup<'_>,
 ) -> Result<(Command, String, bool)> {
     for opt_name in ["--config", "--profile"] {
         let eq = format!("{opt_name}=");
@@ -116,7 +116,7 @@ pub(super) fn build_compiler_command_with_linker(
     cmd.arg(source_path::rustc_input(
         &actual_src,
         &cwd,
-        inv.unit.is_workspace,
+        source_path::workspace_around(inv.unit).is_some(),
     ));
     cmd.args(["--edition", edition]);
 
@@ -272,7 +272,7 @@ pub(super) fn build_compiler_command_with_linker(
     if let Some(scope) = &profile.unstable.trim_paths {
         trim_paths::append(&mut cmd, inv, scope, pkg_dir);
     }
-    append_path_remaps(inv, &clean_crate, &mut cmd, pkg_dir);
+    append_path_remaps(inv, &clean_crate, &mut cmd, pkg_dir, setup);
 
     // Toolchains before 1.80 reject `--check-cfg`; Cargo of that era did not pass it either.
     let check_cfg = super::compiler_resolve::active_toolchain_supports_check_cfg();
@@ -467,7 +467,7 @@ pub(super) fn build_compiler_command_with_linker(
         explicit_target.as_deref(),
         &target_rustflags,
         is_check_only,
-        native_linker,
+        setup.native_linker,
     )?;
     cmd.args(&passed_rustflags);
     let forwarded_args = diagnostics::forwarded_extra_args(

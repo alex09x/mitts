@@ -38,6 +38,14 @@ pub(crate) fn create_unit_staging_dir(
     clean_crate: &str,
 ) -> Result<PathBuf> {
     use super::compiler_args::incremental;
+    if let super::debug_map::DebugMap::Kept(dir) = super::debug_map::of(ctx, unit) {
+        let (release, mode) = (ctx.opt.release, ctx.opt.mode);
+        let lasting = incremental::lasting_staging_dir(&dir, ctx.target_dir, unit, release, mode);
+        // `None` when several other processes compile the unit: this one's objects do not stay.
+        if let Some(dir) = lasting {
+            return Ok(dir);
+        }
+    }
     let stable = incremental::unit_applies(unit, ctx.opt.release, ctx.opt.mode)
         .then(|| {
             incremental::stable_staging_dir(
@@ -251,7 +259,7 @@ pub(crate) fn run_build_script_if_needed<'a>(
             ) {
                 Ok(d) => d,
                 Err(err) => {
-                    let _ = fs::remove_dir_all(&staging_dir);
+                    super::debug_map::objects::remove_staging(&staging_dir);
                     // The may-write mark of this failed attempt goes; a failure to remove it
                     // is reported after the build failure, never instead of it.
                     let cleanup = script_cache_dir.as_ref().map_or(Ok(()), |(dir, _)| {
@@ -340,7 +348,7 @@ pub(crate) fn run_build_script_if_needed<'a>(
                 let out = out_res?;
                 if !out.success {
                     if let Some(ref s) = staging_dir_opt {
-                        let _ = fs::remove_dir_all(s);
+                        super::debug_map::objects::remove_staging(s);
                     }
                     super::unit_output::publish_failed(ctx, &bs_unit, &out);
                     return Err(UnitFailure::shown(format!(
