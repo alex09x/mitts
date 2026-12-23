@@ -243,26 +243,22 @@ impl JobserverPool {
             return self.resolve_lazy().acquire_token();
         }
         #[cfg(unix)]
+        if let Self::Managed {
+            slots_dir,
+            capacity,
+            open_fd,
+            implicit,
+            ..
+        } = self
         {
-            match self {
-                Self::Managed {
-                    slots_dir,
-                    capacity,
-                    open_fd,
-                    implicit,
-                    ..
-                } => {
-                    let lock = managed_slots::acquire(slots_dir, *capacity)?;
-                    let share = unit_share::acquire(*open_fd, implicit, &lock)?;
-                    TOKENS_ACQUIRED.fetch_add(1, Ordering::Relaxed);
-                    return Ok(Some(JobToken {
-                        pool: self,
-                        byte: b'|',
-                        slot_lock: Some((lock, share)),
-                    }));
-                }
-                _ => {}
-            }
+            let lock = managed_slots::acquire(slots_dir, *capacity)?;
+            let share = unit_share::acquire(*open_fd, implicit, &lock)?;
+            TOKENS_ACQUIRED.fetch_add(1, Ordering::Relaxed);
+            return Ok(Some(JobToken {
+                pool: self,
+                byte: b'|',
+                slot_lock: Some((lock, share)),
+            }));
         }
         #[cfg(windows)]
         if let Self::Semaphore { sem, .. } = self {
