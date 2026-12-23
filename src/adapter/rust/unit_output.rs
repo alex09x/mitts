@@ -105,6 +105,13 @@ pub fn publish(ctx: &ExecutionContext, unit: &PlannedCompilationUnit, raw: &str)
 
 /// Shows what a compiler that failed on `unit` said, and that the unit did not compile.
 pub fn publish_failed(ctx: &ExecutionContext, unit: &PlannedCompilationUnit, output: &RustcOutput) {
+    // The library and its test can fail with the same diagnostic. Keep the
+    // decision to show it and the callback together, or the other worker
+    // can print its closing line before the first worker prints the error.
+    let _order = ctx
+        .compiler_messages
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let fmt = ctx.opt.effective_diagnostic_format();
     let raw = take_future_incompat(unit, &output.stderr, fmt);
     let (mut text, counts) = if fmt.is_json() {
