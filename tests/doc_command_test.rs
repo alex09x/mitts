@@ -182,6 +182,24 @@ fn the_same_crates_are_documented_as_with_cargo() {
     }
 }
 
+/// An example or test with the library's name was documented without the library.
+#[test]
+fn a_target_named_like_the_library_links_to_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let deny = "\n[lints.rustdoc]\nbroken_intra_doc_links = \"deny\"\n";
+    package(root, "demo", &format!("{deny}\n[workspace]\n"));
+    write(root, "demo/src/lib.rs", "pub fn f() {}\n");
+    let text = "//! Calls [`demo::f`].\nfn main() { ::demo::f() }\n";
+    write(root, "demo/examples/demo.rs", text);
+    write(root, "demo/src/main.rs", text);
+    for target in ["--example", "--bin"] {
+        let args = ["doc", "--no-deps", target, "demo"];
+        let (output, text) = run(MITTS, &root.join("demo"), &args);
+        assert!(output.status.success(), "{args:?}\n{text}");
+    }
+}
+
 #[test]
 fn lints_warnings_and_failures_of_rustdoc_reach_the_user() {
     let temp = tempfile::tempdir().unwrap();
