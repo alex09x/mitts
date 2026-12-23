@@ -551,7 +551,7 @@ Mitts использует те же стандартные пути вывод�
 
 ## Цитирование
 
-Чтобы сослаться на Mitts, используйте архивированный релиз. Концептуальный DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) всегда ведёт к последней версии; DOI версии 0.6.6 — [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282). Кнопка GitHub «Cite this repository» читает [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Чтобы сослаться на Mitts, используйте архивированный релиз. Концептуальный DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) всегда ведёт к последней версии; DOI версии 0.6.9 — [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614). Кнопка GitHub «Cite this repository» читает [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
 @software{panasenko_2026_25527282,
@@ -559,9 +559,9 @@ Mitts использует те же стандартные пути вывод�
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.6},
-  doi       = {10.5281/zenodo.25527282},
-  url       = {https://doi.org/10.5281/zenodo.25527282}
+  version   = {0.6.9},
+  doi       = {10.5281/zenodo.25578614},
+  url       = {https://doi.org/10.5281/zenodo.25578614}
 }
 ```
 

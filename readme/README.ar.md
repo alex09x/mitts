@@ -478,7 +478,7 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 <a id="citation"></a>
 ## الاستشهاد
 
-للاستشهاد بـ Mitts، استخدم الإصدار المؤرشف. يشير معرّف DOI المفاهيمي <bdi>[10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)</bdi> دائماً إلى أحدث إصدار؛ ومعرّف DOI للإصدار 0.6.6 هو <bdi>[10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282)</bdi>. تقرأ ميزة «Cite this repository» في GitHub الملف <bdi>[CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)</bdi>.
+للاستشهاد بـ Mitts، استخدم الإصدار المؤرشف. يشير معرّف DOI المفاهيمي <bdi>[10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)</bdi> دائماً إلى أحدث إصدار؛ ومعرّف DOI للإصدار 0.6.9 هو <bdi>[10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614)</bdi>. تقرأ ميزة «Cite this repository» في GitHub الملف <bdi>[CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)</bdi>.
 
 <div dir="ltr">
 
@@ -488,9 +488,9 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.6},
-  doi       = {10.5281/zenodo.25527282},
-  url       = {https://doi.org/10.5281/zenodo.25527282}
+  version   = {0.6.9},
+  doi       = {10.5281/zenodo.25578614},
+  url       = {https://doi.org/10.5281/zenodo.25578614}
 }
 ```
 

@@ -429,7 +429,7 @@ Mitts는 Cargo와 동일한 기본 출력 경로를 사용합니다. 공유 아�
 
 ## 인용
 
-Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.6.6 버전의 DOI는 [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
+Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.6.9 버전의 DOI는 [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
 
 ```bibtex
 @software{panasenko_2026_25527282,
@@ -437,9 +437,9 @@ Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개�
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.6},
-  doi       = {10.5281/zenodo.25527282},
-  url       = {https://doi.org/10.5281/zenodo.25527282}
+  version   = {0.6.9},
+  doi       = {10.5281/zenodo.25578614},
+  url       = {https://doi.org/10.5281/zenodo.25578614}
 }
 ```
 
