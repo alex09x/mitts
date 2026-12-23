@@ -27,15 +27,36 @@ pub struct Member {
 /// packages inside the workspace it reaches by `path`, then the root package in the same way. A
 /// package without a workspace is its only member.
 pub fn members(root: &Path) -> Result<Vec<Member>> {
-    let manifest = CargoToml::from_file(root)?;
-    let root_dir = directory(root)?;
-    let listed = manifest.discover_workspace_members(&root_dir)?;
+    members_of(&CargoToml::from_file(root)?, &directory(root)?)
+}
+
+/// [`members`] of the workspace that `manifest`, in `root_dir`, is the root of.
+pub(super) fn members_of(manifest: &CargoToml, root_dir: &Path) -> Result<Vec<Member>> {
+    let listed = manifest.discover_workspace_members(root_dir)?;
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     for (_, dir) in listed {
-        add(&dir, &root_dir, &manifest, &mut seen, &mut found)?;
+        add(&dir, root_dir, manifest, &mut seen, &mut found)?;
     }
     Ok(found)
+}
+
+/// The directories each `default-members` entry of `manifest`, in `root_dir`, stands for; none
+/// when it lists no default members. An entry may name a directory outside, as `members` may.
+pub(super) fn default_dirs(
+    manifest: &CargoToml,
+    root_dir: &Path,
+) -> Result<Option<Vec<HashSet<PathBuf>>>> {
+    let workspace = manifest.workspace.as_ref();
+    let listed = workspace.map_or(&[][..], |workspace| &workspace.default_members);
+    let expanded = listed.iter().map(|entry| {
+        let dirs = expand(root_dir, entry)?;
+        Ok(dirs.iter().map(|dir| normalize_lexically(dir)).collect())
+    });
+    Ok(match listed {
+        [] => None,
+        _ => Some(expanded.collect::<Result<_>>()?),
+    })
 }
 
 /// The directory of a manifest, from the root of the file system.

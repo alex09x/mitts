@@ -32,6 +32,15 @@ pub fn handle_rustc(args: &RustcArgs) -> i32 {
         eprintln!("error: --linker=mitts applies to executables; use mitts build, run or test");
         return 101;
     }
+    let mut specs = args
+        .build_args
+        .package
+        .iter()
+        .chain(&args.build_args.packages);
+    if specs.any(|spec| super::package_specs::is_pattern(spec)) {
+        eprintln!("error: glob patterns on package selection are not supported.");
+        return 101;
+    }
     if let Some(info) = &args.print {
         return print(info, &args.build_args);
     }

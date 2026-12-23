@@ -118,11 +118,42 @@ pub(crate) fn try_open_inherited(
     ) {
         if let Ok(w) = w_part.unwrap_or(Ok(r)) {
             if unsafe { libc::fcntl(r, libc::F_GETFD) >= 0 && libc::fcntl(w, libc::F_GETFD) >= 0 } {
-                return (Some(r), Some(w), false);
+                return match own_ends(r, w) {
+                    Some((r, w)) => (Some(r), Some(w), true),
+                    None => (Some(r), Some(w), false),
+                };
             }
         }
     }
     (None, None, false)
+}
+
+/// Descriptors of this process's own for the pipe of an outer build, the reading one
+/// non-blocking. Those it was given are shared with the outer build and all its jobs, which
+/// may read in blocking mode, so their flags stay as they are.
+///
+/// Elsewhere than on Linux a pipe cannot be opened again. A job that loses the race for a
+/// token then waits in `read` until one is given back. That comes: a process that runs `mitts`
+/// as one of its jobs keeps no other token once its other jobs are done.
+fn own_ends(
+    read: std::os::raw::c_int,
+    write: std::os::raw::c_int,
+) -> Option<(std::os::raw::c_int, std::os::raw::c_int)> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let path = std::ffi::CString::new(format!("/proc/self/fd/{read}")).ok()?;
+    let flags = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    let own_read = unsafe { libc::open(path.as_ptr(), flags) };
+    if own_read < 0 {
+        return None;
+    }
+    let own_write = unsafe { libc::fcntl(write, libc::F_DUPFD_CLOEXEC, 0) };
+    if own_write < 0 {
+        unsafe { libc::close(own_read) };
+        return None;
+    }
+    Some((own_read, own_write))
 }
 
 #[cfg(unix)]

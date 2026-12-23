@@ -68,14 +68,11 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         )?;
     }
 
-    let members = root_toml.discover_workspace_members(project_dir)?;
     let mut workspace_manifests: HashMap<String, (PathBuf, CargoToml)> = HashMap::new();
-    for (name, member_dir) in &members {
-        let m_path = member_dir.join("Cargo.toml");
-        let toml = CargoToml::from_file(&m_path).with_context(|| {
-            format!("Failed to parse workspace member manifest at {:?}", m_path)
-        })?;
-        workspace_manifests.insert(name.clone(), (member_dir.clone(), toml));
+    for member in super::workspace_members::members_of(&root_toml, project_dir)? {
+        workspace_manifests
+            .entry(member.name)
+            .or_insert((member.dir, member.manifest));
     }
 
     // Path packages are followed transitively, as Cargo does, and two path packages may

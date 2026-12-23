@@ -262,38 +262,19 @@ fn selected_manifests(args: &PackageArgs) -> Result<Vec<PathBuf>> {
     }
     let start = args.manifest()?;
     let root = super::project_info::workspace_root(&start)?;
-    let members = super::project_info::local_package_dirs(&root)?;
-    let names: Vec<String> = members.iter().map(|(name, _)| name.clone()).collect();
-    let packages = super::package_specs::names(&args.packages, &names);
-    let exclude = super::package_specs::names(&args.exclude, &names);
-    // `-p name@version`: the version must be the member's.
-    for spec in &packages {
-        let (name, version) = super::project_info::parse_spec(spec);
-        if let (Some(wanted), Some((_, dir))) = (version, members.iter().find(|(n, _)| n == name)) {
-            let have =
-                crate::adapter::rust::manifest::CargoToml::from_file(&dir.join("Cargo.toml"))?
-                    .package
-                    .and_then(|p| p.version)
-                    .unwrap_or_default();
-            let matches = have == wanted || have.starts_with(&format!("{wanted}."));
-            if !matches {
-                anyhow::bail!("package ID specification `{spec}` did not match any packages");
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for (name, dir) in &members {
-        let is_named = |spec: &String| super::project_info::parse_spec(spec).0 == name;
-        let named = packages.iter().any(is_named);
-        let excluded = exclude.iter().any(is_named);
-        if (args.workspace || named) && !excluded {
-            out.push(real_path(&dir.join("Cargo.toml"))?);
-        }
-    }
-    for spec in &packages {
-        let (name, _) = super::project_info::parse_spec(spec);
-        if !members.iter().any(|(n, _)| n == name) {
+    let members = crate::adapter::rust::workspace_members::members(&root)?;
+    let is_named = super::package_specs::is_named;
+    for spec in &args.packages {
+        if !members.iter().any(|member| is_named(member, spec)) {
             anyhow::bail!("package ID specification `{spec}` did not match any packages");
+        }
+    }
+    let (excluded, _) = super::package_specs::excluded(&args.exclude, &members);
+    let mut out = Vec::new();
+    for member in &members {
+        let named = args.packages.iter().any(|spec| is_named(member, spec));
+        if (args.workspace || named) && !excluded.contains(&member.name) {
+            out.push(real_path(&member.dir.join("Cargo.toml"))?);
         }
     }
     Ok(out)

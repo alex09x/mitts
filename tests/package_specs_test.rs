@@ -66,9 +66,11 @@ fn patterns_and_package_ids_select_packages() {
     let metadata: serde_json::Value = serde_json::from_str(&metadata).unwrap();
     let ids = metadata["workspace_members"].as_array().unwrap();
     let id = |name: &str| {
-        let ending = format!("{name}@0.1.0");
+        // `path+file:///w/in-dir#tool@0.1.0`, and without the name when the directory has it.
+        let endings = [format!("#{name}@0.1.0"), format!("/{name}#0.1.0")];
         let mut ids = ids.iter().filter_map(|id| id.as_str());
-        ids.find(|id| id.ends_with(&ending)).unwrap().to_string()
+        let is_it = |id: &&str| endings.iter().any(|ending| id.ends_with(ending));
+        ids.find(is_it).unwrap().to_string()
     };
     let tool = id("tool");
     for (args, expected) in [
@@ -78,6 +80,18 @@ fn patterns_and_package_ids_select_packages() {
         (&["-p", &tool], &["tool"]),
         (&["-p", tool.split('#').next().unwrap()], &["tool"]),
         (&["--workspace", "--exclude", "app*"], &["tool"]),
+        (
+            &["--workspace", "--exclude", "app@0.1.0"],
+            &["app_core", "tool"],
+        ),
+        (
+            &["--workspace", "--exclude", &id("app-core")],
+            &["app", "tool"],
+        ),
+        (
+            &["--workspace", "--exclude", "app@0.2.0"],
+            &["app", "app_core", "tool"],
+        ),
     ] {
         let expected: BTreeSet<String> = expected.iter().map(|name| name.to_string()).collect();
         for command in ["check", "clippy", "build"] {
@@ -87,6 +101,49 @@ fn patterns_and_package_ids_select_packages() {
         let args = [&["test", "--no-run"], args].concat();
         assert_eq!(targets(root, &args), expected, "{args:?}");
     }
+}
+
+/// `run`, `rustc` and `rustdoc` work on one package. A pattern ran the first one it matched, and
+/// `run -p app@0.1.0` found no package.
+#[test]
+fn commands_for_one_package_take_a_version_and_no_pattern() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    workspace(root);
+    for name in ["app", "app-core"] {
+        let text = format!("fn main() {{\n    println!(\"{name} runs\");\n}}\n");
+        fs::write(root.join(name).join("src/main.rs"), text).unwrap();
+    }
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mitts"))
+            .args(args)
+            .current_dir(root)
+            .env("MITTS_CACHE_DIR", root.join("cache"))
+            .output()
+            .unwrap();
+        let text = [&output.stdout, &output.stderr].map(|text| String::from_utf8_lossy(text));
+        (output.status.success(), text.concat())
+    };
+    for spec in ["app@0.1.0", "app@0.1", "app:0.1.0", "app"] {
+        let (success, text) = run(&["run", "-q", "-p", spec]);
+        assert!(success && text.contains("app runs"), "{spec}\n{text}");
+    }
+    for args in [
+        &["run", "-p", "app@0.2"][..],
+        &["run", "-p", "app*"],
+        &["rustc", "-p", "app*"],
+        &["rustdoc", "-p", "app*"],
+        &["clean", "-p", "app*"],
+        &["build", "-p", "path+file:///nowhere/app#0.1.0"],
+    ] {
+        let (success, text) = run(args);
+        assert!(!success, "{args:?}\n{text}");
+        assert!(!text.contains("runs"), "{args:?}\n{text}");
+    }
+    let (success, text) = run(&["check", "--workspace", "--exclude", "nope"]);
+    assert!(success, "{text}");
+    let warning = "warning: excluded package(s) `nope` not found in workspace";
+    assert_eq!(text.matches(warning).count(), 1, "{text}");
 }
 
 #[test]

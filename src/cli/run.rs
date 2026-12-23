@@ -44,18 +44,19 @@ fn resolve_run_target(
         _ => manifest_path.to_path_buf(),
     };
     let is_wanted = |member: &Member| !opt.exclude.contains(&member.name);
-    let selected = members(&root).and_then(|members| {
+    let selected = members(&root).and_then(|mut members| {
         let names: Vec<String> = match &opt.package {
-            Some(package) => vec![package.clone()],
+            Some(spec) => {
+                members.retain(|member| super::package_specs::is_named(member, spec));
+                return Ok(members);
+            }
             None => {
                 let default = default_members(&root, &members)?;
                 default.iter().map(|member| member.name.clone()).collect()
             }
         };
-        let selected = members.into_iter().filter(is_wanted);
-        Ok(selected
-            .filter(|member| names.contains(&member.name))
-            .collect::<Vec<Member>>())
+        members.retain(|member| is_wanted(member) && names.contains(&member.name));
+        Ok(members)
     });
     let candidate_pkgs = match selected {
         Ok(selected) => selected,
@@ -66,7 +67,7 @@ fn resolve_run_target(
     };
     if let (true, Some(package)) = (candidate_pkgs.is_empty(), &opt.package) {
         eprintln!(
-            "error: package `{package}` not found in workspace {}",
+            "error: package(s) `{package}` not found in workspace `{}`",
             root.parent().unwrap_or(Path::new(".")).display()
         );
         return Err(101);
@@ -184,6 +185,15 @@ pub fn handle_run(args: &RunArgs) -> i32 {
     if args.build_args.packages.len() + usize::from(args.build_args.package.is_some()) > 1 {
         eprintln!("error: mitts run accepts only one package");
         return 1;
+    }
+    let mut specs = args
+        .build_args
+        .package
+        .iter()
+        .chain(&args.build_args.packages);
+    if let Some(spec) = specs.find(|spec| super::package_specs::is_pattern(spec)) {
+        eprintln!("error: `mitts run` does not support glob pattern `{spec}` on package selection");
+        return 101;
     }
     if let Err(error) = crate::adapter::rust::cargo_config_cli::set(&args.build_args.config) {
         eprintln!("error: {error:#}");

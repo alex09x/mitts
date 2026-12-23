@@ -111,6 +111,40 @@ fn a_member_that_is_only_a_path_dependency_is_one_for_every_command() {
     assert!(!output.status.success());
 }
 
+/// `last` is reached through the dev-dependencies of a member that is itself only reached.
+#[test]
+fn members_are_reached_through_dev_dependencies_too() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = temp.path().join("cache");
+    let root = temp.path().join("w");
+    let on = |kind: &str, name: &str| format!("[{kind}]\n{name} = {{ path = \"../{name}\" }}\n");
+    package(&root.join("first"), &on("dependencies", "middle"));
+    package(&root.join("middle"), &on("dev-dependencies", "last"));
+    package(&root.join("last"), "");
+    let test = "#[test]\nfn of_the_last() {}\n";
+    fs::write(root.join("last/src/lib.rs"), test).unwrap();
+    let manifest = "[workspace]\nmembers = [\"first\"]\nresolver = \"2\"\n";
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    let (output, text) = mitts(&root, &cache, &["test", "--workspace"]);
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("of_the_last ... ok"), "{text}");
+}
+
+/// A member may lie outside the directory of the workspace, and be a default one.
+#[test]
+fn a_default_member_may_lie_outside_the_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let cache = temp.path().join("cache");
+    let root = temp.path().join("w");
+    fs::create_dir_all(&root).unwrap();
+    package(&temp.path().join("beside"), "workspace = \"../w\"\n");
+    let manifest = "[workspace]\nmembers = [\"../beside\"]\ndefault-members = [\"../beside\"]\n";
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    let (output, text) = mitts(&root, &cache, &["build"]);
+    assert!(output.status.success(), "{text}");
+    assert!(root.join("target/debug/libbeside.rlib").exists(), "{text}");
+}
+
 /// `mitts build` stopped with `selected workspace packages ["root"] are missing from the build
 /// graph`.
 #[test]

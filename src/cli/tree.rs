@@ -162,6 +162,12 @@ fn run(args: &TreeArgs) -> Result<String> {
     if args.workspace {
         opt.extra_args.push("--workspace".to_string());
     }
+    let workspace = super::metadata::Workspace::around(&opt.manifest_path)?;
+    let args = &TreeArgs {
+        packages: super::package_specs::names(&args.packages, &workspace.members),
+        exclude: super::package_specs::excluded(&args.exclude, &workspace.members).0,
+        ..args.clone()
+    };
     opt.exclude = args.exclude.clone();
     // `-p` selects what is planned, not only what is shown: a non-default member must be
     // in the graph.
@@ -173,7 +179,6 @@ fn run(args: &TreeArgs) -> Result<String> {
     opt.package = names.first().cloned();
     opt.packages = names.iter().skip(1).cloned().collect();
     let whole = args.workspace || !args.packages.is_empty();
-    let workspace = super::metadata::Workspace::around(&opt.manifest_path)?;
     super::manifest_discovery::select_workspace_member(&mut opt, whole);
     let root = if args.workspace {
         None

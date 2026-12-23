@@ -14,6 +14,7 @@
 //! unchanged is not documented again.
 
 use crate::adapter::rust::types::PlannedCompilationUnit;
+use crate::adapter::rust::workspace_members::Member;
 use crate::adapter::{BuildMode, RustAdapter, RustBuildOptions};
 use anyhow::{bail, Result};
 use clap::Args;
@@ -243,19 +244,25 @@ fn selected_dirs(opt: &RustBuildOptions, whole_workspace: bool) -> Vec<PathBuf> 
         return Vec::new();
     };
     let named: Vec<&str> = opt.selected_package_names().collect();
-    let selected = |name: &String| match named.is_empty() {
+    let selected = |member: &Member| match named.is_empty() {
         _ if whole_workspace => true,
-        true => workspace.default.contains(name),
-        false => named.contains(&name.as_str()),
+        true => workspace.default.contains(&member.name),
+        false => named
+            .iter()
+            .any(|spec| super::package_specs::is_named(member, spec)),
     };
     let members = workspace.members.iter();
     members
-        .filter(|member| !opt.exclude.contains(&member.name) && selected(&member.name))
+        .filter(|member| !opt.exclude.contains(&member.name) && selected(member))
         .map(|member| member.dir.clone())
         .collect()
 }
 
 fn run(args: &DocArgs, single: bool) -> Result<i32> {
+    let is_pattern = |spec: &String| super::package_specs::is_pattern(spec);
+    if single && args.packages.iter().any(is_pattern) {
+        bail!("glob patterns on package selection are not supported.");
+    }
     crate::adapter::rust::cargo_config_cli::set(&args.config)?;
     let mut opt = options(args);
     super::manifest_discovery::select_workspace_member(&mut opt, args.workspace);

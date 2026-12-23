@@ -149,16 +149,10 @@ pub fn select_packages<'a>(
             }
         }
     } else {
-        let default_members = root_toml
-            .workspace
-            .as_ref()
-            .map(|w| &w.default_members)
-            .filter(|dm| !dm.is_empty());
-
-        if let Some(dm) = default_members {
-            for member_pat in dm {
+        if let Some(entries) = super::workspace_members::default_dirs(root_toml, project_dir)? {
+            for dirs in entries {
                 for &(name, (dir, ws_toml)) in &sorted_ws {
-                    if super::planner_roots::is_default_member_dir(member_pat, project_dir, dir) {
+                    if dirs.contains(&super::planner_paths::normalize_lexically(dir)) {
                         let ws_version =
                             ws_toml.package.as_ref().and_then(|p| p.version.as_deref());
                         if let Some(pkgs) = packages_by_name.get(name) {
