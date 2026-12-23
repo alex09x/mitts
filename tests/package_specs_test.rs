@@ -128,6 +128,7 @@ fn commands_for_one_package_take_a_version_and_no_pattern() {
         let (success, text) = run(&["run", "-q", "-p", spec]);
         assert!(success && text.contains("app runs"), "{spec}\n{text}");
     }
+    let registry = "registry+https://github.com/rust-lang/crates.io-index";
     for args in [
         &["run", "-p", "app@0.2"][..],
         &["run", "-p", "app*"],
@@ -135,6 +136,9 @@ fn commands_for_one_package_take_a_version_and_no_pattern() {
         &["rustdoc", "-p", "app*"],
         &["clean", "-p", "app*"],
         &["build", "-p", "path+file:///nowhere/app#0.1.0"],
+        // The member of that name and version comes from no registry.
+        &["run", "-p", &format!("{registry}#app@0.1.0")],
+        &["build", "-p", &format!("{registry}#app@0.1.0")],
     ] {
         let (success, text) = run(args);
         assert!(!success, "{args:?}\n{text}");

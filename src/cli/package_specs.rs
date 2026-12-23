@@ -138,6 +138,11 @@ fn named_by(spec: &str, members: &[Member]) -> Vec<String> {
             false => as_it_is(),
         };
     }
+    // The name alone would stand for the member, which comes from no registry or repository.
+    let is_a_member = |member: &Member| parsed.fits(&member.name, version(&member.manifest));
+    if matches!(parsed.source, Source::Remote) && members.iter().any(is_a_member) {
+        return as_it_is();
+    }
     vec![match (parsed.name, parsed.version) {
         (Some(name), Some(version)) => format!("{name}@{version}"),
         (Some(name), None) => name,
@@ -258,9 +263,11 @@ mod tests {
             as_it_is(format!("path+{app}#0.2.0")),
             as_it_is(format!("path+{}#0.1.0", url("out/app"))),
             as_it_is(format!("path+{}#0.1.0", url("nowhere/app"))),
+            as_it_is("https://github.com/x/app.git".into()),
+            as_it_is("registry+https://github.com/rust-lang/crates.io-index#app@0.1.0".into()),
             (
-                "https://github.com/x/app.git".into(),
-                vec!["app".to_string()],
+                "https://github.com/x/other.git".into(),
+                vec!["other".to_string()],
             ),
             (
                 "git+https://github.com/x/r.git?branch=a#app@0.2.0".into(),
