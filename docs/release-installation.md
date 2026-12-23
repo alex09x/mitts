@@ -74,6 +74,8 @@ atomically. A failed download, checksum or version check preserves the old
 installation. Checksums detect corrupt/mismatched downloads; they are not a
 claim of independent publisher authentication.
 
+## Verify a download
+
 From 0.6.7 the archives of all platforms have a signed build provenance attestation: it
 says which workflow of this repository built the file, from which commit. The GitHub CLI
 checks it:

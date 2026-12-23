@@ -158,7 +158,8 @@ curl -fsSL https://mittsbuild.com/install.sh | sh
 
 Prebuilt for Linux on x86-64, ARM64 and RISC-V 64 (from 0.5.10) and macOS on Apple
 Silicon; elsewhere the installer builds the same version from crates.io if Cargo is
-installed.
+installed. Release archives from 0.6.7 have a build provenance attestation, which the GitHub
+CLI [can check](docs/release-installation.md#verify-a-download).
 
 On Windows (x86-64, PowerShell; from 0.5.0):
 
