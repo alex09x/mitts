@@ -30,7 +30,8 @@ fn find_configs_in_dir(dir: &Path) -> Vec<PathBuf> {
 /// Discovers all applicable Cargo configuration files from global locations
 /// and the filesystem root down to `start_dir`, ordered from lowest to highest precedence.
 pub fn discover_cargo_config_files(start_dir: &Path) -> Vec<PathBuf> {
-    discover_cargo_config_files_impl(start_dir, false)
+    let find = || discover_cargo_config_files_impl(start_dir, false);
+    super::manifest_snapshot::config_files(start_dir, find)
 }
 
 /// Discovers all existing Cargo configuration files for input tracking and cache invalidation,
@@ -257,6 +258,10 @@ pub fn resolve_config_start_dir_with_opt(
     if let Some(explicit) = explicit_start_dir {
         return explicit.to_path_buf();
     }
+    super::manifest_snapshot::config_start(base_dir, || find_config_start_dir(base_dir))
+}
+
+fn find_config_start_dir(base_dir: &Path) -> PathBuf {
     if let Ok(cwd) = std::env::current_dir() {
         // Compare real paths: on macOS the working directory comes back as
         // `/private/var/…` while the project may be named `/var/…`.

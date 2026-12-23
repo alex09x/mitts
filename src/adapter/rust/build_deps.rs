@@ -51,7 +51,10 @@ pub(crate) fn create_session_dir(cas_root: &Path, is_ephemeral_cas: bool) -> Res
         return Ok(dir);
     }
     let tmp_root = cas_root.join("tmp");
-    sweep_dead_in(&tmp_root);
+    // Beside the build: the last one left a file for each dependency. What is not removed when
+    // this process ends is left for the next one.
+    let swept = tmp_root.clone();
+    std::thread::spawn(move || sweep_dead_in(&swept));
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
