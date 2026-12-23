@@ -23,9 +23,11 @@ use std::path::{Path, PathBuf};
 mod edges;
 mod no_deps;
 mod package;
+mod workspace;
 
 use edges::{declaration_edges, dependency_kinds, EdgeTarget};
 use package::{package_json, PackageEntry};
+pub(crate) use workspace::Workspace;
 
 pub fn handle_metadata(args: &MetadataArgs) -> i32 {
     match metadata_json(args) {
@@ -66,19 +68,26 @@ fn metadata_json(args: &MetadataArgs) -> Result<Value> {
         frozen: args.frozen,
         ..Default::default()
     };
+    let workspace = Workspace::around(&opt.manifest_path)?;
     crate::cli::manifest_discovery::select_workspace_member(&mut opt, true);
     if args.no_deps {
-        return no_deps::json_of(&opt);
+        return no_deps::json_of(&opt, &workspace);
     }
-    metadata_for(&opt, args.package.clone(), args.filter_platform.is_none())
+    if args.package.is_none() {
+        opt.extra_args.push("--workspace".to_string());
+    }
+    let every_platform = args.filter_platform.is_none();
+    metadata_for(&opt, &workspace, args.package.clone(), every_platform)
 }
 
 /// The `cargo metadata` document for a plan made with `opt` (`mitts tree` plans in test
-/// mode, so that dev-dependencies are part of the graph).
+/// mode, so that dev-dependencies are part of the graph), with the members of `workspace` that
+/// are in the plan.
 /// `all_platforms`: the graph of every platform and every kind of dependency, as `cargo
 /// metadata` reports it without `--filter-platform` (`tree` filters by the host).
 pub(crate) fn metadata_for(
     opt: &RustBuildOptions,
+    workspace: &Workspace,
     package: Option<String>,
     all_platforms: bool,
 ) -> Result<Value> {
@@ -349,77 +358,26 @@ pub(crate) fn metadata_for(
         .iter()
         .map(|(_, entry)| package_json(entry, &registries))
         .collect::<Result<Vec<_>>>()?;
-    // In Cargo's order: the root package and the listed members as declared, then the
-    // members it adds itself (path dependencies inside the workspace) by name.
-    let declared: Vec<String> = super::project_info::workspace_root(&plan.manifest_path)
-        .and_then(|root| super::project_info::local_package_dirs(&root))
-        .map(|dirs| dirs.into_iter().map(|(name, _)| name).collect())
-        .unwrap_or_default();
-    let mut members: Vec<&PackageEntry> = packages
-        .values()
-        .filter(|entry| entry.is_workspace)
-        .collect();
-    members.sort_by_key(|entry| {
-        (
-            declared
-                .iter()
-                .position(|n| *n == entry.name)
-                .unwrap_or(usize::MAX),
-            entry.name.clone(),
-        )
-    });
-    let workspace_members = members
-        .into_iter()
-        .map(|entry| entry.cargo_id.clone())
-        .collect::<Vec<_>>();
-    let root_manifest = CargoToml::from_file(&plan.manifest_path)?;
-    let root_name = package.or_else(|| {
-        root_manifest
-            .package
-            .as_ref()
-            .map(|package| package.name.clone())
-    });
-    let root = root_name.and_then(|name| {
-        packages
-            .values()
-            .find(|entry| entry.name == name && entry.is_workspace)
-            .map(|entry| entry.cargo_id.clone())
-    });
+    let member_id = |name: &String| {
+        let mut entries = packages.values().filter(|entry| entry.is_workspace);
+        let entry = entries.find(|entry| entry.name == *name)?;
+        Some(entry.cargo_id.clone())
+    };
+    let named = workspace.members.iter().map(|member| &member.name);
+    let mut workspace_members: Vec<String> = named.filter_map(member_id).collect();
+    // A package reached through a link from outside is one by where it really is.
+    let linked = packages.values().filter(|entry| entry.is_workspace);
+    for entry in linked {
+        if !workspace_members.contains(&entry.cargo_id) {
+            workspace_members.push(entry.cargo_id.clone());
+        }
+    }
+    let default = workspace.default.iter().filter_map(member_id);
+    let workspace_default_members: Vec<String> = default.collect();
+    let root = package.or(workspace.current.clone());
+    let root = root.and_then(|name| member_id(&name));
     let workspace_root =
         crate::adapter::rust::compiler_resolve::find_workspace_root(&plan.manifest_path);
-    let workspace_default_members = root_manifest
-        .workspace
-        .as_ref()
-        .map(|workspace| workspace.default_members.clone())
-        .filter(|members| !members.is_empty())
-        .map(|members| {
-            packages
-                .values()
-                .filter(|entry| entry.is_workspace)
-                .filter(|entry| {
-                    let relative = entry
-                        .manifest_path
-                        .parent()
-                        .and_then(|path| path.strip_prefix(&workspace_root).ok())
-                        .map(|path| path.to_string_lossy().trim_end_matches('/').to_string())
-                        .unwrap_or_default();
-                    members.iter().any(|member| {
-                        let member = member.trim_start_matches("./").trim_end_matches('/');
-                        member == entry.name
-                            || member == relative
-                            || (member == "." && relative.is_empty())
-                    })
-                })
-                .map(|entry| entry.cargo_id.clone())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_else(|| {
-            if root_manifest.workspace.is_some() {
-                workspace_members.clone()
-            } else {
-                root.clone().into_iter().collect()
-            }
-        });
 
     let root_manifest = workspace_root.join("Cargo.toml");
     let target_directory = target_directory(&root_manifest, opt);

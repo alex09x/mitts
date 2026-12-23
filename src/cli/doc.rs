@@ -239,26 +239,19 @@ fn options(args: &DocArgs) -> RustBuildOptions {
 
 /// The directories of the packages the command is for.
 fn selected_dirs(opt: &RustBuildOptions, whole_workspace: bool) -> Vec<PathBuf> {
-    use super::project_info::{local_package_dirs, starting_manifest};
-    let Ok(manifest) = starting_manifest(&opt.manifest_path) else {
+    let Ok(workspace) = super::metadata::Workspace::around(&opt.manifest_path) else {
         return Vec::new();
     };
     let named: Vec<&str> = opt.selected_package_names().collect();
-    let root_package = crate::adapter::rust::manifest::CargoToml::from_file(&manifest)
-        .ok()
-        .and_then(|manifest| manifest.package)
-        .map(|package| package.name);
-    local_package_dirs(&manifest)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(name, _)| !opt.exclude.contains(name))
-        .filter(|(name, _)| match &root_package {
-            _ if whole_workspace => true,
-            _ if !named.is_empty() => named.contains(&name.as_str()),
-            Some(root) => name == root,
-            None => true,
-        })
-        .map(|(_, dir)| dir)
+    let selected = |name: &String| match named.is_empty() {
+        _ if whole_workspace => true,
+        true => workspace.default.contains(name),
+        false => named.contains(&name.as_str()),
+    };
+    let members = workspace.members.iter();
+    members
+        .filter(|member| !opt.exclude.contains(&member.name) && selected(&member.name))
+        .map(|member| member.dir.clone())
         .collect()
 }
 

@@ -13,6 +13,15 @@ use std::path::{Path, PathBuf};
 
 use crate::adapter::rust::manifest::CargoToml;
 
+/// Whether the package in `dir` is a member of the workspace of `root` because one that is
+/// listed reaches it by `path`, or the root package does.
+fn is_reached_member(root: &Path, dir: &Path) -> Result<bool> {
+    let dir = super::planner_paths::normalize_lexically(dir);
+    let members = super::workspace_members::members(root)
+        .with_context(|| format!("in workspace at {root:?}"))?;
+    Ok(members.iter().any(|member| member.dir == dir))
+}
+
 impl CargoToml {
     /// Climbs parent directories or inspects package.workspace to find an enclosing workspace root Cargo.toml.
     pub fn find_workspace_root(
@@ -87,7 +96,7 @@ impl CargoToml {
                                 .any(|m| super::workspace_glob::member_matches(m, rel))
                         };
 
-                        if is_member {
+                        if is_member || is_reached_member(&candidate, pkg_dir)? {
                             return Ok(Some((candidate, ws_toml)));
                         } else {
                             // Enclosing workspace found, but package is neither member nor excluded -> fail-closed

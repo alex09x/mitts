@@ -149,7 +149,7 @@ pub fn handle_coverage(args: &CoverageArgs) -> i32 {
     }
 
     if let Err(err) =
-        crate::adapter::rust::test_selection::validate_test_options(&opt, &manifest_path, &root_dir)
+        crate::adapter::rust::test_selection::validate_test_options(&opt, &manifest_path)
     {
         eprintln!("error: {:#}", err);
         return 101;

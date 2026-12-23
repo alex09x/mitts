@@ -172,7 +172,7 @@ pub fn handle_fmt(args: &FmtArgs) -> i32 {
         }
     };
 
-    let mut members = match root_toml.discover_workspace_members(project_dir) {
+    let mut members = match super::project_info::local_package_dirs(&manifest_path) {
         Ok(m) => m,
         Err(err) => {
             Ui::report_error(&err);

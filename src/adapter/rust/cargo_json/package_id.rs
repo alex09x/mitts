@@ -12,19 +12,14 @@
 
 use std::path::Path;
 
-/// The `path+file://` URL of a local directory as Cargo writes it: forward slashes, and a
-/// Windows drive path behind a third slash (`path+file:///C:/w/app`), without the `\\?\`
-/// prefix `canonicalize` adds there.
+/// The `path+file://` URL of a local directory as Cargo writes it: forward slashes, a Windows
+/// drive path behind a third slash (`path+file:///C:/w/app`) and without the `\\?\` prefix
+/// `canonicalize` adds there, and `%23` for a `#`, which begins the fragment.
 pub fn path_source_url(dir: &Path) -> String {
-    let text = dir.to_string_lossy();
-    let text = text
-        .strip_prefix(r"\\?\")
-        .unwrap_or(&text)
-        .replace('\\', "/");
-    if text.starts_with('/') {
-        format!("path+file://{text}")
-    } else {
-        format!("path+file:///{text}")
+    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    match url::Url::from_file_path(&dir) {
+        Ok(url) => format!("path+{url}"),
+        Err(()) => format!("path+file://{}", dir.display()),
     }
 }
 

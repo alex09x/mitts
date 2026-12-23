@@ -71,12 +71,14 @@ pub(super) fn selected_roots(
         if !requested.is_empty() {
             return requested.contains(name.as_str());
         }
+        // `default-members` may leave the root package out.
         (has_all && members.contains_key(name))
             || ((virtual_workspace || defaults.is_some()) && is_default_member(name))
-            || root
-                .package
-                .as_ref()
-                .is_some_and(|package| package.name == *name)
+            || (defaults.is_none()
+                && root
+                    .package
+                    .as_ref()
+                    .is_some_and(|package| package.name == *name))
     });
     Ok((names, has_all))
 }

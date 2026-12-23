@@ -251,7 +251,7 @@ pub fn handle_test(args: &TestArgs) -> i32 {
     };
 
     if let Err(err) =
-        crate::adapter::rust::test_selection::validate_test_options(&opt, &root_manifest, &root_dir)
+        crate::adapter::rust::test_selection::validate_test_options(&opt, &root_manifest)
     {
         eprintln!("error: {:#}", err);
         if args.message_format.is_json() {

@@ -25,21 +25,23 @@ pub(super) fn resolve(opt: &mut RustBuildOptions) {
         return;
     }
     let members = member_names(&opt.manifest_path);
-    let expand = |specs: Vec<String>| {
-        let mut names: Vec<String> = Vec::new();
-        for name in specs.iter().flat_map(|spec| named_by(spec, &members)) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
-    };
     let mut selected: Vec<String> = opt.package.take().into_iter().collect();
     selected.append(&mut opt.packages);
-    let mut selected = expand(selected).into_iter();
+    let mut selected = names(&selected, &members).into_iter();
     opt.package = selected.next();
     opt.packages = selected.collect();
-    opt.exclude = expand(std::mem::take(&mut opt.exclude));
+    opt.exclude = names(&opt.exclude, &members);
+}
+
+/// What the `specs` stand for in a workspace of `members`, each once.
+pub(super) fn names(specs: &[String], members: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in specs.iter().flat_map(|spec| named_by(spec, members)) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 fn is_pattern(spec: &str) -> bool {
@@ -68,7 +70,7 @@ fn named_by(spec: &str, members: &[String]) -> Vec<String> {
         found.retain(|name| pattern.matches(name));
         return if found.is_empty() { as_it_is() } else { found };
     }
-    let Some((_, location)) = spec.split_once("://") else {
+    let Some((scheme, location)) = spec.split_once("://") else {
         // The older spelling of `name@version`.
         return vec![spec.replacen(':', "@", 1)];
     };
@@ -78,7 +80,7 @@ fn named_by(spec: &str, members: &[String]) -> Vec<String> {
     // Without a name in the fragment it is the last part of the path.
     let from_path = last.unwrap_or_default().trim_end_matches(".git");
     vec![match fragment.replacen(':', "@", 1) {
-        fragment if fragment.is_empty() => match name_in(path) {
+        fragment if fragment.is_empty() => match name_in(scheme, path) {
             Some(name) => name,
             None => from_path.to_string(),
         },
@@ -90,14 +92,13 @@ fn named_by(spec: &str, members: &[String]) -> Vec<String> {
     }]
 }
 
-/// The name of the package in the directory `path` of an id, whatever the directory is called.
-fn name_in(path: &str) -> Option<String> {
-    // `file:///C:/w/app` on Windows.
-    let path = match path.as_bytes() {
-        [b'/', _, b':', ..] => &path[1..],
-        _ => path,
-    };
-    let manifest = PathBuf::from(path).join("Cargo.toml");
+/// The name of the package in the local directory of an id, whatever the directory is called.
+fn name_in(scheme: &str, path: &str) -> Option<String> {
+    if !scheme.ends_with("file") {
+        return None;
+    }
+    let url = url::Url::parse(&format!("file://{path}")).ok()?;
+    let manifest = url.to_file_path().ok()?.join("Cargo.toml");
     let manifest = CargoToml::from_file(&manifest).ok()?;
     manifest.package.map(|package| package.name)
 }

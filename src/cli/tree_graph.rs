@@ -54,8 +54,9 @@ pub struct Graph {
     pub packages: BTreeMap<String, Package>,
     /// Outgoing edges: package id -> (dependency id, kind), sorted by the dependency's name.
     pub edges: BTreeMap<String, Vec<(String, EdgeKind)>>,
-    pub root: Option<String>,
     pub members: Vec<String>,
+    /// The members a command without `-p` is for.
+    pub default_members: Vec<String>,
     /// Nodes that are not packages (`-e features`: `log feature "std"`), with their text.
     pub labels: BTreeMap<String, String>,
 }
@@ -91,6 +92,9 @@ impl Graph {
                 },
             );
         }
+        let default = doc["workspace_default_members"].as_array().into_iter();
+        let default = default.flatten().filter_map(Value::as_str);
+        graph.default_members = default.map(str::to_string).collect();
         for id in doc["workspace_members"].as_array().into_iter().flatten() {
             if let Some(id) = id.as_str() {
                 graph.members.push(id.to_string());
@@ -99,7 +103,6 @@ impl Graph {
                 }
             }
         }
-        graph.root = doc["resolve"]["root"].as_str().map(str::to_string);
         for node in doc["resolve"]["nodes"].as_array().into_iter().flatten() {
             let id = node["id"].as_str().unwrap_or_default().to_string();
             if let Some(p) = graph.packages.get_mut(&id) {
@@ -167,8 +170,8 @@ impl Graph {
         let mut graph = Graph {
             packages: self.packages.clone(),
             edges,
-            root: None,
             members: self.members.clone(),
+            default_members: self.default_members.clone(),
             labels: self.labels.clone(),
         };
         graph.sort_edges();

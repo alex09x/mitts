@@ -124,6 +124,7 @@ pub mod unit_output;
 pub mod unit_watch;
 pub mod vendor_source;
 pub mod workspace_glob;
+pub mod workspace_members;
 pub(crate) mod wrapper_outputs;
 pub mod writable_out_dir;
 
