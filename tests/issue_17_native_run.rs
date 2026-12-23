@@ -23,7 +23,8 @@ use tempfile::tempdir;
 fn cli_features(args: &[&str]) -> Vec<String> {
     let cli = Cli::try_parse_from(args).expect("parse Mitts CLI args");
     match cli.command {
-        Commands::Build(args) | Commands::Rustc(args) => args.features,
+        Commands::Build(args) => args.features,
+        Commands::Rustc(args) => args.build_args.features,
         Commands::Check(args) => args.features,
         Commands::Clippy(args) => args.features,
         Commands::Test(args) => args.features,

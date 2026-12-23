@@ -134,6 +134,7 @@ pub fn run_native_dag_build(
         crate::core::JobserverPool::acquire_or_create_lazy(&cache_root, max_concurrency),
     ));
     let is_first_job = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let script_results = super::dag_unit_build_script::results::ScriptResults::default();
 
     let metadata_signaled = Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
 
@@ -220,6 +221,7 @@ pub fn run_native_dag_build(
             let tracked_extra_files = Arc::clone(&tracked_extra_files);
             let tracked_env_vars = Arc::clone(&tracked_env_vars);
             let build_deps_dir = build_deps_dir.clone();
+            let script_results = &script_results;
 
             handles.push(s.spawn(move || -> Result<()> {
                 let _manifest_scope = manifest_snapshot.enter();
@@ -249,6 +251,7 @@ pub fn run_native_dag_build(
                     target_index: Some(&target_index),
                     tracked_extra_files: Some(&tracked_extra_files),
                     tracked_env_vars: Some(&tracked_env_vars),
+                    script_results: Some(script_results),
                 };
 
                 super::dag_worker::run_worker_loop(shared, &ctx)

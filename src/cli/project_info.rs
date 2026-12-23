@@ -135,21 +135,7 @@ pub fn handle_locate_project(args: &LocateProjectArgs) -> i32 {
     })())
 }
 
-/// The `path+file://` URL of a local directory as Cargo writes it: forward slashes, and a
-/// Windows drive path behind a third slash (`path+file:///C:/w/app`), without the `\\?\`
-/// prefix `canonicalize` adds there.
-pub fn path_source_url(dir: &Path) -> String {
-    let text = dir.to_string_lossy();
-    let text = text
-        .strip_prefix(r"\\?\")
-        .unwrap_or(&text)
-        .replace('\\', "/");
-    if text.starts_with('/') {
-        format!("path+file://{text}")
-    } else {
-        format!("path+file:///{text}")
-    }
-}
+pub use crate::adapter::rust::cargo_json::package_id::path_source_url;
 
 /// Cargo's package ID: `<source>#<name>@<version>`, with `path+file://` for local
 /// packages and the name dropped when it is the directory's last component.
@@ -248,7 +234,7 @@ fn select(lock: &CargoLock, spec: &str) -> Result<CargoLockPackage> {
 }
 
 /// A spec version may leave out the minor or patch number (`foo@1`), as in Cargo.
-fn version_matches(version: &str, wanted: &str) -> bool {
+pub(super) fn version_matches(version: &str, wanted: &str) -> bool {
     let have: Vec<&str> = version.split(['.', '-', '+']).collect();
     wanted
         .split('.')
@@ -257,22 +243,10 @@ fn version_matches(version: &str, wanted: &str) -> bool {
         || version == wanted
 }
 
-/// (package name, directory) for the workspace's local packages.
+/// (package name, directory) for the members of the workspace.
 pub fn local_package_dirs(root: &Path) -> Result<Vec<(String, PathBuf)>> {
-    let toml = CargoToml::from_file(root)?;
-    let dir = root.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let mut out = Vec::new();
-    if let Some(p) = &toml.package {
-        out.push((p.name.clone(), dir.clone()));
-    }
-    if toml.workspace.is_some() {
-        for (name, member_dir) in toml.discover_workspace_members(&dir)? {
-            if !out.iter().any(|(n, _)| *n == name) {
-                out.push((name, member_dir));
-            }
-        }
-    }
-    Ok(out)
+    let members = crate::adapter::rust::workspace_members::members(root)?;
+    Ok(members.into_iter().map(|m| (m.name, m.dir)).collect())
 }
 
 pub fn handle_version(args: &VersionArgs) -> i32 {
@@ -303,23 +277,19 @@ mod tests {
     #[test]
     fn ids_are_written_like_cargo() {
         let local = pkg("app", "0.1.0", None);
-        assert_eq!(
-            package_id(&local, Some(Path::new("/w/app"))),
-            "path+file:///w/app#0.1.0"
-        );
-        assert_eq!(
-            package_id(&local, Some(Path::new("/w/other"))),
-            "path+file:///w/other#app@0.1.0"
-        );
+        let named = package_id(&local, Some(Path::new("/w/app")));
+        assert!(named.ends_with("/w/app#0.1.0"), "{named}");
+        assert!(named.starts_with("path+file:///"), "{named}");
+        let other = package_id(&local, Some(Path::new("/w/other")));
+        assert!(other.ends_with("/w/other#app@0.1.0"), "{other}");
+        // A `#` would begin the package's name.
+        let odd = package_id(&local, Some(Path::new("/w/a#b %1/app")));
+        assert!(odd.ends_with("/w/a%23b%20%251/app#0.1.0"), "{odd}");
         // Windows drive paths, plain and as `canonicalize` returns them.
-        assert_eq!(
-            path_source_url(Path::new(r"C:\w\app")),
-            "path+file:///C:/w/app"
-        );
-        assert_eq!(
-            path_source_url(Path::new(r"\\?\C:\w\app")),
-            "path+file:///C:/w/app"
-        );
+        #[cfg(windows)]
+        for path in [r"C:\w\app", r"\\?\C:\w\app"] {
+            assert_eq!(path_source_url(Path::new(path)), "path+file:///C:/w/app");
+        }
         let reg = pkg(
             "serde",
             "1.0.200",

@@ -194,7 +194,7 @@ fn test_m8_package_selection_target_cfg_filtering_and_pruning() {
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     };
 
     let u1 = make_unit("rg", "bin", vec!["grep"]);

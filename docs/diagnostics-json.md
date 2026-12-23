@@ -52,14 +52,36 @@ the build phase is one JSON object with a `reason`.
 `compiler-message` is written once per compiler diagnostic, in the order units finish:
 
 ```json
-{"reason":"compiler-message","package_id":"demo@0.1.0","manifest_path":"/w/demo/Cargo.toml",
- "target":{"kind":["lib"],"crate_types":["lib"],"name":"demo","src_path":"/w/demo/src/lib.rs","edition":"2021"},
+{"reason":"compiler-message","package_id":"path+file:///w/demo#0.1.0","manifest_path":"/w/demo/Cargo.toml",
+ "target":{"kind":["lib"],"crate_types":["lib"],"name":"demo","src_path":"/w/demo/src/lib.rs",
+  "edition":"2021","doc":true,"doctest":true,"test":true},
  "message":{"$message_type":"diagnostic","level":"error","code":{"code":"E0308"},"spans":[],"rendered":"..."}}
 ```
 
 `message` is the diagnostic as rustc (or Clippy) emitted it, including `level`, `code`, `spans`,
-`children` and `rendered`. `target.kind` and `target.crate_types` both hold the unit's crate-type
-list. `package_id` is Mitts' own package id (`name@version`), not Cargo's URL form.
+`children` and `rendered`. `package_id` and `target` are the ones `mitts metadata` prints. The unit
+tests of a library or binary have the target of the library or binary.
+
+`compiler-artifact` is written for every target the command needs, compiled or taken from the cache
+(`fresh`):
+
+```json
+{"reason":"compiler-artifact","package_id":"path+file:///w/demo#0.1.0","manifest_path":"/w/demo/Cargo.toml",
+ "target":{"kind":["bin"],"crate_types":["bin"],"name":"demo","src_path":"/w/demo/src/main.rs"},
+ "profile":{"opt_level":"0","debuginfo":2,"debug_assertions":true,"overflow_checks":true,"test":false},
+ "features":[],"filenames":["/w/demo/target/debug/demo"],"executable":"/w/demo/target/debug/demo",
+ "fresh":false}
+```
+
+The files of a selected package are in the target directory. A dependency's library is in the cache,
+where its dependents read it.
+
+`build-script-executed` follows for each build script, run now or before: `cfgs`, `env`,
+`linked_libs`, `linked_paths` and `out_dir`. Cargo also has a `compiler-artifact` record for the
+script's own executable; Mitts has none.
+
+A build with JSON output does not use the fast build lock, so that a run with nothing to compile
+names every target too.
 
 `build-finished` closes the compilation stream:
 

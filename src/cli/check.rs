@@ -81,6 +81,11 @@ pub struct CheckArgs {
     #[arg(long)]
     pub target: Option<String>,
 
+    /// Check at least what the compiler runs: build scripts, proc macros and what they need.
+    /// Mitts checks the selected targets too (an option of nightly Cargo that rust-analyzer passes)
+    #[arg(long, hide = true)]
+    pub compile_time_deps: bool,
+
     /// Require an existing compatible Cargo.lock; do not resolve or write one.
     #[arg(long)]
     pub locked: bool,

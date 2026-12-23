@@ -9,7 +9,6 @@
  */
 
 use anstream::{eprintln, println};
-pub mod artifacts;
 mod discover;
 
 pub use discover::{discover_test_binaries, DiscoveredBinaries};

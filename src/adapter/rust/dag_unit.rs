@@ -33,11 +33,12 @@ pub(crate) fn execute_unit(
     let is_executable = matches!(
         unit.kind.as_str(),
         "bin" | "example" | "test" | "custom-test"
-    ) && !(unit.is_workspace
-        && matches!(
-            ctx.opt.mode,
-            crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
-        ));
+    ) && unit.library_example.is_empty()
+        && !(unit.is_workspace
+            && matches!(
+                ctx.opt.mode,
+                crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
+            ));
     let admission = admission::prepare(
         unit,
         action_key,
@@ -314,13 +315,11 @@ pub(crate) fn execute_unit(
     drop(_implicit_job_guard);
     // Publish completed compiler output without waiting behind cache readers.
 
-    if !output.stdout.is_empty() {
-        ctx.compiler_messages
-            .lock()
-            .unwrap()
-            .push(output.stdout.clone());
-        if let Some(ref cb) = ctx.opt.progress {
-            cb.0(BuildProgressEvent::CompilerMessage(output.stdout.clone()));
+    // An answer that was asked for (`mitts rustc -- --print cfg`), not a message to repeat
+    // when the unit comes from the cache.
+    if let Some(ref cb) = ctx.opt.progress {
+        if !output.stdout.is_empty() {
+            cb.0(BuildProgressEvent::CompilerStdout(output.stdout.clone()));
         }
     }
     if !output.success {
@@ -350,7 +349,7 @@ pub(crate) fn execute_unit(
 
     let (final_key, final_purity) = resolve_post_rustc();
     let t_pub = std::time::Instant::now();
-    let action_outputs =
+    let published =
         super::dag_unit_publish::publish_unit_artifacts(super::dag_unit_publish::PublishArgs {
             unit,
             action_key: final_key,
@@ -377,7 +376,7 @@ pub(crate) fn execute_unit(
         description: format!("Compiled {}", unit.unit_id()),
         toolchain: ctx.toolchain.clone(),
         inputs: Vec::new(),
-        outputs: action_outputs,
+        outputs: published.paths,
         args: Vec::new(),
         env: super::unit_env::compute_unit_rustc_env_with_target(
             unit,
@@ -389,6 +388,12 @@ pub(crate) fn execute_unit(
         dependencies: unit.dependencies.clone(),
     });
 
+    let made = super::cargo_json::Made {
+        outputs: &published.outputs,
+        artifact_key: &published.artifact_key,
+        fresh: false,
+    };
+    super::cargo_json::report(ctx, unit, Some(&directives), &made);
     if let Some(ref cb) = ctx.opt.progress {
         cb.0(BuildProgressEvent::UnitFinished);
     }

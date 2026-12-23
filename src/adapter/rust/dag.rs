@@ -248,6 +248,10 @@ mod tests {
             workspace_root: None,
             lto_bitcode_only: false,
             is_std: false,
+            tested: None,
+            only_linked: false,
+            tested_otherwise: false,
+            library_example: Vec::new(),
         };
         let u2 = PlannedCompilationUnit {
             package_id: "pkg2".to_string(),
@@ -268,6 +272,10 @@ mod tests {
             workspace_root: None,
             lto_bitcode_only: false,
             is_std: false,
+            tested: None,
+            only_linked: false,
+            tested_otherwise: false,
+            library_example: Vec::new(),
         };
 
         let explanation = EffectivePlanExplanation {

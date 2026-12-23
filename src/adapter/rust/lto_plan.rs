@@ -89,7 +89,10 @@ fn bitcode_only_units(units: &[PlannedCompilationUnit], lto_on: &[bool]) -> Vec<
                 continue;
             }
             let all_bitcode = consumers[r].iter().all(|&c| {
-                only[c] || (lto_on[c] && !units[c].for_host && is_lto_link(&units[c].kind))
+                let examples = &units[c].library_example;
+                let is_link =
+                    is_lto_link(&units[c].kind) && examples.iter().all(|t| is_lto_link(t));
+                only[c] || (lto_on[c] && !units[c].for_host && is_link)
             });
             if !all_bitcode {
                 only[r] = false;

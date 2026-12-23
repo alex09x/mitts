@@ -162,12 +162,15 @@ pub fn validate_test_selection(
     Ok(())
 }
 
+/// Whether the options leave the member `name` in: not excluded, and named if any is.
+pub(crate) fn may_be_tested(opt: &RustBuildOptions, name: &str) -> bool {
+    let mut named = opt.selected_package_names().peekable();
+    let left_in = named.peek().is_none() || named.any(|package| package == name);
+    left_in && !opt.exclude.iter().any(|excluded| excluded == name)
+}
+
 /// Validates test options against declared workspace / package targets before compilation.
-pub fn validate_test_options(
-    opt: &RustBuildOptions,
-    root_manifest: &Path,
-    root_dir: &Path,
-) -> Result<()> {
+pub fn validate_test_options(opt: &RustBuildOptions, root_manifest: &Path) -> Result<()> {
     if opt.doc_only && has_target_selection(opt) {
         bail!("can't mix --doc with other target selecting options");
     }
@@ -175,24 +178,16 @@ pub fn validate_test_options(
         return Ok(());
     }
 
-    let root_toml = super::manifest::CargoToml::from_file(root_manifest)?;
-    let members = root_toml.discover_workspace_members(root_dir)?;
     let mut all_test_targets = Vec::new();
     let mut declared_bin_names = Vec::new();
 
-    for (pkg_name, pkg_dir) in members {
-        if opt.exclude.iter().any(|ex| ex == &pkg_name) {
+    for member in super::workspace_members::members(root_manifest)? {
+        if !may_be_tested(opt, &member.name) {
             continue;
         }
-        if opt.selected_package_names().next().is_some()
-            && !opt.selected_package_names().any(|name| name == pkg_name)
-        {
-            continue;
-        }
-        let member_manifest = pkg_dir.join("Cargo.toml");
-        let toml = super::manifest::CargoToml::from_file(&member_manifest)?;
-        all_test_targets.extend(toml.discover_test_targets(&pkg_dir));
-        for t in toml.discover_targets(&pkg_dir) {
+        let (toml, dir) = (&member.manifest, &member.dir);
+        all_test_targets.extend(toml.discover_test_targets(dir));
+        for t in toml.discover_targets(dir) {
             if t.kind == "bin" {
                 declared_bin_names.push(t.name);
             }

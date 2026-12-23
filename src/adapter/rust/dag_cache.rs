@@ -100,19 +100,23 @@ pub(super) fn restore(
         return Ok(false);
     }
 
-    let needs_linkable_lib = !is_bin
-        && (unit.for_host
-            || !matches!(
-                ctx.opt.mode,
-                crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
-            ));
+    // A check of a unit for the target needs no more than its metadata.
+    let metadata_only = !is_bin
+        && !unit.for_host
+        && matches!(
+            ctx.opt.mode,
+            crate::adapter::BuildMode::Check | crate::adapter::BuildMode::Clippy
+        );
+    let needs_library = !is_bin && !metadata_only && unit.library_example.is_empty();
+    // Nothing links a crate that is only a static library, but it has to be there.
+    let only_static = unit.kind.split(',').all(|kind| kind.trim() == "staticlib");
     let in_store = |o: &crate::core::action_cache::CachedOutput| {
         fs::metadata(ctx.cas.object_path(&o.cas_hash)).is_ok_and(|m| m.len() == o.file_size)
     };
     let found = super::dag_unit_publish::check_entry::find(
         ctx.ac,
         candidate_keys,
-        !is_bin && !needs_linkable_lib,
+        metadata_only,
         |entry| entry.outputs.iter().all(in_store),
     );
     let (effective_key, mut matched_entry) = match found {
@@ -190,13 +194,15 @@ pub(super) fn restore(
     let artifact_key = super::dag_unit_publish::artifact_disambiguator(&res_key, None);
 
     let module_only = module.is_some() && unit.kind == "cdylib";
+    let needs_example = !metadata_only && !unit.library_example.is_empty();
     let mut valid = module_only
         || !entry.outputs.is_empty()
-            && (!needs_linkable_lib
-                || entry
-                    .outputs
-                    .iter()
-                    .any(|o| super::artifact_kind::is_linkable(&o.relative_path)));
+            && (!needs_example || entry.outputs.iter().any(super::library_example::is_file))
+            && (!needs_library
+                || entry.outputs.iter().any(|o| match only_static {
+                    true => super::artifact_kind::is_static(&o.relative_path),
+                    false => super::artifact_kind::is_linkable(&o.relative_path),
+                }));
     for out in &entry.outputs {
         if fs::metadata(ctx.cas.object_path(&out.cas_hash))
             .map(|m| m.len() != out.file_size)
@@ -253,6 +259,14 @@ pub(super) fn restore(
                         );
                     }
                     break;
+                }
+            }
+        } else if !unit.library_example.is_empty() {
+            for out in &entry.outputs {
+                if super::library_example::is_file(out)
+                    && super::library_example::place(ctx, out).is_err()
+                {
+                    return refuse("the example could not be placed in the target directory");
                 }
             }
         } else if super::build_deps::is_importable_crate_unit(unit)
@@ -368,8 +382,9 @@ pub(super) fn restore(
             .iter()
             .map(|o| ctx.target_dir.join(&o.relative_path))
             .collect();
-        if let Some(module) = module.filter(|_| unit.is_primary) {
-            outputs.push(wasm::place(ctx, &module)?);
+        let module = module.filter(|_| unit.is_primary);
+        if let Some(module) = &module {
+            outputs.push(wasm::place(ctx, module)?);
         }
         ctx.recorded_actions.lock().unwrap().push(Action {
             id: entry.action_id.clone(),
@@ -382,6 +397,13 @@ pub(super) fn restore(
             env,
             dependencies: Vec::new(),
         });
+        entry.outputs.extend(module);
+        let made = super::cargo_json::Made {
+            outputs: &entry.outputs,
+            artifact_key: &artifact_key,
+            fresh: true,
+        };
+        super::cargo_json::report(ctx, unit, effective_dirs.as_ref(), &made);
         if let Some(ref cb) = ctx.opt.progress {
             cb.0(BuildProgressEvent::UnitFinished);
         }

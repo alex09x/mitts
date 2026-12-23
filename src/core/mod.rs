@@ -45,6 +45,7 @@ pub mod target_index;
 pub mod unit_timings;
 pub mod unlink;
 pub mod verbosity;
+pub mod watched;
 
 pub use action::{Action, ActionKind, ActionResult, BuildPlan, ToolchainInfo};
 pub use action_cache::{ActionCache, ActionCacheEntry, CachedOutput};

@@ -32,7 +32,7 @@ fn make_unit_for_build_script(pkg_dir: &std::path::Path) -> PlannedCompilationUn
         for_host: false,
         workspace_root: None,
         lto_bitcode_only: false,
-        is_std: false,
+        ..Default::default()
     }
 }
 

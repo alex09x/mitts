@@ -10,18 +10,21 @@
 
 //! `mitts doc` and `mitts rustdoc`: a check build gives every crate's metadata, then
 //! rustdoc documents each library (and the selected packages' binaries) into
-//! `target/doc`, as Cargo does. A crate whose rustdoc command is unchanged is not
-//! documented again.
+//! `target/doc`, as Cargo does, several crates at a time. A crate whose rustdoc command is
+//! unchanged is not documented again.
 
-use crate::adapter::rust::dag_unit_externs::resolve_for_platform;
 use crate::adapter::rust::types::PlannedCompilationUnit;
+use crate::adapter::rust::workspace_members::Member;
 use crate::adapter::{BuildMode, RustAdapter, RustBuildOptions};
-use crate::core::hash::Sha256;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use clap::Args;
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+mod browser;
+mod crate_docs;
+mod select;
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct DocArgs {
@@ -235,10 +238,39 @@ fn options(args: &DocArgs) -> RustBuildOptions {
     opt
 }
 
+/// The directories of the packages the command is for.
+fn selected_dirs(opt: &RustBuildOptions, whole_workspace: bool) -> Vec<PathBuf> {
+    let Ok(workspace) = super::metadata::Workspace::around(&opt.manifest_path) else {
+        return Vec::new();
+    };
+    let named: Vec<&str> = opt.selected_package_names().collect();
+    let selected = |member: &Member| match named.is_empty() {
+        _ if whole_workspace => true,
+        true => workspace.default.contains(&member.name),
+        false => named
+            .iter()
+            .any(|spec| super::package_specs::is_named(member, spec)),
+    };
+    let members = workspace.members.iter();
+    members
+        .filter(|member| !opt.exclude.contains(&member.name) && selected(member))
+        .map(|member| member.dir.clone())
+        .collect()
+}
+
 fn run(args: &DocArgs, single: bool) -> Result<i32> {
+    let is_pattern = |spec: &String| super::package_specs::is_pattern(spec);
+    if single && args.packages.iter().any(is_pattern) {
+        bail!("glob patterns on package selection are not supported.");
+    }
     crate::adapter::rust::cargo_config_cli::set(&args.config)?;
     let mut opt = options(args);
     super::manifest_discovery::select_workspace_member(&mut opt, args.workspace);
+    if !args.names_targets() {
+        opt.example_targets = select::documented_examples(&selected_dirs(&opt, args.workspace));
+        // Naming an example leaves the binaries out of the plan.
+        opt.all_bins = !opt.example_targets.is_empty();
+    }
     if let Some(code) = super::profile_flag::apply_or_exit(&mut opt, args.profile.as_deref()) {
         return Ok(code);
     }
@@ -254,14 +286,6 @@ fn run(args: &DocArgs, single: bool) -> Result<i32> {
     let mut explain_opt = opt.clone();
     explain_opt.progress = None;
     let explanation = RustAdapter::explain_plan(&explain_opt)?;
-    let completed: HashMap<String, PathBuf> = plan
-        .artifacts
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    // The plan's target directory already names an explicit `--target`.
-    let doc_dir = plan.target_directory.join("doc");
-    std::fs::create_dir_all(doc_dir.join(".mitts-stamps"))?;
     let rustdoc = crate::adapter::rust::compiler_resolve::resolve_rustdoc();
     let start_dir = opt
         .manifest_path
@@ -274,183 +298,28 @@ fn run(args: &DocArgs, single: bool) -> Result<i32> {
     let rustdocflags =
         crate::adapter::rust::cargo_config_tools::rustdocflags(&start_dir, &flags_target)?;
 
-    let units = selected_units(&explanation.units, args, single);
     let started = std::time::Instant::now();
-    let mut generated: Vec<PathBuf> = Vec::new();
-    for unit in &units {
-        let local = unit.is_workspace;
-        let mut cmd = Command::new(&rustdoc);
-        let crate_name = unit.target_name.replace('-', "_");
-        let crate_type = if unit.kind == "proc-macro" {
-            "proc-macro"
-        } else if matches!(
-            unit.kind.as_str(),
-            "bin" | "example" | "test" | "custom-test"
-        ) {
-            "bin"
-        } else {
-            "lib"
-        };
-        let mut argv: Vec<String> = vec![
-            format!(
-                "--edition={}",
-                unit.edition.clone().unwrap_or_else(|| "2015".into())
-            ),
-            "--crate-type".into(),
-            crate_type.into(),
-            "--crate-name".into(),
-            crate_name.clone(),
-            unit.src_path.to_string_lossy().into_owned(),
-            "-o".into(),
-            doc_dir.to_string_lossy().into_owned(),
-        ];
-        let mut features = unit.features.clone();
-        features.sort();
-        features.dedup();
-        for f in features {
-            argv.push("--cfg".into());
-            argv.push(format!("feature=\"{f}\""));
+    let docs =
+        crate_docs::Rustdoc::new(args, single, &plan, rustdoc, rustdocflags, effective_target);
+    std::fs::create_dir_all(docs.out.join(".mitts-stamps"))?;
+    let linked = |unit: &PlannedCompilationUnit| docs.linked(unit);
+    let units = select::selected(
+        &explanation.units,
+        args,
+        (!args.no_deps && !single).then_some(&linked),
+    );
+    let failures = document_all(&docs, &units, &opt)?;
+    if !failures.is_empty() {
+        for failure in &failures {
+            eprintln!("error: {failure:#}");
         }
-        for cfg in plan.unit_cfgs.get(&unit.unit_id()).into_iter().flatten() {
-            argv.push("--cfg".into());
-            argv.push(cfg.clone());
-        }
-        let externs = resolve_for_platform(
-            unit,
-            &completed,
-            unit.for_host,
-            effective_target.as_deref(),
-            false,
-        );
-        let dirs: HashSet<PathBuf> = externs
-            .iter()
-            .filter_map(|(_, p)| p.parent().map(Path::to_path_buf))
-            .collect();
-        let mut dirs: Vec<PathBuf> = dirs.into_iter().collect();
-        dirs.sort();
-        for dir in dirs {
-            argv.push("-L".into());
-            argv.push(format!("dependency={}", dir.display()));
-        }
-        for (name, path) in &externs {
-            if *name != crate_name || unit.kind == "bin" {
-                argv.push("--extern".into());
-                argv.push(format!("{name}={}", path.display()));
-            }
-        }
-        argv.push("--crate-version".into());
-        argv.push(unit.version.clone());
-        // Target crates are documented for the target their metadata was built for.
-        if let (Some(target), false) = (&effective_target, unit.for_host) {
-            argv.push("--target".into());
-            argv.push(target.clone());
-        }
-        if matches!(unit.kind.as_str(), "test" | "custom-test") {
-            argv.push("--cfg".into());
-            argv.push("test".into());
-        }
-        if args.output_format.as_deref() == Some("json") {
-            argv.push("-Zunstable-options".into());
-            argv.push("--output-format".into());
-            argv.push("json".into());
-        }
-        if !local {
-            argv.push("--cap-lints".into());
-            argv.push("allow".into());
-        }
-        if (args.document_private_items || unit.kind == "bin") && local {
-            argv.push("--document-private-items".into());
-        }
-        argv.extend(rustdocflags.iter().cloned());
-        if single && unit.is_primary {
-            argv.extend(args.extra_args.iter().cloned());
-        }
-        let mut env = crate::adapter::rust::unit_env::compute_unit_rustc_env(unit, None, None);
-        if let Some(extra) = plan.unit_env.get(&unit.unit_id()) {
-            env.extend(extra.clone());
-        }
-        let mut sorted_env: Vec<(&String, &String)> = env.iter().collect();
-        sorted_env.sort();
-        // The stamp: rustdoc, its arguments, environment and the bytes of the crate's own
-        // metadata and of its dependencies' (paths of staging directories vary per run).
-        let mut inputs = String::new();
-        inputs.push_str(&rustdoc.to_string_lossy());
-        let mut skip_value = false;
-        for a in &argv {
-            if skip_value {
-                skip_value = false;
-                continue;
-            }
-            if a == "-L" || a == "--extern" {
-                skip_value = true;
-                continue;
-            }
-            inputs.push('\n');
-            inputs.push_str(a);
-        }
-        for (name, path) in &externs {
-            inputs.push_str(&format!("\nextern {name} {}", file_digest(path)));
-        }
-        // A registry or git package is immutable at its version; a local one is read
-        // from its directory.
-        if unit.is_workspace || unit.package_id.contains("path+") || !unit.package_id.contains(" (")
-        {
-            if let Some(dir) = unit.manifest_path.parent() {
-                inputs.push_str(&format!("\nsources {}", tree_digest(dir)));
-            }
-        } else {
-            inputs.push_str(&format!("\npackage {}", unit.package_id));
-        }
-        for (k, v) in &sorted_env {
-            inputs.push_str(&format!("\nenv {k}={v}"));
-        }
-        let mut hasher = Sha256::new();
-        hasher.update(inputs.as_bytes());
-        let fingerprint = crate::core::hash::bytes_to_hex(&hasher.finalize());
-        // One stamp per output: it holds the fingerprint of the docs that are there now,
-        // so docs written for other features are not taken for these.
-        let stamp_name = if args.output_format.as_deref() == Some("json") {
-            format!("{crate_name}.json")
-        } else {
-            crate_name.clone()
-        };
-        let stamp = doc_dir.join(".mitts-stamps").join(stamp_name);
-        let current = std::fs::read_to_string(&stamp).unwrap_or_default() == fingerprint;
-        let index = if args.output_format.as_deref() == Some("json") {
-            doc_dir.join(format!("{crate_name}.json"))
-        } else {
-            doc_dir.join(&crate_name).join("index.html")
-        };
-        if unit.is_primary {
-            generated.push(index.clone());
-        }
-        if current && index.is_file() {
-            if args.verbose > 0 && !args.quiet {
-                status("Fresh", &format!("{} v{}", unit.package_name, unit.version));
-            }
-            continue;
-        }
-        if !args.quiet {
-            status(
-                "Documenting",
-                &format!("{} v{}", unit.package_name, unit.version),
-            );
-        }
-        cmd.args(&argv).envs(&env);
-        if let Some(dir) = unit.manifest_path.parent() {
-            cmd.current_dir(dir);
-        }
-        if args.verbose > 0 {
-            eprintln!("     Running `{} {}`", rustdoc.display(), argv.join(" "));
-        }
-        let status_code = cmd
-            .status()
-            .with_context(|| format!("failed to run `{}`", rustdoc.display()))?;
-        if !status_code.success() {
-            bail!("could not document `{}`", unit.package_name);
-        }
-        let _ = std::fs::write(&stamp, &fingerprint);
+        return Ok(101);
     }
+    let generated: Vec<PathBuf> = units
+        .iter()
+        .filter(|unit| unit.is_primary)
+        .map(|unit| docs.index(unit))
+        .collect();
     if !args.quiet {
         let profile = crate::adapter::rust::profile::profile_name(opt.release);
         status(
@@ -475,141 +344,49 @@ fn run(args: &DocArgs, single: bool) -> Result<i32> {
         }
     }
     if args.open {
-        if let Some(index) = generated.first() {
-            open(index, args.quiet);
-        }
+        let Some(index) = generated.first() else {
+            bail!("cannot open specified crate's documentation: no documentation generated");
+        };
+        browser::open(index, args.quiet);
     }
     Ok(0)
 }
 
-/// The crates to document: every library (or only the selected packages' with
-/// `--no-deps` / `mitts rustdoc`), plus the selected packages' binaries unless a library
-/// of the same crate name is documented, once each.
-fn selected_units(
+/// Runs rustdoc for the units, as many at a time as a build runs compilers, and gives the
+/// failures. After one no other crate is begun, unless `--keep-going` asks for it.
+fn document_all(
+    docs: &crate_docs::Rustdoc<'_>,
     units: &[PlannedCompilationUnit],
-    args: &DocArgs,
-    single: bool,
-) -> Vec<PlannedCompilationUnit> {
-    let mut out: Vec<PlannedCompilationUnit> = Vec::new();
-    let mut seen: HashSet<(String, String, String)> = HashSet::new();
-    let lib_names: HashSet<(String, String)> = units
-        .iter()
-        .filter(|u| u.is_primary && (u.kind == "proc-macro" || is_lib(&u.kind)))
-        .map(|u| (u.package_name.clone(), u.target_name.replace('-', "_")))
-        .collect();
-    for unit in units {
-        let lib = unit.kind == "proc-macro" || is_lib(&unit.kind);
-        let wanted = if lib {
-            unit.is_primary || !(args.no_deps || single)
-        } else if unit.kind == "bin" {
-            unit.is_primary
-                && !args.lib
-                && !lib_names.contains(&(
-                    unit.package_name.clone(),
-                    unit.target_name.replace('-', "_"),
-                ))
-        } else if unit.kind == "example" {
-            unit.is_primary
-                && (args.examples || args.all_targets || args.example.contains(&unit.target_name))
-        } else if matches!(unit.kind.as_str(), "test" | "custom-test") {
-            unit.is_primary
-                && (args.tests
-                    || args.benches
-                    || args.all_targets
-                    || args.test.contains(&unit.target_name)
-                    || args.bench.contains(&unit.target_name))
-        } else {
-            false
-        };
-        if !wanted {
-            continue;
+    opt: &RustBuildOptions,
+) -> Result<Vec<anyhow::Error>> {
+    let jobs = crate::core::jobs::limit()?;
+    let cache_root = crate::core::cache_root::resolve(opt.cache_dir.as_deref());
+    let pool = crate::core::JobserverPool::acquire_or_create_lazy(&cache_root, jobs);
+    let own_place = AtomicBool::new(true);
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let show = |text: &str| {
+        if !text.is_empty() {
+            super::build_progress::print_above(None, text);
         }
-        let key = (
-            unit.package_name.clone(),
-            unit.version.clone(),
-            unit.target_name.clone(),
-        );
-        if seen.insert(key) {
-            out.push(unit.clone());
-        }
-    }
-    // Dependencies first, then the selected packages, as Cargo reports them.
-    out.sort_by_key(|u| u.is_primary);
-    out
-}
-
-fn file_digest(path: &Path) -> String {
-    crate::core::hash::Sha256::digest_file(path).unwrap_or_else(|_| path.display().to_string())
-}
-
-/// Digest of a local package's files, leaving out `target/` and hidden entries.
-fn tree_digest(dir: &Path) -> String {
-    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || (dir == base && name == "target") {
-                continue;
-            }
-            let path = entry.path();
-            match entry.file_type() {
-                Ok(t) if t.is_dir() => walk(base, &path, out),
-                Ok(t) if t.is_file() => {
-                    let rel = path
-                        .strip_prefix(base)
-                        .unwrap_or(&path)
-                        .display()
-                        .to_string();
-                    out.push((rel, file_digest(&path)));
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut files = Vec::new();
-    walk(dir, dir, &mut files);
-    files.sort();
-    let mut hasher = Sha256::new();
-    for (rel, digest) in files {
-        hasher.update(rel.as_bytes());
-        hasher.update(digest.as_bytes());
-    }
-    crate::core::hash::bytes_to_hex(&hasher.finalize())
-}
-
-fn is_lib(kind: &str) -> bool {
-    crate::adapter::rust::planner_units::is_library_kind(kind)
-}
-
-/// Opens a page like Cargo: `doc.browser`, `BROWSER`, else the system opener.
-fn open(path: &Path, quiet: bool) {
-    if !quiet {
-        status("Opening", &path.display().to_string());
-    }
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let configured = crate::adapter::rust::cargo_config_value::get(&cwd, "doc.browser")
-        .ok()
-        .flatten()
-        .and_then(|v| v.as_string_list().ok())
-        .filter(|l| !l.is_empty());
-    let browser = configured.or_else(|| {
-        std::env::var("BROWSER")
-            .ok()
-            .filter(|b| !b.is_empty())
-            .map(|b| vec![b])
-    });
-    let result = match browser {
-        Some(b) => Command::new(&b[0]).args(&b[1..]).arg(path).status(),
-        None if cfg!(target_os = "macos") => Command::new("open").arg(path).status(),
-        None if cfg!(windows) => Command::new("cmd")
-            .args(["/C", "start", ""])
-            .arg(path)
-            .status(),
-        None => Command::new("xdg-open").arg(path).status(),
     };
-    if !result.is_ok_and(|s| s.success()) {
-        eprintln!("warning: could not open {} in a browser", path.display());
-    }
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.min(units.len()) {
+            scope.spawn(|| loop {
+                if !docs.args.keep_going && !failures.lock().unwrap().is_empty() {
+                    break;
+                }
+                let Some(unit) = units.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                    break;
+                };
+                let done = pool
+                    .acquire_place(&own_place)
+                    .and_then(|_place| docs.document(unit, &show));
+                if let Err(failure) = done {
+                    failures.lock().unwrap().push(failure);
+                }
+            });
+        }
+    });
+    Ok(failures.into_inner().unwrap())
 }

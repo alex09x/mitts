@@ -11,10 +11,7 @@
 //! The text of a unit that failed, worded as Cargo words it: the compiler's diagnostics and
 //! then, in place of rustc's `error: aborting due to ...`, one line that names the crate.
 
-use super::super::manifest_models::TestRole;
-use super::super::test_selection::test_role;
-use super::super::types::PlannedCompilationUnit;
-use std::path::Path;
+use super::super::types::{PlannedCompilationUnit, Tested};
 
 /// The counts in rustc's closing message, `aborting due to 2 previous errors; 1 warning
 /// emitted`. An error of the code can start with the same words: `compile_error!` takes any.
@@ -121,24 +118,15 @@ fn named(unit: &PlannedCompilationUnit) -> String {
     format!("`{}` ({target})", unit.package_name)
 }
 
-/// The target of a test executable, of which a plan has one kind: unit tests are told by the
-/// name Mitts gives them, benchmarks and examples by the directory Cargo looks for them in.
+/// The target of a test executable.
 fn test_target(unit: &PlannedCompilationUnit) -> String {
-    let package = unit.manifest_path.parent().unwrap_or(Path::new(""));
-    let within = |dir: &str| unit.src_path.starts_with(package.join(dir));
     let name = &unit.target_name;
-    if within("tests") {
-        return format!("test \"{name}\"");
-    }
-    match test_role(name) {
-        TestRole::LibUnit => "lib test".to_string(),
-        TestRole::BinUnit(bin) => {
-            let bin = super::super::unit_env::cargo_bin_name(unit).unwrap_or(bin);
-            format!("bin \"{bin}\" test")
-        }
-        _ if within("benches") => format!("bench \"{name}\""),
-        _ if within("examples") => format!("example \"{name}\""),
-        _ => format!("test \"{name}\""),
+    match &unit.tested {
+        Some(Tested::Library(_)) => "lib test".to_string(),
+        Some(Tested::Binary(bin)) => format!("bin \"{bin}\" test"),
+        Some(Tested::Example) => format!("example \"{name}\" test"),
+        Some(Tested::Bench) => format!("bench \"{name}\""),
+        None => format!("test \"{name}\""),
     }
 }
 
@@ -242,11 +230,19 @@ mod tests {
                 "test",
                 "shown",
                 "/w/examples/shown/main.rs",
-                "example \"shown\"",
+                "example \"shown\" test",
             ),
         ] {
+            let mut unit = unit(kind, target, src);
+            unit.tested = match target {
+                "demo_kit_unit_test" => Some(Tested::Library("demo_kit".to_string())),
+                "tool_bin_test" => Some(Tested::Binary("tool".to_string())),
+                "be-c" => Some(Tested::Bench),
+                "shown" => Some(Tested::Example),
+                _ => None,
+            };
             assert_eq!(
-                closing_line(&unit(kind, target, src), None, None),
+                closing_line(&unit, None, None),
                 format!("error: could not compile `demo-kit` ({expected})\n")
             );
         }

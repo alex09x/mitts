@@ -32,7 +32,11 @@ pub(super) fn discover(
             kind: "example".to_string(),
             src_path: source,
             edition: edition.map(str::to_string),
-            crate_types: vec!["bin".to_string()],
+            crate_types: if example.crate_type.is_empty() {
+                vec!["bin".to_string()]
+            } else {
+                example.crate_type.clone()
+            },
             required_features: example.required_features.clone(),
             harness: example.harness.unwrap_or(true),
             test_role: None,

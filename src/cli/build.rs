@@ -148,12 +148,18 @@ pub fn render_build_result(
 }
 
 pub fn handle_build(args: &BuildArgs) -> i32 {
+    handle_build_as(args, |_| {})
+}
+
+/// `mitts build`, or a command that is one with other options (`adjust`).
+pub(super) fn handle_build_as(args: &BuildArgs, adjust: impl Fn(&mut RustBuildOptions)) -> i32 {
     if let Err(error) = crate::adapter::rust::cargo_config_cli::set(&args.config) {
         eprintln!("error: {error:#}");
         return 101;
     }
 
     let mut opt = to_rust_options(args);
+    adjust(&mut opt);
     if let Err(code) = super::build_flags::apply_linker(&mut opt, args.linker) {
         return code;
     }
@@ -260,6 +266,15 @@ fn copy_final_artifacts(
         let exe = if windows { ".exe" } else { "" };
         match unit.kind.as_str() {
             "bin" => files.push(format!("{}{exe}", unit.target_name)),
+            "example" if !unit.library_example.is_empty() => {
+                let host = crate::adapter::rust::compiler_resolve::resolve_host_triple();
+                let triple = opt.target_triple.as_deref().unwrap_or(host);
+                files.extend(
+                    crate::adapter::rust::library_example::files(unit, triple)
+                        .iter()
+                        .map(|file| file.to_string_lossy().into_owned()),
+                );
+            }
             "example" => files.push(format!("examples/{}{exe}", unit.target_name)),
             _ => {
                 let mut crate_types = vec![unit.kind.clone()];

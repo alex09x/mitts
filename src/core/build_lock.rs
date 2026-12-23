@@ -128,7 +128,7 @@ impl FastBuildLock {
                         file_path.display()
                     ));
                 }
-                let Ok(cur_hash) = Sha256::digest_path_recursive(&full_p) else {
+                let Ok(cur_hash) = crate::core::watched::digest_path(&full_p) else {
                     return FreshnessResult::Stale(format!(
                         "Tracked extra input unreadable: {}",
                         file_path.display()

@@ -79,7 +79,16 @@ pub(crate) struct PublishArgs<'a> {
     pub out_dir: Option<&'a Path>,
 }
 
-pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBuf>> {
+/// What became of rustc's outputs.
+pub(crate) struct Published {
+    /// Where they are now.
+    pub paths: Vec<PathBuf>,
+    pub outputs: Vec<CachedOutput>,
+    /// The part of the names in the store that stands for this build of the unit.
+    pub artifact_key: String,
+}
+
+pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published> {
     let unit = args.unit;
     let action_key = args.action_key;
     let ctx = args.ctx;
@@ -171,6 +180,12 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
                 action_outputs.push(dest.to_path_buf());
             }
         }
+    } else if !unit.library_example.is_empty() && args.output.metadata_output.is_none() {
+        let (outputs, paths, sources) =
+            super::library_example::publish(ctx, unit, args.staging_dir)?;
+        cached_outputs.extend(outputs);
+        action_outputs.extend(paths);
+        link_output_sources = sources;
     } else {
         let (outputs, paths, sources) =
             multi_crate_outputs::publish_link_outputs(&args, &artifact_key, &clean_crate)?;
@@ -243,10 +258,18 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
     }
 
     super::target_versions::note(ctx.target_dir, ctx.opt.release, &cached_outputs);
+    let published = Published {
+        paths: action_outputs,
+        outputs: cached_outputs.clone(),
+        artifact_key,
+    };
     // Dependents key on the bytes they compile against, not on the result key alone.
     if let Some(rk_map) = ctx.resolved_keys {
+        // Nothing compiles against a WebAssembly module, and a restore binds without it.
+        let module = wasm::required(unit, ctx);
         let hashes: Vec<_> = cached_outputs
             .iter()
+            .filter(|o| module.as_ref() != Some(&o.relative_path))
             .map(|o| (o, super::remote::bound_hash(ctx, unit, o)))
             .collect();
         let bound = bind_interface_digest(
@@ -344,7 +367,7 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Vec<PathBu
         }
     }
 
-    Ok(action_outputs)
+    Ok(published)
 }
 
 /// Appends a unique non-reusable `:unhashable:<nonce>` suffix to taint a key and its dependents.

@@ -137,10 +137,10 @@ fn feature_sets_reuse_what_matches_and_explain_says_why_the_rest_changed() {
         fx.build(&["test", "--offline", "--features", "local-web"]),
         (3, 0)
     );
-    // The unit test is not the binary: the binary compiles, the dependency is reused.
+    // The test run has built the binary as well, beside its unit test.
     assert_eq!(
         fx.build(&["build", "--offline", "--features", "local-web"]),
-        (1, 1)
+        (0, 2)
     );
     let base = fx.path("base.json");
     fx.mitts(&["explain", "--features", "local-web", "--snapshot", &base]);

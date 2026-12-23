@@ -261,6 +261,7 @@ fn is_executable(path: &Path) -> bool {
 
 pub(super) fn applies(unit: &PlannedCompilationUnit) -> bool {
     !unit.for_host
+        && unit.library_example.is_empty()
         && matches!(
             unit.kind.as_str(),
             "bin" | "test" | "custom-test" | "example" | "bench"

@@ -63,6 +63,7 @@ pub(super) fn for_test(args: &TestArgs) -> RustBuildOptions {
         test_all_examples: all_examples,
         inspect_only: false,
         keep_going: args.keep_going,
+        for_one_target: false,
         crate_types: Vec::new(),
         quiet: args.quiet,
         json_diagnostics: args.message_format.is_json(),

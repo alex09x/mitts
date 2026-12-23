@@ -121,6 +121,23 @@ fn release_build_places_all_declared_library_outputs_in_the_profile_directory() 
     check(true);
 }
 
+/// Nothing links such a crate, so the store's entry was taken for one without a library and the
+/// crate compiled in every build that the fast build lock did not answer.
+#[test]
+fn a_crate_that_is_only_a_static_library_comes_from_the_store() {
+    let dir = TempDir::new().unwrap();
+    let cache = dir.path().join("cache");
+    let root = project(dir.path(), "\"staticlib\"");
+    let archive = &expected(&root, "debug")[0];
+    for expected in ["compiled=1", "compiled=0"] {
+        let _ = fs::remove_file(archive);
+        let output = build(&root, &cache, false);
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && text.contains(expected), "{text}");
+        assert!(archive.is_file(), "{expected}");
+    }
+}
+
 #[test]
 fn a_plain_library_gets_its_rlib_in_the_profile_directory() {
     let dir = TempDir::new().unwrap();

@@ -9,6 +9,7 @@
  */
 
 use crate::adapter::rust::manifest::CargoToml;
+use crate::adapter::rust::workspace_members::{default_members, members, Member};
 use crate::adapter::{RustAdapter, RustBuildOptions};
 use crate::cli::build::to_rust_options;
 use crate::cli::terminal::TerminalGuard;
@@ -24,6 +25,7 @@ struct SelectedRunTarget {
     pkg_dir: PathBuf,
     bin_name: String,
     is_example: bool,
+    is_library: bool,
 }
 
 fn resolve_run_target(
@@ -37,79 +39,50 @@ fn resolve_run_target(
             return Err(1);
         }
     };
-    let manifest_dir = manifest_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf();
-
-    let (ws_dir, ws_toml) = match CargoToml::find_workspace_root(manifest_path, &root_toml) {
-        Ok(Some((ws_man, wt))) => (
-            ws_man
-                .parent()
-                .unwrap_or(manifest_dir.as_path())
-                .to_path_buf(),
-            wt,
-        ),
-        _ => (manifest_dir.clone(), root_toml.clone()),
+    let root = match CargoToml::find_workspace_root(manifest_path, &root_toml) {
+        Ok(Some((root, _))) => root,
+        _ => manifest_path.to_path_buf(),
     };
-
-    let mut candidate_pkgs: Vec<(String, PathBuf, CargoToml)> = Vec::new();
-    if let Some(ref req_pkg) = opt.package {
-        if let Ok(members) = ws_toml.discover_workspace_members(&ws_dir) {
-            for (m_name, m_dir) in members {
-                if &m_name == req_pkg {
-                    if let Ok(mt) = CargoToml::from_file(&m_dir.join("Cargo.toml")) {
-                        candidate_pkgs.push((m_name, m_dir, mt));
-                    }
-                }
+    let is_wanted = |member: &Member| !opt.exclude.contains(&member.name);
+    let selected = members(&root).and_then(|mut members| {
+        let names: Vec<String> = match &opt.package {
+            Some(spec) => {
+                members.retain(|member| super::package_specs::is_named(member, spec));
+                return Ok(members);
             }
+            None => {
+                let default = default_members(&root, &members)?;
+                default.iter().map(|member| member.name.clone()).collect()
+            }
+        };
+        members.retain(|member| is_wanted(member) && names.contains(&member.name));
+        Ok(members)
+    });
+    let candidate_pkgs = match selected {
+        Ok(selected) => selected,
+        Err(err) => {
+            Ui::report_error(&err);
+            return Err(1);
         }
-        if candidate_pkgs.is_empty() {
-            eprintln!(
-                "error: package `{}` not found in workspace {}",
-                req_pkg,
-                ws_dir.display()
-            );
-            return Err(101);
-        }
-    } else if let Some(ref p) = root_toml.package {
-        candidate_pkgs.push((p.name.clone(), manifest_dir.clone(), root_toml.clone()));
-    } else if let Ok(members) = ws_toml.discover_workspace_members(&ws_dir) {
-        let def_members = ws_toml
-            .workspace
-            .as_ref()
-            .map(|w| w.default_members.as_slice())
-            .unwrap_or(&[]);
-        for (m_name, m_dir) in members {
-            if opt.exclude.iter().any(|ex| ex == &m_name) {
-                continue;
-            }
-            if !def_members.is_empty() {
-                let rel = m_dir.strip_prefix(&ws_dir).unwrap_or(&m_dir);
-                let rel_str = rel.to_string_lossy();
-                if !def_members
-                    .iter()
-                    .any(|dm| dm == &m_name || dm.trim_end_matches('/') == rel_str)
-                {
-                    continue;
-                }
-            }
-            if let Ok(mt) = CargoToml::from_file(&m_dir.join("Cargo.toml")) {
-                candidate_pkgs.push((m_name, m_dir, mt));
-            }
-        }
+    };
+    if let (true, Some(package)) = (candidate_pkgs.is_empty(), &opt.package) {
+        eprintln!(
+            "error: package(s) `{package}` not found in workspace `{}`",
+            root.parent().unwrap_or(Path::new(".")).display()
+        );
+        return Err(101);
     }
 
     let mut all_bins: Vec<SelectedRunTarget> = Vec::new();
-    for (p_name, p_dir, p_toml) in &candidate_pkgs {
-        for t in p_toml.discover_targets(p_dir) {
+    for package in &candidate_pkgs {
+        for t in package.manifest.discover_targets(&package.dir) {
             if matches!(t.kind.as_str(), "bin" | "example") {
                 all_bins.push(SelectedRunTarget {
-                    pkg_name: p_name.clone(),
-                    pkg_dir: p_dir.clone(),
+                    pkg_name: package.name.clone(),
+                    pkg_dir: package.dir.clone(),
                     bin_name: t.name,
                     is_example: t.kind == "example",
+                    is_library: t.crate_types != ["bin"],
                 });
             }
         }
@@ -131,6 +104,12 @@ fn resolve_run_target(
             .filter(|target| target.is_example && &target.bin_name == requested)
             .collect();
         return match matches.len() {
+            1 if matches[0].is_library => {
+                eprintln!(
+                    "error: example target `{requested}` is a library and cannot be executed"
+                );
+                Err(101)
+            }
             1 => Ok(matches.into_iter().next().unwrap()),
             0 => {
                 eprintln!("error: no example target named `{requested}`");
@@ -170,22 +149,19 @@ fn resolve_run_target(
         };
     }
 
-    if candidate_pkgs.len() == 1 {
-        if let Some(def_run) = candidate_pkgs[0]
-            .2
-            .package
-            .as_ref()
-            .and_then(|p| p.default_run.as_deref())
-        {
-            if let Some(found) = all_bins.into_iter().find(|b| b.bin_name == def_run) {
-                return Ok(found);
-            }
-            eprintln!(
-                "error: default-run target `{}` not found in package `{}`",
-                def_run, candidate_pkgs[0].0
-            );
-            return Err(101);
+    // As in Cargo, it counts when one of the packages has it.
+    let default_run = |member: &'_ Member| {
+        let package = member.manifest.package.as_ref()?;
+        Some((member.name.clone(), package.default_run.clone()?))
+    };
+    let default_runs: Vec<_> = candidate_pkgs.iter().filter_map(default_run).collect();
+    if let [(package, target)] = default_runs.as_slice() {
+        let is_it = |b: &SelectedRunTarget| b.bin_name == *target && b.pkg_name == *package;
+        if let Some(found) = all_bins.into_iter().find(is_it) {
+            return Ok(found);
         }
+        eprintln!("error: default-run target `{target}` not found in package `{package}`");
+        return Err(101);
     }
 
     match all_bins.len() {
@@ -209,6 +185,15 @@ pub fn handle_run(args: &RunArgs) -> i32 {
     if args.build_args.packages.len() + usize::from(args.build_args.package.is_some()) > 1 {
         eprintln!("error: mitts run accepts only one package");
         return 1;
+    }
+    let mut specs = args
+        .build_args
+        .package
+        .iter()
+        .chain(&args.build_args.packages);
+    if let Some(spec) = specs.find(|spec| super::package_specs::is_pattern(spec)) {
+        eprintln!("error: `mitts run` does not support glob pattern `{spec}` on package selection");
+        return 101;
     }
     if let Err(error) = crate::adapter::rust::cargo_config_cli::set(&args.build_args.config) {
         eprintln!("error: {error:#}");

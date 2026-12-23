@@ -162,6 +162,12 @@ fn run(args: &TreeArgs) -> Result<String> {
     if args.workspace {
         opt.extra_args.push("--workspace".to_string());
     }
+    let workspace = super::metadata::Workspace::around(&opt.manifest_path)?;
+    let args = &TreeArgs {
+        packages: super::package_specs::names(&args.packages, &workspace.members),
+        exclude: super::package_specs::excluded(&args.exclude, &workspace.members).0,
+        ..args.clone()
+    };
     opt.exclude = args.exclude.clone();
     // `-p` selects what is planned, not only what is shown: a non-default member must be
     // in the graph.
@@ -179,7 +185,8 @@ fn run(args: &TreeArgs) -> Result<String> {
     } else {
         opt.package.clone()
     };
-    let doc = super::metadata::metadata_for(&opt, root, args.target.as_deref() == Some("all"))?;
+    let every_platform = args.target.as_deref() == Some("all");
+    let doc = super::metadata::metadata_for(&opt, &workspace, root, every_platform)?;
     let graph = if wants_features(&args.edges) {
         super::tree_features::graph(&doc)
     } else {
@@ -276,18 +283,16 @@ fn roots(graph: &Graph, args: &TreeArgs) -> Result<Vec<String>> {
         }
         return Ok(out);
     }
-    if !args.workspace {
-        if let Some(root) = &graph.root {
-            return Ok(vec![root.clone()]);
-        }
-    }
     let excluded: HashSet<String> = args
         .exclude
         .iter()
         .flat_map(|s| graph.matching(s))
         .collect();
-    let mut members: Vec<String> = graph
-        .members
+    let members = match args.workspace {
+        true => &graph.members,
+        false => &graph.default_members,
+    };
+    let mut members: Vec<String> = members
         .iter()
         .filter(|m| !excluded.contains(*m))
         .cloned()
@@ -519,8 +524,8 @@ mod tests {
         Graph {
             packages,
             edges,
-            root: Some("app".into()),
             members: vec!["app".into()],
+            default_members: vec!["app".into()],
             labels: BTreeMap::new(),
         }
     }

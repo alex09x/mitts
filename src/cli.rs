@@ -48,7 +48,7 @@ pub enum Commands {
     Build(BuildArgs),
 
     /// Run native rustc queries for the selected package target
-    Rustc(BuildArgs),
+    Rustc(rustc::RustcArgs),
 
     /// Check a package to catch errors without producing binary artifacts
     #[command(
@@ -271,7 +271,8 @@ impl Commands {
     /// the others, which do not take them.
     pub fn build_flags(&self) -> Option<&build_flags::BuildFlags> {
         Some(match self {
-            Commands::Build(args) | Commands::Rustc(args) => &args.flags,
+            Commands::Build(args) => &args.flags,
+            Commands::Rustc(args) => &args.build_args.flags,
             Commands::Check(args) => &args.flags,
             Commands::Clippy(args) => &args.flags,
             Commands::Test(args) => &args.flags,
@@ -299,7 +300,8 @@ impl Commands {
     /// The `-j/--jobs` value, for the commands that take one and when it was given.
     pub fn jobs(&self) -> Option<usize> {
         let jobs = match self {
-            Commands::Build(args) | Commands::Rustc(args) => args.jobs,
+            Commands::Build(args) => args.jobs,
+            Commands::Rustc(args) => args.build_args.jobs,
             Commands::Check(args) => args.jobs,
             Commands::Clippy(args) => args.jobs,
             Commands::Test(args) => args.jobs,
@@ -319,7 +321,8 @@ impl Commands {
     /// How many times `-v` was given to a command that takes it.
     pub fn verbose(&self) -> u8 {
         match self {
-            Commands::Build(args) | Commands::Rustc(args) => args.verbose,
+            Commands::Build(args) => args.verbose,
+            Commands::Rustc(args) => args.build_args.verbose,
             Commands::Check(args) => args.verbose,
             Commands::Clippy(args) => args.verbose,
             Commands::Test(args) => args.verbose,
@@ -335,7 +338,8 @@ impl Commands {
     /// when the default cache is used). `None` for the others.
     pub fn cache_use(&self) -> Option<Option<PathBuf>> {
         match self {
-            Commands::Build(args) | Commands::Rustc(args) => Some(args.cache_dir.clone()),
+            Commands::Build(args) => Some(args.cache_dir.clone()),
+            Commands::Rustc(args) => Some(args.build_args.cache_dir.clone()),
             Commands::Check(args) => Some(args.cache_dir.clone()),
             Commands::Clippy(args) => Some(args.cache_dir.clone()),
             Commands::Test(args) => Some(args.cache_dir.clone()),
@@ -732,6 +736,7 @@ mod package_lock;
 mod package_manifest;
 mod package_patterns;
 mod package_siblings;
+mod package_specs;
 mod package_targets;
 mod package_verify;
 pub mod profile_flag;

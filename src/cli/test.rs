@@ -251,7 +251,7 @@ pub fn handle_test(args: &TestArgs) -> i32 {
     };
 
     if let Err(err) =
-        crate::adapter::rust::test_selection::validate_test_options(&opt, &root_manifest, &root_dir)
+        crate::adapter::rust::test_selection::validate_test_options(&opt, &root_manifest)
     {
         eprintln!("error: {:#}", err);
         if args.message_format.is_json() {
@@ -305,12 +305,6 @@ pub fn handle_test(args: &TestArgs) -> i32 {
     let tests_run = crate::adapter::rust::target_versions::TestRun::of(&plan.target_directory);
 
     if args.message_format.is_json() {
-        // The test executables, as Cargo reports them; cargo-nextest finds tests this way.
-        if result.success {
-            for record in super::test_runner::artifacts::records(&plan, &root_dir) {
-                println!("{record}");
-            }
-        }
         message_format::emit_build_finished(result.success);
     }
 

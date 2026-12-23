@@ -29,8 +29,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # A pull request that touches only the setup/save actions, their tests or documentation
-  # does not run the Mitts suite: the automation and action jobs cover it. Pushes to main
+  # A pull request that touches only the setup/save actions, their tests, the site or
+  # documentation does not run the Mitts suite: the automation and action jobs cover it. Pushes to main
   # and release runs always run everything.
   changes:
     runs-on: ubuntu-22.04
@@ -55,7 +55,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
             printf '%s\n' "$files"
-            other=$(printf '%s\n' "$files" | awk 'NF && !/^(action\.yml|save\/|docs\/|readme\/|site\/docs\/|editors\/|\.github\/workflows\/vscode-extension\.yml$|scripts\/site\/build_docs\.py$|scripts\/release\/test_github_action\.py$|[^\/]*\.md$)/')
+            other=$(printf '%s\n' "$files" | awk 'NF && !/^(action\.yml|save\/|docs\/|readme\/|site\/|editors\/|\.github\/workflows\/vscode-extension\.yml$|scripts\/site\/build_docs\.py$|scripts\/release\/test_github_action\.py$|[^\/]*\.md$)/')
             if [ -z "$other" ]; then
               code=false
               echo 'Only the actions, their tests or documentation changed; the Mitts suite is skipped.'
@@ -131,7 +131,7 @@ jobs:
         with:
           toolchain: 1.98.0
           components: rustfmt, clippy, llvm-tools-preview
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, wasm32-wasip2
       # Setup Mitts (GitHub Marketplace): the latest stable release and the cache of the
       # driver's dependencies, saved at the end of this job (the isolated suite has its own).
       - uses: alex09x/mitts@v0
@@ -265,7 +265,7 @@ jobs:
         with:
           toolchain: 1.98.0
           components: rustfmt, clippy, llvm-tools-preview
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, wasm32-wasip2
       # Restores the driver cache the native job of this OS saved; shards do not save.
       - uses: alex09x/mitts@v0
         with:
@@ -520,7 +520,7 @@ jobs:
         with:
           toolchain: 1.98.0
           components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, wasm32-wasip2
       # The released Windows Mitts through Setup Mitts, with the driver cache this job saves.
       - uses: alex09x/mitts@v0
         with:
