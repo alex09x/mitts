@@ -322,8 +322,8 @@ Bazel 和 Buck2 解决的是更广泛的问题——带远程执行的封闭式�
 Mitts 处于预发布阶段。在依赖它之前请先了解以下几点：
 
 - S3 默认关闭。请仅向可信的构建机器授予写入权限。CMake 构建可能会上传二进制文件和诊断信息。
-- **部分单元永不缓存：** `cdylib`、`dylib` 或 `staticlib` 类型的 crate，以及 `env!` 读取无法追踪的 crate。它们始终重新构建；`mitts explain` 会对它们进行报告。
-- **跨检出的工作区 crate。** 您自己的 crate 仅在它们的键可以做到路径无关（无 `CARGO_MANIFEST_DIR` 读取、无 build script、无声明的非纯 proc macro）时，才能在 worktree 间复用。否则键会包含绝对路径。在 macOS 上，链接器的调试 stabs 相对于工作区写入（`-oso_prefix`），因此链接生成的二进制文件也可以共享；在工作区根目录下启动调试器，以便其查找依赖项的对象文件。您自己的 crate 的对象文件尚未被记录：macOS 上的 backtrace 只显示其函数名，不显示文件和行号。
+- 如果无法跟踪 `env!` 的读取，Mitts 会重新编译该 crate。用 `mitts explain` 查看原因。要共享本地 crate，请设置 `MITTS_SHARE_WORKSPACE_CRATES=1`。
+- **跨检出的工作区 crate。** 您自己的 crate 仅在它们的键可以做到路径无关（无 `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH` 读取、无 build script、无声明的非纯 proc macro）时，才能在 worktree 间复用。否则键会包含绝对路径。在 macOS 上，链接器的调试 stabs 相对于工作区写入（`-oso_prefix`），因此链接生成的二进制文件也可以共享；在工作区根目录下启动调试器，以便其查找依赖项的对象文件。您自己的 crate 的对象文件尚未被记录：macOS 上的 backtrace 只显示其函数名，不显示文件和行号。
 - **读取文件的宏需由您自行声明。** 除非项目将其列入清单（见上文），否则 proc macro 均被视为纯宏。依赖已列出宏的 crate 会追踪其 package 内的每个文件；未列出但读取文件且未向 rustc 注册的宏可能会产生陈旧的结果，这与 Cargo 完全一致。
 - **Build script 未经沙盒化。** 读取未经 `rerun-if-*` 声明的文件或变量的 script 可能会产生陈旧的结果——这与 Cargo 完全一致。
 - **不受支持的 Cargo 特性会明确报错。** 例如 `--profile`，以及 `workspace.members` 中间目录包含通配符的 glob。Mitts 会报告它们，而不是盲目猜测。

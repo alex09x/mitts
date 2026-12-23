@@ -2,7 +2,15 @@
 
 Mitts Link builds ELF executables and shared libraries for Linux x86-64,
 AArch64 and RISC-V 64. It also builds Mach-O executables and shared libraries
-for macOS ARM64.
+for macOS ARM64 and PE executables and DLLs for Windows x64 MSVC.
+
+## Use with Mitts
+
+Install the release for your platform and run `mitts build --release --linker=mitts`
+for a native build. The linker is experimental. Omit the flag to use the default.
+On Windows, Mitts Link accepts resources and embeds manifests. PDB support
+is partial. See the [Windows release notes](../../docs/releases/0.5.22.md)
+and [resource support](../../docs/releases/0.5.23.md).
 
 ## ELF on Linux
 

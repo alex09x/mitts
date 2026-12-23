@@ -14,7 +14,19 @@ SHORT_ONLY = re.compile(r"^  (-\w)( <[^>]+>(?:\.\.\.)?)?(?:\s{2,}(\S.*))?$")
 
 
 def run_help(binary, command):
-    return subprocess.run([binary, command, "--help"], capture_output=True, text=True, check=True).stdout
+    return subprocess.run([binary, *command.split(), "--help"], capture_output=True, text=True, check=True).stdout
+
+
+def commands(binary, parent=""):
+    """Walk clap's command tree, including cmake build and report subcommands."""
+    text = run_help(binary, parent)
+    if "\nCommands:\n" in text:
+        listing = text.split("\nCommands:\n", 1)[1].split("\n\n", 1)[0]
+        for name in re.findall(r"^  ([a-z][\w-]*) +", listing, re.M):
+            if name != "help":
+                command = (parent + " " + name).strip()
+                yield command
+                yield from commands(binary, command)
 
 
 def parse(text):

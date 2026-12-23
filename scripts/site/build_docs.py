@@ -14,7 +14,7 @@ import docs_how
 import helpparse
 from shell import esc, page
 
-GROUP_ORDER = ["Build", "Test", "Inspect", "Release", "Cache"]
+GROUP_ORDER = ["Project", "Build", "Test", "Dependencies", "Inspect", "Release", "Registry", "Cache", "CMake"]
 
 
 def pre(text):
@@ -22,30 +22,46 @@ def pre(text):
 
 
 def command_section(binary, name):
-    group, purpose, examples, extra = C.COMMANDS[name]
-    summary, usage, opts, trailer = helpparse.parse(helpparse.run_help(binary, name))
+    help_text = helpparse.run_help(binary, name)
+    summary, usage, opts, trailer = helpparse.parse(help_text)
+    if name in {"package", "publish", "metadata"}:
+        # Older CLI footers describe only the original single-package workflow.
+        trailer = []
+    arguments = ""
+    if "\nArguments:\n" in help_text:
+        args = help_text.split("\nArguments:\n", 1)[1].split("\nOptions:", 1)[0]
+        arguments = "<h4>Arguments</h4>" + pre(args.strip("\n"))
+    if name in C.EXAMPLES:
+        group, args, note = C.EXAMPLES[name]
+        examples = [(("mitts " + name + " " + args).strip(), note)]
+        purpose = html.escape(summary).replace(chr(96), "") + "."
+        extra = ""
+    else:
+        group, purpose, examples, extra = C.COMMANDS[name]
     rows = []
     for o in opts:
         if o["long"] == "--help":
             continue
         flag = ("<code>%s</code>, " % o["short"] if o["short"] else "") + "<code>%s%s</code>" % (o["long"], html.escape(" " + o["value"] if o["value"].startswith("<") else o["value"]))
-        note = C.COMMAND_FLAG_NOTES.get((name, o["long"]), C.FLAG_NOTES.get(o["long"]))
+        note = C.COMMAND_FLAG_NOTES.get((name, o["long"]), C.FLAG_NOTES.get(o["long"])) if name in C.COMMANDS else None
         text = html.escape(o["text"]).replace("`", "")
+        if o["long"] == "--linker" and name != "cmake build":
+            text = 'Select <a href="#native-linker">Mitts Link</a> for a supported native target with <code>--linker=mitts</code>.'
         if note:
             text += "<p class=\"more\">%s</p>" % note
         rows.append("<tr><td class=\"flag\">%s</td><td>%s</td></tr>" % (flag, text))
     ex = "".join("<li>%s<span>%s</span></li>" % ("<code>%s</code>" % html.escape(c), d) for c, d in examples)
     tail = "".join("<p class=\"hint\">%s</p>" % html.escape(t) for t in trailer if not t.startswith("mitts ") and not t.startswith("Examples"))
     return (name, """
-<section class="cmd" id="cmd-%(n)s">
+<section class="cmd" id="cmd-%(slug)s">
 <h3><code>mitts %(n)s</code> <span class="pill">%(g)s</span></h3>
 <p>%(p)s</p>
 <p class="usage"><code>%(u)s</code></p>
-<h4>Examples</h4><ul class="examples">%(ex)s</ul>
+%(args)s<h4>Examples</h4><ul class="examples">%(ex)s</ul>
 <h4>Options</h4>
 <table class="ref opts"><thead><tr><th>Option</th><th>What it does</th></tr></thead><tbody>%(rows)s</tbody></table>
 %(tail)s%(extra)s
-</section>""" % {"n": name, "g": group, "p": purpose, "u": html.escape(usage), "ex": ex, "rows": "".join(rows), "tail": tail, "extra": extra})
+</section>""" % {"slug": name.replace(" ", "-"), "n": name, "g": group, "p": purpose, "u": html.escape(usage), "args": arguments, "ex": ex, "rows": "".join(rows), "tail": tail, "extra": extra})
 
 
 def env_table():
@@ -56,7 +72,7 @@ def env_table():
 
 INTRO = """
 <section id="install"><h2>Install</h2>
-<p>Mitts is one binary for macOS (Apple Silicon), Linux (x86_64 and aarch64) and Windows (x86-64, MSVC). The installer downloads the release for your platform and verifies its checksum. If GitHub cannot be reached, or your platform has no prebuilt binary (Intel macOS, other architectures), and Cargo is installed, it builds the same version from crates.io instead; set <code>MITTS_NO_SOURCE_FALLBACK=1</code> to fail rather than compile. See the <a href="#environment">environment variables</a>.</p>""" + pre("curl -fsSL https://mittsbuild.com/install.sh | sh\nmitts --version") + """
+<p>Prebuilt releases include <code>mitts</code> and <code>mitts-link</code> for Linux (x86-64, ARM64 and RISC-V 64), macOS (Apple Silicon) and Windows (x86-64 MSVC). Install a Rust toolchain and the platform’s build tools first. The shell installer checks the download and can build from source with Cargo if a binary is unavailable. Set <code>MITTS_NO_SOURCE_FALLBACK=1</code> to require a binary. See <a href="https://github.com/alex09x/mitts/blob/main/docs/release-installation.md">installation and verification</a>.</p>""" + pre("curl -fsSL https://mittsbuild.com/install.sh | sh\nmitts --version") + """
 <p>On Windows, in PowerShell:</p>""" + pre("irm https://mittsbuild.com/install.ps1 | iex") + """
 <p>From source, or through crates.io, once you already have a Rust toolchain:</p>""" + pre("cargo install mitts --locked        # from crates.io\ncargo install --path .              # from a clone of the repository") + """
 <p>Mitts reads your existing <code>Cargo.toml</code> and <code>Cargo.lock</code>. There is nothing to configure and no second manifest. Outputs go to Cargo's usual <code>target/debug</code> and <code>target/release</code> (or the root chosen by <code>CARGO_TARGET_DIR</code> or <code>--target-dir</code>); Mitts keeps its own build lock and file index under <code>target/mitts/</code>.</p></section>
@@ -65,7 +81,7 @@ INTRO = """
 <ol class="steps">
 <li><b>Build.</b> From any Cargo workspace:""" + pre("cd your-workspace\nmitts build") + """The first build compiles and stores each unit. The progress line counts finished units and names the ones compiling right now with how long each has run; the summary at the end splits <i>compiled</i> from <i>cached</i> units.</li>
 <li><b>Build again.</b> Nothing changed, so Mitts returns almost immediately (the <a href="#fast-path">no-op fast path</a>).</li>
-<li><b>Make a second checkout and build it.</b>""" + pre("git worktree add ../your-workspace-2 HEAD\ncd ../your-workspace-2\nmitts build") + """Every dependency is restored from the machine-wide store instead of compiled. Your own crates (workspace members and path dependencies) are compiled again in each checkout, unless <code>MITTS_SHARE_WORKSPACE_CRATES=1</code> is set. See <a href="#worktrees">what a second checkout reuses</a> and the <a href="../worktrees/">worktree guide</a>.</li>
+<li><b>Make a second checkout and build it.</b>""" + pre("git worktree add ../your-workspace-2 HEAD\ncd ../your-workspace-2\nmitts build") + """Mitts restores dependencies whose keys match the machine-wide store. Your own crates (workspace members and path dependencies) are compiled again in each checkout, unless <code>MITTS_SHARE_WORKSPACE_CRATES=1</code> is set. See <a href="#worktrees">what a second checkout reuses</a> and the <a href="../worktrees/">worktree guide</a>.</li>
 <li><b>Ask why.</b>""" + pre("mitts explain               # the plan and every unit's cache eligibility\nmitts explain --keys k.json  # each unit's action key, for diffing between commits") + """</li>
 <li><b>Run the tests, fast.</b>""" + pre("mitts test -c                # every test in its own process, all cores") + """</li>
 </ol></section>
@@ -84,7 +100,7 @@ OUTPUT = """
 </tbody></table>
 <p>Cargo's comma-separated modifiers work (<code>json,json-diagnostic-short</code>). Conflicting combinations such as <code>human,json</code>, or unknown values, are rejected with exit code 2.</p>
 <h4>The JSON stream</h4>
-<p>Each stdout line is one object with a <code>reason</code>. <code>compiler-message</code> appears once per diagnostic, in the order units finish; <code>build-finished</code> closes the stream with <code>success</code> false if any unit failed. The exit code matches human mode.</p><!--email_off-->""" + pre('{"reason":"compiler-message","package_id":"demo@0.1.0","target":{"kind":["lib"],"name":"demo"},\n "message":{"level":"error","code":{"code":"E0308"},"rendered":"..."}}\n{"reason":"build-finished","success":false}') + """<!--/email_off-->
+<p>Read one JSON object per line. Use <code>compiler-artifact</code> for target filenames and cache status (<code>fresh</code>), <code>build-script-executed</code> for script outputs and <code>compiler-message</code> for diagnostics. The final <code>build-finished</code> record gives the build status. See the <a href="https://github.com/alex09x/mitts/blob/main/docs/diagnostics-json.md">record examples and exit codes</a>.</p>
 <h4>Quiet mode</h4>
 <p><code>-q</code> / <code>--quiet</code> removes Mitts' banners, progress bars and stat lines. In <code>mitts test -q</code> libtest receives <code>-q</code>, failures and the final <code>test result</code> line remain. In <code>mitts test -c -q</code> the <code>PASS</code> lines go, <code>FAIL</code> output and the <code>Summary</code> line stay.</p>
 </section>
@@ -92,7 +108,8 @@ OUTPUT = """
 
 CONFIG = """
 <section id="configuration"><h2>Configuration</h2>
-<p>Mitts has no configuration file of its own. It follows Cargo's, with one different default, and has one project-level table.</p>
+<p>For tools that invoke Cargo, <a href="#cmd-shim">mitts shim</a> creates a separate directory to put first on PATH. On Windows, recreate the shim after upgrading. See the <a href="https://github.com/alex09x/mitts/tree/main/editors">editor guides</a> for rust-analyzer, VS Code, JetBrains, Zed, Helix, Vim, Emacs and Sublime Text.</p>
+<p>Mitts has no configuration file of its own. See <a href="https://github.com/alex09x/mitts/blob/main/docs/cargo-config.md">Cargo configuration</a> for profiles, target linkers and runners, Rust flags, network settings, proxies, aliases and registry credentials.</p>
 <dl class="params">
 <dt>Debug info: line tables by default</dt><dd>When nothing sets <code>debug</code>, <code>dev</code> and <code>test</code> builds get <code>-C debuginfo=line-tables-only</code>, not Cargo's full debug info. Panic backtraces still show file and line (on macOS not yet for the workspace's own crates, with any setting: Apple's linker leaves their objects out of the debug map; a fix is planned); what is left out are the variables and types a debugger (gdb, lldb, an IDE) reads, which made up about 90% of a large test binary we measured. Binaries and the cache get several times smaller. To debug with variables, set it back, for one project, for every project of a user, or for one run:""" + pre('# Cargo.toml, or ~/.cargo/config.toml for every project\n[profile.dev]\ndebug = true\n\n# one run\nCARGO_PROFILE_DEV_DEBUG=true mitts build') + """Any explicit <code>debug</code> is passed to rustc as written, the same as in Cargo.</dd>
 <dt>Cache location</dt><dd><code>--cache-dir</code>, then <code>MITTS_CACHE_DIR</code>, then <code>$XDG_CACHE_HOME/mitts</code>, then <code>~/.cache/mitts</code>.</dd>
@@ -121,41 +138,46 @@ CI = """
 <p>Outputs: <code>version</code>, <code>cache-dir</code> (also exported as <code>MITTS_CACHE_DIR</code> for the rest of the job) and <code>cache-hit</code> (<code>true</code> when an entry of this cache line was restored).</p>
 <h4>Save action: <code>alex09x/mitts/save</code></h4>
 <p>Runs <code>mitts gc</code> to bound the store, then saves it; nothing is saved after an exact hit. <code>max-bytes</code> (default 2&nbsp;GiB) is the size the store is pruned to first, oldest objects first. Use <code>if: always()</code> to keep the work of a failed build, and run it after the setup action in the same job.</p>
-<p class="hint">Runners: Linux x86-64 and ARM64, macOS on Apple Silicon. A Rust toolchain and a native linker must already be present. GitHub keeps 10&nbsp;GB of caches per repository; lower <code>max-bytes</code> when workflows share that budget.</p>
+<p class="hint">Runners: Linux x86-64 and ARM64, macOS on Apple Silicon and Windows x86-64. A Rust toolchain and a native linker must already be present. GitHub keeps 10&nbsp;GB of caches per repository; lower <code>max-bytes</code> when workflows share that budget.</p>
 </section>
 """
 
 
 def build(binary, version):
     how = docs_how.sections()
-    cmds = [command_section(binary, n) for n in C.COMMANDS]
+    groups = {n: spec[0] for n, spec in {**C.COMMANDS, **C.EXAMPLES}.items()}
+    missing = set(helpparse.commands(binary)) ^ set(groups)
+    if missing or set(groups.values()) - set(GROUP_ORDER):
+        raise ValueError(f"Update command groups and examples for {sorted(missing)}")
+    names = sorted(groups, key=lambda n: GROUP_ORDER.index(groups[n]))
+    cmds = [command_section(binary, n) for n in names]
     toc = [("Start", [("install", "Install"), ("quick-start", "Quick start")]),
            ("How it works", [("how-it-works", "Overview")] + [(i, t) for i, t, _ in how]),
-           ("Commands", [("commands", "Overview")] + [("cmd-" + n, "mitts " + n) for n in C.COMMANDS]),
+           ("Commands", [("commands", "Overview")] + [("cmd-" + n.replace(" ", "-"), "mitts " + n) for n in names]),
            ("Reference", [("environment", "Environment variables"), ("output-formats", "Output formats"), ("configuration", "Configuration"), ("github-actions", "GitHub Actions")])]
     side = "".join("<p class=\"toc-h\">%s</p><ul>%s</ul>" % (g, "".join("<li><a href=\"#%s\">%s</a></li>" % (i, esc(t)) for i, t in items)) for g, items in toc)
     how_html = "".join("<section id=\"%s\"><h3>%s</h3>%s</section>" % (i, esc(t), h) for i, t, h in how)
     by_group = ""
     for g in GROUP_ORDER:
-        by_group += "<h3 class=\"group\">%s</h3>" % g + "".join(h for n, h in cmds if C.COMMANDS[n][0] == g)
+        by_group += "<h3 class=\"group\">%s</h3>" % g + "".join(h for n, h in cmds if groups[n] == g)
     body = """
 <main class="shell docs">
 <aside class="toc" aria-label="Documentation contents">%(side)s</aside>
 <article class="doc">
 <header class="doc-head"><p class="kicker"><span class="dot"></span>Documentation &middot; mitts %(v)s</p><h1>Mitts documentation</h1>
-<p class="lede">How to install and use Mitts, how the machine-wide cache decides what to rebuild, and every command, option and environment variable. The option tables are generated from the installed binary, so they match this version.</p></header>
+<p class="lede">How to install and use Mitts, how the machine-wide cache decides what to rebuild, and the commands, flags and environment settings. The option tables are generated from the installed binary, so they match this version.</p></header>
 %(intro)s
 <section id="how-it-works"><h2>How it works: the global cache</h2>
 <p>This section describes the build and cache protocol as implemented. Where the implementation has a known gap, the gap is stated next to the rule it weakens.</p>
 %(how)s</section>
 <section id="commands"><h2>Commands</h2>
-<p>Every command accepts <code>-h</code> / <code>--help</code>. Options marked in the tables are generated from the binary; the paragraph under each option adds what the one-line help cannot say. Exit codes: <code>0</code> success, <code>101</code> a test failed, <code>2</code> a usage error.</p>
+<p>Use <code>mitts help build</code> or <code>mitts build --help</code> for details. <code>mitts --list</code> includes installed external subcommands. Select a toolchain with <code>+TOOLCHAIN</code>, change directories with <code>-C DIR</code> and override configuration with <code>--config</code>. See <a href="https://github.com/alex09x/mitts/blob/main/docs/cargo-commands.md">differences from Cargo</a> for flags that Mitts accepts only to report an unsupported option.</p>
 %(cmds)s</section>
 <section id="environment"><h2>Environment variables</h2>
-<p>Flags always win over variables. The diagnostic variables change how the work is done, never what is cached.</p>%(env)s</section>
+<p>Use these settings for the current process or export them for subsequent builds.</p>%(env)s</section>
 %(out)s%(conf)s%(ci)s
 </article>
 </main>""" % {"side": side, "v": version, "intro": INTRO, "how": how_html, "cmds": by_group, "env": env_table(), "out": OUTPUT, "conf": CONFIG, "ci": CI.replace("{VERSION}", version)}
     return page("Mitts documentation: install, the build cache, every command",
-                "Install Mitts, understand the machine-wide build cache, and look up every command, option and environment variable.",
+                "Install Mitts, understand the machine-wide build cache, and look up the commands, flags and environment settings.",
                 body, 1, active="Docs", path="docs/", kind="TechArticle")

@@ -416,12 +416,10 @@ exécution distante — mais nécessitent leurs propres fichiers de build au lie
 Mitts est en version préliminaire. Sachez ceci avant de vous appuyer dessus :
 
 - S3 est désactivé par défaut. Réservez l’accès en écriture aux machines de compilation de confiance. Les compilations CMake peuvent envoyer des binaires et des diagnostics.
-- **Certaines unités ne sont jamais mises en cache :** les crates de type `cdylib`, `dylib` ou
-  `staticlib`, et les crates dont les lectures de `env!` ne peuvent pas être suivies. Elles sont toujours
-  compilées ; elles sont signalées par `mitts explain`.
+- Mitts recompile les crates dont il ne peut pas suivre les lectures de `env!`. Consultez `mitts explain`. Pour partager les crates locales, activez `MITTS_SHARE_WORKSPACE_CRATES=1`.
 - **Crates d'espace de travail entre checkouts.** Vos propres crates ne sont réutilisées entre
   worktrees que lorsque leur clé peut être rendue indépendante du chemin (pas de
-  lecture de `CARGO_MANIFEST_DIR`, pas de script de build, pas de macro procédurale impure déclarée).
+  lecture de `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`, pas de script de build, pas de macro procédurale impure déclarée).
   Sinon, la clé inclut le chemin absolu. Sur macOS, les stabs de débogage de l'éditeur de liens
   sont écrits de manière relative à l'espace de travail (`-oso_prefix`), de sorte que les binaires liés
   sont également partagés ; démarrez le débogueur à la racine de l'espace de travail pour qu'il

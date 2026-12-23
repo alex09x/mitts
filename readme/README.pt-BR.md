@@ -415,12 +415,10 @@ execução remota —, mas exigem seus próprios arquivos de build em vez do `Ca
 O Mitts está em pré-lançamento. Conheça estes pontos antes de confiar nele:
 
 - O S3 vem desativado por padrão. Conceda acesso de gravação apenas a máquinas de compilação confiáveis. Compilações do CMake podem enviar binários e diagnósticos.
-- **Algumas unidades nunca são cacheadas:** crates do tipo `cdylib`, `dylib` ou
-  `staticlib`, e crates cujas leituras de `env!` não podem ser rastreadas. Elas sempre
-  são compiladas; elas são informadas pelo `mitts explain`.
+- O Mitts recompila crates quando não consegue rastrear leituras de `env!`. Consulte `mitts explain`. Para compartilhar crates locais, defina `MITTS_SHARE_WORKSPACE_CRATES=1`.
 - **Crates de workspace entre checkouts.** Seus próprios crates são reutilizados entre
   worktrees apenas quando sua chave puder se tornar independente de caminho (sem
-  leituras de `CARGO_MANIFEST_DIR`, sem script de build, sem proc macro impura declarada).
+  leituras de `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`, sem script de build, sem proc macro impura declarada).
   Caso contrário, a chave inclui o caminho absoluto. No macOS, as informações de depuração (debug stabs)
   do linker são gravadas relativas ao workspace (`-oso_prefix`), de modo que binários linkados
   também são compartilhados; inicie o depurador na raiz do workspace para que ele

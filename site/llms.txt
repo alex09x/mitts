@@ -1,8 +1,8 @@
 # Mitts Build
 
-> Mitts is a Rust build system that reads the existing Cargo.toml, Cargo.lock and .cargo/config.toml, plans the workspace itself and calls rustc directly. Compiled crates are kept once per machine in a content-addressed cache and reused by every checkout and git worktree of a project. Written in Rust, licensed MIT OR Apache-2.0.
+> Mitts is a Rust build system that reads the existing Cargo.toml, Cargo.lock and .cargo/config.toml, plans the workspace itself and calls rustc directly. Eligible dependencies are shared across checkouts. Workspace crates stay in each checkout by default. MITTS_SHARE_WORKSPACE_CRATES=1 enables local sharing for eligible crates. Written in Rust, licensed MIT OR Apache-2.0.
 
-The commands are Cargo's: `mitts build`, `check`, `clippy`, `test`, `run`, `bench`, `doc`, `fmt`, `add`, `update`, `publish` and the rest take Cargo's options. Mitts does not start Cargo for them.
+Mitts implements Cargo commands including `build`, `check`, `test`, `doc` and `publish`. See the command guide for differences and unsupported flags.
 
 Install on Linux (x86-64, ARM64, RISC-V 64) or macOS (Apple Silicon): `curl -fsSL https://mittsbuild.com/install.sh | sh`. On Windows (x86-64): `irm https://mittsbuild.com/install.ps1 | iex`. From source: `cargo install mitts --locked`.
 
@@ -13,6 +13,11 @@ Install on Linux (x86-64, ARM64, RISC-V 64) or macOS (Apple Silicon): `curl -fsS
 - [Cargo configuration](https://raw.githubusercontent.com/alex09x/mitts/main/docs/cargo-config.md): supported keys of .cargo/config.toml and their environment variables
 - [GitHub Action](https://raw.githubusercontent.com/alex09x/mitts/main/docs/github-action.md): installing Mitts in a workflow and keeping its cache between runs
 - [Shared S3 cache](https://raw.githubusercontent.com/alex09x/mitts/main/docs/s3-cache.md): one cache for several machines
+- [CMake](https://mittsbuild.com/docs/#cpp): experimental C and C++ builds on Linux
+- [Mitts Link](https://mittsbuild.com/docs/#native-linker): native targets and opt-in flag
+- [Workspace selection](https://mittsbuild.com/docs/#selection): packages, patterns and targets
+- [Environment](https://mittsbuild.com/docs/#environment): cache, S3, network and compiler settings
+- [Editor integrations](https://github.com/alex09x/mitts/tree/main/editors)
 - [Cache limits](https://raw.githubusercontent.com/alex09x/mitts/main/docs/cache-limits.md): the size limit, cleanup and compiler wrappers
 - [Message formats](https://raw.githubusercontent.com/alex09x/mitts/main/docs/diagnostics-json.md): JSON and short diagnostics, exit codes
 - [Architecture](https://raw.githubusercontent.com/alex09x/mitts/main/docs/architecture.md): action keys, the store, locks and garbage collection

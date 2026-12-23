@@ -99,7 +99,7 @@ deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code><
 <p>An absolute path in a key would make every clone a miss. Mitts compiles workspace crates with <code>--remap-path-prefix=&lt;workspace_root&gt;/=</code>, so diagnostics, <code>file!()</code>, panic locations and debug info use relative paths such as <code>src/main.rs</code>. A unit that qualifies receives a <b>path-independent key</b> and hits across independent checkouts, clones and agent worktrees.</p>
 <p>A unit qualifies when it:</p>
 <ul>
-<li>does not read <code>CARGO_MANIFEST_DIR</code> at compile time through <code>env!</code> or <code>option_env!</code>;</li>
+<li>does not read <code>CARGO_MANIFEST_DIR</code> or <code>CARGO_MANIFEST_PATH</code> at compile time through <code>env!</code> or <code>option_env!</code>;</li>
 <li>has no custom <code>build.rs</code>;</li>
 <li>does not depend on a proc macro the project declared impure;</li>
 <li>lives inside the workspace root (not <code>../shared</code>).</li>
@@ -122,7 +122,7 @@ deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code><
 &boxvr;&boxh;&boxh; sources/&lt;crate&gt;-&lt;version&gt;/    unpacked registry sources
 &boxvr;&boxh;&boxh; git/                          bare mirrors and checkouts of git dependencies
 &boxur;&boxh;&boxh; index/                        cached sparse-index entries</code></pre>
-<p>The <b>workspace output</b> is Cargo's <code>target/</code>, or <code>$CARGO_TARGET_DIR</code>, or <code>--target-dir</code> (which wins). Mitts creates <code>CACHEDIR.TAG</code> and a <code>.gitignore</code> there. <code>mitts clean</code> removes only the indexed outputs that still match their recorded metadata, so unrelated files in a shared target directory are left alone.</p>"""))
+<p>The <b>workspace output</b> is Cargo's <code>target/</code>, or <code>$CARGO_TARGET_DIR</code>, or <code>--target-dir</code> (which wins). Mitts creates <code>CACHEDIR.TAG</code> and a <code>.gitignore</code> there. <code>mitts clean</code> removes the target directory. Preview the scope with <code>mitts clean --dry-run</code> or narrow it with <code>-p</code>, <code>--doc</code>, <code>--profile</code> or <code>--target</code>.</p>"""))
     S.append(("executing", "Executing a unit: hit, miss, publish", """
 <div class="scroll">""" + FLOW_SVG + """</div>
 <ol>
@@ -172,9 +172,36 @@ deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code><
 <li><code>mitts build --cargo</code> delegates execution to Cargo. It is the differential oracle Mitts uses to compare diagnostics, exit codes and program behaviour.</li>
 <li>Unsupported cases are reported as unsupported, not as a successful build.</li>
 </ul>"""))
-    S.append(("limits", "Not supported yet", """
+    S.append(("selection", "Workspaces and targets", """
+<p>At the workspace root, builds use <code>default-members</code> when set. Otherwise a virtual workspace builds all members and a root package builds itself. In a member directory the current package is selected. In-tree path dependencies join the workspace unless excluded.</p>
+<pre class="term"><code>mitts build --workspace --exclude 'tools-*'
+mitts test -p 'api-*'
+mitts run -p app@0.1.0 --bin server
+mitts metadata --format-version 1 --no-deps</code></pre>
+<p>Quote patterns so the shell leaves them intact. Commands that need one package, such as <code>run</code> and <code>rustc</code>, require a specific package. Pick a target with <code>--bin</code>, <code>--lib</code> or <code>--example</code>. Library examples are supported. Unit tests use the crate name of the binary or library they test.</p>
+<p>A test run can reuse ordinary crates from a dev build when the profiles agree. Different test settings or an explicit panic strategy can require a separate compile. Test harnesses still need their own build.</p>
+<p>For cross-compilation, install the target standard library and configure the target linker and runner where needed. For example, <code>mitts build --target wasm32-wasip2</code> supports a <code>cdylib</code>. Build scripts and proc macros run on the host.</p>"""))
+    S.append(("s3", "Share results through S3", """
+<p>By default Mitts uses local storage. To read from a private bucket, give the reader profile GetObject access to the chosen prefix and set the following variables in the build environment.</p>
+<pre class="term"><code>export MITTS_S3_BUCKET=example-build-cache
+export MITTS_S3_REGION=us-west-1
+export MITTS_S3_PREFIX=team/project
+export MITTS_S3_PROFILE=build-reader
+export MITTS_S3_MODE=read-only
+mitts build --locked</code></pre>
+<p>Use <code>write-only</code> or <code>read-write</code> with PutObject access on trusted builders only. A writer can supply both an artifact and its checksum. Keep credentials out of the repository and away from untrusted scripts. Mitts reads the selected profile from the AWS shared credentials file. Without an explicit Mitts profile it checks environment credentials, AWS_PROFILE and the default profile.</p>
+<p>Rust shares eligible registry and Git libraries with a 64 MiB limit per file. Workspace code, binaries, proc macros and outputs tied to local paths stay local. On macOS the default dev debug objects also stay local. CMake can share all cached outputs, including executables, and splits files over 8 MiB into parts.</p>
+<p>The v2 layout separates targets and toolchains and shards hashes into three pairs, for example <code>cas/ab/cd/ef/</code>. A miss or an unavailable bucket falls back to local compilation. Configure expiration on the bucket. Local GC never deletes S3 objects. See the <a href="https://github.com/alex09x/mitts/blob/main/docs/s3-cache.md">bucket policy and custom endpoint setup</a> and <a href="https://github.com/alex09x/mitts/blob/main/docs/s3-portability.md">portability rules</a>.</p>"""))
+    S.append(("native-linker", "Mitts Link", """
+<p>Run <code>mitts build --release --linker=mitts</code> to try the experimental linker for native Linux GNU builds on x86-64, ARM64 and RISC-V 64, Apple Silicon macOS or Windows x64 MSVC. The release includes <code>mitts-link</code>. Omit the flag to use the normal linker. Windows PDB support is partial.</p>"""))
+    S.append(("cpp", "C and C++ with CMake", """
+<p>On Linux, <a href="#cmd-cmake-build">mitts cmake build</a> asks CMake to generate a Ninja graph and runs the commands itself. The experimental adapter caches eligible object files, depfiles, libraries and executables.</p>
+<pre class="term"><code>mitts cmake build -S . -B build -- -DCMAKE_BUILD_TYPE=Release
+mitts cmake build -B build --target my_app -j 8</code></pre>
+<p>Use <code>--portable</code> to share eligible GCC objects across build trees, <code>--single-pass</code> for exact hits without a separate preprocessing pass, or <code>--no-cache</code> to bypass the shared cache. See <a href="https://github.com/alex09x/mitts/blob/main/docs/cmake.md">requirements and limitations</a>.</p>"""))
+    S.append(("limits", "Cache limits", """
 <ul>
-<li>A remote or team cache. The planned design is a second store tier over S3 or HTTP, written only by trusted CI.</li>
-<li>Empty or omitted <code>workspace.members</code> means the root package only; path dependencies outside it must be listed. Wildcards in intermediate directories (<code>crates/*/sub</code>) and character-class globs fail closed.</li>
+<li>Build scripts and proc macros can read undeclared inputs. Declare build-script dependencies and list impure macros in <a href="#configuration">configuration</a>.</li>
+<li>Use <code>mitts explain</code> to inspect eligibility. A local hit does not guarantee that a result can travel through S3.</li>
 </ul>"""))
     return S

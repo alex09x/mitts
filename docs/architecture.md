@@ -69,12 +69,12 @@ deps:      <sorted (dependency unit, dependency action key) pairs>
 Workspace crates compile with `--remap-path-prefix=<workspace_root>/=` to
 stabilize compiler diagnostics, `file!()`, panic locations, and debuginfo to relative
 paths (e.g. `src/main.rs`), maintaining full Cargo parity and terminal/IDE clickability.
-Units that do not read `CARGO_MANIFEST_DIR` at compile time, do not have a custom `build.rs`,
+Units that do not read `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` at compile time, do not have a custom `build.rs`,
 do not depend on a proc macro the project declared impure, and reside within the
 workspace root receive path-independent action keys with `REMAP_PATH_PREFIX=relative`
-and `MANIFEST_DIR_REL=<rel>`, enabling 100% cache hits across independent checkouts,
-clones, and agent worktrees.
-Crates that read `CARGO_MANIFEST_DIR` via `env!` / `option_env!`, define `build.rs`,
+and `MANIFEST_DIR_REL=<rel>`. Reuse still requires matching inputs and
+workspace sharing enabled.
+Crates that read `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` via `env!` / `option_env!`, define `build.rs`,
 depend on a declared impure proc macro, or reside outside the workspace root
 (`../shared`) conservatively retain the local absolute path in their action key.
 Proc macros are pure by default. A project lists the ones that read package files or
@@ -130,9 +130,9 @@ The default workspace output root is Cargo's `target/`, or `$CARGO_TARGET_DIR`
 when set; an explicit `--target-dir` takes precedence. Development and release
 outputs are under `debug/` and `release/`. Mitts creates `CACHEDIR.TAG` and a
 `.gitignore` in that root. Its `build.log` and artifact indexes live there, while
-fast-path snapshots retain their internal `mitts/` directory. Cleanup removes
-only indexed outputs that still match their recorded metadata and content,
-preserving unrelated or replaced Cargo files in the shared root.
+fast-path snapshots retain their internal `mitts/` directory. A full `mitts clean`
+removes the target directory. Preview with `--dry-run` before cleaning a shared
+directory, or use `-p` to limit cleanup to one package.
 
 ## 5. Executing a unit
 
@@ -224,14 +224,15 @@ workspace and never shared.
   oracle used to check diagnostics, exit codes and program behavior.
 - Unsupported cases are reported as unsupported, not as a successful build.
 
-## 10. Not yet supported
+## 10. Sharing boundaries
 
-- Path-independent keys for workspace crates (cross-worktree reuse of your own
-  code).
-- A remote or team cache. The planned design is a second store tier over
-  S3/HTTP, written only by trusted CI, with the action cache kept separate from
-  any CDN.
-- Empty or omitted `workspace.members` defaults strictly to the root package (`.`); implicit path-dependencies outside the root package are not auto-promoted to members and must be listed in `workspace.members`.
+Registry and Git dependencies can be reused across local checkouts. Workspace
+members and path dependencies stay in the checkout by default. Set
+`MITTS_SHARE_WORKSPACE_CRATES=1` to share eligible units on that machine.
+
+The optional [S3 cache](s3-cache.md) shares portable Rust libraries and cached
+CMake outputs between machines. The bucket owner controls permissions and
+expiration. See [workspace selection](cargo-commands.md) for path members.
 
 ## 11. Diagnostic Environment Variables
 

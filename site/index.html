@@ -236,8 +236,8 @@
             <tr><td>Caches <code>bin</code> and test targets</td><td data-label="Cargo">—</td><td data-label="Cargo + sccache">no</td><td data-label="Mitts" class="hl">yes</td></tr>
             <tr><td>Caches build-script runs</td><td data-label="Cargo">no</td><td data-label="Cargo + sccache">no</td><td data-label="Mitts" class="hl">yes</td></tr>
             <tr><td>Concurrent builds of one dependency</td><td data-label="Cargo">wait on the <code>target/</code> lock</td><td data-label="Cargo + sccache">both may compile on a miss</td><td data-label="Mitts" class="hl">one compiles, the other reuses</td></tr>
-            <tr><td>Remote / team cache</td><td data-label="Cargo">no</td><td data-label="Cargo + sccache">yes</td><td data-label="Mitts" class="hl">planned</td></tr>
-            <tr><td>Windows</td><td data-label="Cargo">yes</td><td data-label="Cargo + sccache">yes</td><td data-label="Mitts" class="hl">no</td></tr>
+            <tr><td>Remote / team cache</td><td data-label="Cargo">no</td><td data-label="Cargo + sccache">yes</td><td data-label="Mitts" class="hl"><a href="docs/#s3">S3, opt-in</a></td></tr>
+            <tr><td>Windows</td><td data-label="Cargo">yes</td><td data-label="Cargo + sccache">yes</td><td data-label="Mitts" class="hl">x86-64 MSVC</td></tr>
           </tbody>
         </table>
       </div>
@@ -257,10 +257,10 @@
           <li class="yes">Library, binary, test and proc-macro units with matching keys</li>
           <li class="yes"><span>Build scripts, re-run only when a declared <code>rerun-if</code> input changes</span></li>
           <li class="yes">Concurrent builds compile each shared unit once</li>
-          <li class="yes">Your own crates across checkouts, when their key can be made path-independent</li>
-          <li class="no"><span><code>cdylib</code>, <code>dylib</code>, <code>staticlib</code> crates and untrackable <code>env!</code> reads</span></li>
+          <li class="yes">Eligible workspace crates across checkouts with <code>MITTS_SHARE_WORKSPACE_CRATES=1</code></li>
+          <li class="no">Untrackable <code>env!</code> reads</li>
           <li class="no">Inputs a build script reads without declaring them</li>
-          <li class="no">Windows, cross-compilation and a remote cache — not yet</li>
+          <li class="yes"><a href="docs/#s3">Share eligible dependencies through S3</a></li>
         </ul>
         <p class="note">Unknown inputs are never treated as unchanged. If Mitts can't prove an action is compatible, it builds it — and unsupported Cargo features fail loudly instead of guessing.</p>
       </div>
@@ -271,11 +271,11 @@
         <span class="num">07</span>
         <div>
           <h2 id="start-title">A small CLI.</h2>
-          <p>No new manifest and no second lockfile. Install the binary (or build from source), then point it at a Cargo workspace. Cargo and rust-analyzer keep working next to it.</p>
+          <p>Use your existing Cargo workspace. Download Mitts for Linux (x86-64, ARM64, RISC-V 64), Apple Silicon macOS or Windows x86-64 MSVC. See <a href="docs/#install">installation instructions</a>.</p>
         </div>
       </header>
       <pre class="term"><code><span class="p">$</span> curl -fsSL https://mittsbuild.com/install.sh | sh   <span class="c"># prebuilt binary, checksum verified</span>
-<span class="p">$</span> cargo install --path .   <span class="c"># or from a clone of the repository</span>
+<span class="p">PS&gt;</span> irm https://mittsbuild.com/install.ps1 | iex   <span class="c"># Windows PowerShell</span>
 <span class="p">$</span> cd your-workspace
 <span class="p">$</span> mitts build</code></pre>
       <dl class="cli">
@@ -286,7 +286,10 @@
         <div><dt>mitts explain</dt><dd>The build plan, every unit, and why it is cached or not</dd></div>
         <div><dt>mitts fetch</dt><dd>Prefetch dependencies into the global source store</dd></div>
         <div><dt>mitts gc</dt><dd>Prune old or unreferenced objects within storage quotas</dd></div>
-        <div><dt>mitts clean</dt><dd>Remove this workspace's Mitts artifacts</dd></div>
+        <div><dt>mitts clean</dt><dd>Remove the target directory. Preview with <code>--dry-run</code>.</dd></div>
+        <div><dt><a href="docs/#native-linker">mitts build --linker=mitts</a></dt><dd>Try the native linker on supported platforms</dd></div>
+        <div><dt><a href="docs/#cmd-cmake-build">mitts cmake build</a></dt><dd>Build C and C++ projects on Linux (experimental)</dd></div>
+        <div><dt><a href="docs/#commands">All commands</a></dt><dd>Manage dependencies, document crates, inspect cache keys and publish packages</dd></div>
       </dl>
     </section>
 
@@ -295,7 +298,7 @@
         <span class="num">08</span>
         <div>
           <h2 id="status-title">Where it stands.</h2>
-          <p>Pre-release; hardening for real projects continues. The benchmark study is published: <a href="the-hundred/">The Hundred: 100 Rust projects on three machines</a>, with plain Cargo and sccache as baselines, cold, warm and changed-input runs, and the cases where Mitts is not faster. The <a href="docs/">documentation</a> covers every command and how the cache works.</p>
+          <p>Read the <a href="https://github.com/alex09x/mitts/releases/latest">latest release notes</a>. For measurements on earlier versions, see <a href="the-hundred/">The Hundred: 100 Rust projects on three machines</a>, with plain Cargo and sccache as baselines, cold, warm and changed-input runs, and the cases where Mitts is not faster. The <a href="docs/">documentation</a> covers every command and how the cache works.</p>
         </div>
       </header>
       <ol class="milestones">
@@ -307,7 +310,7 @@
         <li class="exp"><b>M6</b>Second adapter: C/C++</li>
         <li class="wip"><b>M7</b>Hardening for real projects</li>
         <li><b>M8</b>Reproducible benchmarks</li>
-        <li class="plan"><b>M9</b>Remote &amp; team cache</li>
+        <li><b>M9</b>Shared S3 cache</li>
       </ol>
     </section>
 

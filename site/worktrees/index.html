@@ -75,18 +75,18 @@ export RUSTC_WRAPPER=sccache</code></pre>
 </ul></section>
 
 <section id="mitts"><h2>Option 3: Mitts, a machine-wide store</h2>
-<p><a href="../">Mitts</a> reads the same <code>Cargo.toml</code> and <code>Cargo.lock</code>, plans the build itself and runs <code>rustc</code> directly. Every unit gets a key from all of its inputs (toolchain, target, profile, flags, features, source contents, dependency keys, tracked environment). The output is stored once per machine, read-only, and restored into every worktree that needs the same key. An input it cannot account for means a rebuild, not a guess.</p>
+<p><a href="../">Mitts</a> reads the same <code>Cargo.toml</code> and <code>Cargo.lock</code>, plans the build itself and runs <code>rustc</code> directly. Every unit gets a key from all of its inputs (toolchain, target, profile, flags, features, source contents, dependency keys, tracked environment). Mitts stores eligible dependencies read-only and restores them into worktrees with matching keys. An input it cannot account for means a rebuild, not a guess.</p>
 <pre class="term"><code>curl -fsSL https://mittsbuild.com/install.sh | sh      # Windows: irm https://mittsbuild.com/install.ps1 | iex
 cd myproject && mitts build
 git worktree add ../myproject-review HEAD
 cd ../myproject-review && mitts build                  # dependencies come from the store</code></pre>
 <ul>
 <li><b>Shared:</b> registry and git dependencies, including build-script runs, proc macros and linked units, whenever their keys match. Builds in several worktrees at once take per-key locks, so a dependency two of them need is compiled once.</li>
-<li><b>Not shared by default:</b> your own crates (workspace members and path dependencies). They stay in each worktree's <code>target/</code>: an unchanged rebuild restores them, an edit replaces them, a second worktree compiles them again. <code>MITTS_SHARE_WORKSPACE_CRATES=1</code> shares them too, when their key can be made path-independent (no <code>CARGO_MANIFEST_DIR</code> read, no build script, no proc macro declared impure).</li>
-<li><b>Never cached:</b> <code>cdylib</code>, <code>dylib</code> and <code>staticlib</code> crates, and crates whose <code>env!</code> reads cannot be tracked. <code>mitts explain</code> lists every unit and why.</li>
-<li><b>Per machine only.</b> There is no remote or team cache yet.</li>
+<li><b>Not shared by default:</b> your own crates (workspace members and path dependencies). They stay in each worktree's <code>target/</code>: an unchanged rebuild restores them, an edit replaces them, a second worktree compiles them again. <code>MITTS_SHARE_WORKSPACE_CRATES=1</code> shares them too, when their key can be made path-independent (no <code>CARGO_MANIFEST_DIR</code> or <code>CARGO_MANIFEST_PATH</code> read, no build script, no proc macro declared impure).</li>
+<li><b>Cache eligibility.</b> Run <code>mitts explain</code> to see why a unit builds again, for example when an <code>env!</code> read cannot be tracked.</li>
+<li><b>Across machines.</b> Enable the <a href="../docs/#s3">S3 cache</a> to share eligible registry and Git libraries. Workspace crates remain local.</li>
 <li><b>Not a sandbox.</b> A build script or proc macro that reads files it does not declare can give a stale result, as with Cargo.</li>
-<li><b>Pre-release.</b> Mitts is young software; Cargo, optionally with sccache, is the safe choice where you need a stable release.</li>
+<li><b>Compare two checkouts.</b> Save <code>mitts explain --snapshot ../before.json</code> in one, then run <code>mitts explain --compare ../before.json</code> in the other.</li>
 </ul></section>
 
 <section id="example"><h2>One run, shown as it came out</h2>
@@ -114,7 +114,7 @@ mitts build                                # second worktree</code></pre>
 <section id="choose"><h2>Which one to use</h2>
 <ul>
 <li>One worktree at a time, no extra tools: a shared <code>CARGO_TARGET_DIR</code>, accepting the lock and the shared binaries.</li>
-<li>A cache shared between machines or with CI: sccache.</li>
+<li>Between machines, use sccache for compiler results or <a href="../docs/#s3">Mitts with S3</a> for portable dependency builds.</li>
 <li>Several worktrees building on one machine at the same time, for branches, reviews or coding agents: Mitts keeps each worktree's <code>target/</code> separate and shares the dependencies between them.</li>
 </ul>
 <p>More: <a href="../docs/#worktrees">what a second checkout reuses</a>, <a href="../docs/#action-keys">what decides a cache hit</a>, and the source on <a href="https://github.com/alex09x/mitts">GitHub</a>.</p>

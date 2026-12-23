@@ -1,10 +1,10 @@
 # Cargo commands in Mitts
 
-Mitts has every command of stable Cargo, with Cargo's options. Each one reads the same
-`Cargo.toml`, `Cargo.lock` and Cargo configuration ([cargo-config.md](cargo-config.md)), and
-writes the same files. Build commands go through Mitts' shared cache; the others behave as
-Cargo's do. Options every command takes: `--config`, `--color`, `-C DIR`, `-Z`,
-`+TOOLCHAIN`, `-q`, `-v`, `--locked`, `--offline`, `--frozen` where Cargo has them.
+Mitts reads Cargo manifests, lockfiles and [configuration](cargo-config.md).
+Use `mitts --list` to discover commands, including installed external tools.
+The [command reference](https://mittsbuild.com/docs/#commands) lists flags by
+command. Global options include `--config`, `--color` and `-C DIR`. Use
+`mitts +TOOLCHAIN` to select a toolchain.
 
 | Command | What it does | Differences from Cargo |
 |---|---|---|
@@ -25,7 +25,22 @@ Cargo's do. Options every command takes: `--config`, `--color`, `-C DIR`, `-Z`,
 | `version`, `help` | | |
 
 Commands Mitts adds: `explain` (the plan and why each unit is or is not cached),
-`coverage` / `llvm-cov`, `gc` (prune the shared cache), `shim` (see below).
+`coverage` / `llvm-cov`, `gc` (prune the shared cache), `shim` (see below). The experimental
+[Linux CMake adapter](cmake.md) runs with `mitts cmake build`.
+
+## Workspace selection
+
+At the root, `default-members` selects the default packages. Without it,
+a virtual workspace selects all members and a nonvirtual one selects the root
+package. From a member directory the current package is selected. In-tree
+path dependencies are members unless excluded.
+
+Use `mitts build --workspace --exclude 'tools-*'` to omit a group or
+`mitts test -p 'api-*'` to select one. Quote globs to prevent shell expansion.
+For a single package, try `mitts run -p app@0.1.0`. Select a single target for
+compiler arguments, for example `mitts rustc --example demo -- --print cfg`.
+Use `mitts metadata --format-version 1 --no-deps` to inspect membership
+without resolving dependencies.
 
 To see why a build reused one unit and rebuilt another, save the key inputs of one plan and
 compare a second plan with them:
