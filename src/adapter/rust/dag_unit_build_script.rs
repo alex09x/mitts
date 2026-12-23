@@ -160,8 +160,9 @@ pub(crate) fn run_build_script_if_needed<'a>(
     };
 
     // 1. Check CAS execution cache BEFORE allocating any staging directory or jobserver token
+    let is_there = |d: &BuildScriptDirectives| d.out_dir.as_ref().is_none_or(|out| out.is_dir());
     let (cached_directives, build_key_opt) = match settled.as_deref() {
-        Some(Some((directives, key))) => (Some(directives.clone()), key.clone()),
+        Some(Some((d, key))) if is_there(d) => (Some(d.clone()), key.clone()),
         _ if ctx.opt.no_cache => (None, None),
         _ => restore()?,
     };
@@ -281,12 +282,12 @@ pub(crate) fn run_build_script_if_needed<'a>(
         }
     };
     // Also when the script watches a file that is not there: it has run in this build. What an
-    // uncached build made is in the staging directory of this unit alone.
-    let is_shared = build_key_opt.is_some()
-        && directives
-            .out_dir
-            .as_ref()
-            .is_none_or(|out| out.starts_with(ctx.cas.root()) && out.is_dir());
+    // uncached build made, or one that could not store it, is in the staging directory of this
+    // unit alone, which goes with the unit.
+    let is_shared = script_cache_dir.as_ref().is_some_and(|(stored, _)| {
+        let out_dir = directives.out_dir.as_ref();
+        out_dir.is_none_or(|out| out.starts_with(stored) && out.is_dir())
+    });
     if let Some(settled) = settled.as_mut().filter(|_| is_shared) {
         **settled = Some((directives.clone(), build_key_opt.clone()));
     }
