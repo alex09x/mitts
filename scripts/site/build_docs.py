@@ -169,10 +169,10 @@ def build(binary, version):
 %(intro)s
 <section id="how-it-works"><h2>How it works: the global cache</h2>
 <p>This section describes the build and cache protocol as implemented. Where the implementation has a known gap, the gap is stated next to the rule it weakens.</p>
-%(how)s</section>
+<!--email_off-->%(how)s</section>
 <section id="commands"><h2>Commands</h2>
 <p>Use <code>mitts help build</code> or <code>mitts build --help</code> for details. <code>mitts --list</code> includes installed external subcommands. Select a toolchain with <code>+TOOLCHAIN</code>, change directories with <code>-C DIR</code> and override configuration with <code>--config</code>. See <a href="https://github.com/alex09x/mitts/blob/main/docs/cargo-commands.md">differences from Cargo</a> for flags that Mitts accepts only to report an unsupported option.</p>
-%(cmds)s</section>
+%(cmds)s</section><!--/email_off-->
 <section id="environment"><h2>Environment variables</h2>
 <p>Use these settings for the current process or export them for subsequent builds.</p>%(env)s</section>
 %(out)s%(conf)s%(ci)s
