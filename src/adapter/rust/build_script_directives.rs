@@ -164,15 +164,6 @@ impl BuildScriptDirectives {
     /// content hashes. Variables are read as the script sees them: `[env]` of the Cargo
     /// configs of `env_dir` (see `cargo_config::env_config_dir`), then the environment.
     pub fn is_fresh(&self, pkg_dir: &Path, env_dir: &Path) -> bool {
-        self.is_fresh_with_missing(pkg_dir, env_dir, false)
-    }
-
-    pub(crate) fn is_fresh_with_missing(
-        &self,
-        pkg_dir: &Path,
-        env_dir: &Path,
-        allow_missing: bool,
-    ) -> bool {
         if !self.script_inputs_fresh(pkg_dir, env_dir) {
             return false;
         }
@@ -203,14 +194,12 @@ impl BuildScriptDirectives {
                     pkg_dir.join(file_rel)
                 };
                 if expected_hash == "<missing>" {
-                    if !allow_missing || fpath.exists() {
-                        return false;
-                    }
+                    return false;
                 } else {
                     if !fpath.exists() {
                         return false;
                     }
-                    if let Ok(cur_hash) = Sha256::digest_path_recursive(&fpath) {
+                    if let Ok(cur_hash) = crate::core::watched::digest_path(&fpath) {
                         if cur_hash != *expected_hash {
                             return false;
                         }
@@ -243,7 +232,7 @@ impl BuildScriptDirectives {
             } else {
                 pkg_dir.join(key)
             };
-            Sha256::digest_file(&path).is_ok_and(|cur| cur == *expected)
+            crate::core::watched::digest_file(&path).is_ok_and(|cur| cur == *expected)
         })
     }
 

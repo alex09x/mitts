@@ -64,7 +64,7 @@ pub(crate) fn prepare_unit_build_script_keys(
     }) {
         let pkg_dir = unit.manifest_path.parent().unwrap_or(Path::new("."));
         let empty_refs = std::collections::HashSet::new();
-        if let Ok(purity) =
+        let assess = || {
             crate::adapter::rust::build_script_purity::assess_build_script_purity_with_dep_info(
                 pkg_dir,
                 Some(&ws_root),
@@ -74,9 +74,18 @@ pub(crate) fn prepare_unit_build_script_keys(
                 d,
                 Some(&empty_refs),
             )
-        {
-            build_purity_opt = Some(purity);
-        }
+            .ok()
+        };
+        // A result in the store does not change; a staging directory is the unit's own.
+        let in_store = d.out_dir.is_some() && staging_dir_holder.is_none();
+        build_purity_opt = match ctx.script_results.filter(|_| in_store) {
+            Some(results) => {
+                let hash = d.compute_compile_hash();
+                let of = format!("{out_dir_to_scan:?}\n{pkg_dir:?}\n{ws_root:?}\n{hash}");
+                results.purity(&of, assess)
+            }
+            None => assess(),
+        };
     }
 
     if let Some(d) = current_directives {
@@ -195,6 +204,7 @@ pub(crate) fn finalize_post_rustc_purity(
     )
 }
 
+/// Records what the script says to the units that depend on `unit`.
 pub(super) fn register_directives_in_ctx(
     unit: &PlannedCompilationUnit,
     directives: &BuildScriptDirectives,
@@ -206,7 +216,14 @@ pub(super) fn register_directives_in_ctx(
         all_meta.insert(unit.unit_id(), dep_vars.clone());
         all_meta.insert(unit.package_name.clone(), dep_vars);
     }
+}
 
+/// Records what the script watches for the next command's check that nothing has changed.
+pub(super) fn register_watched_in_ctx(
+    unit: &PlannedCompilationUnit,
+    directives: &BuildScriptDirectives,
+    ctx: &ExecutionContext,
+) {
     let pkg_dir = unit.manifest_path.parent().unwrap_or(Path::new("."));
     if let Some(env_map) = ctx.tracked_env_vars {
         let env_dir = crate::adapter::rust::cargo_config::env_config_dir(unit);

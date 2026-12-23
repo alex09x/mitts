@@ -243,6 +243,7 @@ fn test_m8_dag_cache_progress_and_non_native() {
         target_index: None,
         tracked_extra_files: None,
         tracked_env_vars: None,
+        script_results: None,
     };
 
     let unit = PlannedCompilationUnit {
