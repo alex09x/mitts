@@ -13,16 +13,56 @@
 //! the real Cargo further down PATH; a PATH holding only shims ends with an error instead of
 //! the shim starting itself forever.
 
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
+#[cfg(unix)]
 use std::ffi::OsString;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
+#[cfg(unix)]
+use std::process::Output;
 use tempfile::TempDir;
 
+/// On Windows the shim is a hard link to the old executable after an upgrade. `mitts shim` took
+/// it for a Cargo, and so did `--remove` (#420).
+#[cfg(windows)]
+#[test]
+fn the_shim_of_another_version_is_replaced_and_removed() {
+    let temp = TempDir::new().unwrap();
+    let new = env!("CARGO_BIN_EXE_mitts");
+    let old = temp.path().join("mitts.exe");
+    // What follows the program in the file does not matter to Windows.
+    let mut program = fs::read(new).unwrap();
+    program.extend_from_slice(b"another version");
+    fs::write(&old, &program).unwrap();
+    let dir = temp.path().join("shim");
+    let shim = |mitts: &std::path::Path, more: &[&str]| {
+        let mut command = Command::new(mitts);
+        let out = command
+            .args(["shim", "--dir"])
+            .arg(&dir)
+            .args(more)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{more:?}\n{text}");
+    };
+    let size = || fs::metadata(dir.join("cargo.exe")).unwrap().len();
+    shim(&old, &[]);
+    assert_eq!(size(), program.len() as u64);
+    shim(new.as_ref(), &[]);
+    assert_eq!(size(), fs::metadata(new).unwrap().len());
+    shim(&old, &[]);
+    shim(new.as_ref(), &["--remove"]);
+    assert!(!dir.join("cargo.exe").exists());
+}
+
 /// A stand-in for the real Cargo: records its arguments and prints them.
+#[cfg(unix)]
 fn fake_cargo(dir: &Path, log: &Path) {
     fs::create_dir_all(dir).unwrap();
     let script = dir.join("cargo");
@@ -39,6 +79,7 @@ fn fake_cargo(dir: &Path, log: &Path) {
 
 /// `dirs`, then a directory with only `rustc` (the toolchain's own `bin` holds a `cargo`),
 /// then the system directories.
+#[cfg(unix)]
 fn path_of(dirs: &[&Path], tools: &Path) -> OsString {
     if !tools.join("rustc").exists() {
         fs::create_dir_all(tools).unwrap();
@@ -55,6 +96,7 @@ fn path_of(dirs: &[&Path], tools: &Path) -> OsString {
     std::env::join_paths(all).unwrap()
 }
 
+#[cfg(unix)]
 fn run(program: &Path, args: &[&str], cwd: &Path, path: &OsString, env: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(program);
     cmd.args(args)
@@ -70,6 +112,7 @@ fn run(program: &Path, args: &[&str], cwd: &Path, path: &OsString, env: &[(&str,
     cmd.output().expect("run")
 }
 
+#[cfg(unix)]
 fn text(out: &Output) -> String {
     format!(
         "{}\n{}",
@@ -78,6 +121,7 @@ fn text(out: &Output) -> String {
     )
 }
 
+#[cfg(unix)]
 #[test]
 fn the_shim_builds_with_mitts_and_hands_version_queries_to_the_real_cargo() {
     let temp = TempDir::new().unwrap();
@@ -172,6 +216,7 @@ fn the_shim_builds_with_mitts_and_hands_version_queries_to_the_real_cargo() {
     assert!(!shim.exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn the_shim_does_not_replace_a_file_that_is_not_mitts() {
     let temp = TempDir::new().unwrap();

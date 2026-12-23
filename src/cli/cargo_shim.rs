@@ -25,6 +25,10 @@ use std::path::{Path, PathBuf};
 /// Environment variable that turns the shim off (`off`, `0`, `false`): all to real Cargo.
 pub const SHIM_VAR: &str = "MITTS_CARGO_SHIM";
 
+/// Said by a shim without a Cargo behind it. Every Mitts since 0.5.33 has this text in it, and so
+/// has the next one: [`is_windows_mitts`] knows an old shim by it.
+const NO_OTHER_CARGO: &str = "Mitts is running as `cargo` and found no other `cargo` on PATH";
+
 /// Whether `argv0` names `cargo` (`cargo`, `/x/cargo`, `cargo.exe`, `CARGO.EXE`).
 pub fn named_cargo(argv0: &OsStr) -> bool {
     let Some(stem) = Path::new(argv0).file_stem().and_then(|s| s.to_str()) else {
@@ -74,6 +78,20 @@ fn is_self(candidate: &Path, own: &Path) -> bool {
         )
 }
 
+/// Whether `shim` is Mitts: this one or another version. On Windows the shim is a hard link or a
+/// copy, so after an upgrade it is still the old executable, and only what is in it tells it from
+/// a Cargo.
+fn is_mitts(shim: &Path, exe: &Path) -> bool {
+    let is_old = || std::fs::read(shim).is_ok_and(|program| is_windows_mitts(&program));
+    is_self(shim, exe) || (cfg!(windows) && is_old())
+}
+
+/// Whether `program` is an executable of Windows that says what only Mitts says. The name of
+/// [`SHIM_VAR`] would not do: somebody's own `cargo.exe` may set it.
+fn is_windows_mitts(program: &[u8]) -> bool {
+    program.starts_with(b"MZ") && memchr::memmem::find(program, NO_OTHER_CARGO.as_bytes()).is_some()
+}
+
 /// Started as `cargo` with a command for the real Cargo: runs it and returns its exit
 /// code. `None` when Mitts handles the command itself.
 pub fn run_if_for_real_cargo(argv: &[OsString]) -> Option<i32> {
@@ -89,7 +107,7 @@ pub fn run_if_for_real_cargo(argv: &[OsString]) -> Option<i32> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let Some(cargo) = real_cargo(&path, &own) else {
         eprintln!(
-            "error: Mitts is running as `cargo` and found no other `cargo` on PATH for `{}`",
+            "error: {NO_OTHER_CARGO} for `{}`",
             argv[1..]
                 .iter()
                 .map(|a| a.to_string_lossy())
@@ -168,12 +186,12 @@ pub fn default_dir() -> Result<PathBuf> {
 
 /// Creates `dir/cargo` as Mitts: a symbolic link to `exe` on unix, so an upgraded Mitts
 /// is used at once; on Windows a hard link, or a copy across volumes (run `mitts shim`
-/// again after upgrading).
+/// again after upgrading, which replaces the one of the old version).
 pub fn install(dir: &Path, exe: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let shim = dir.join(format!("cargo{}", std::env::consts::EXE_SUFFIX));
     if let Ok(meta) = std::fs::symlink_metadata(&shim) {
-        if !meta.file_type().is_symlink() && !is_self(&shim, exe) {
+        if !meta.file_type().is_symlink() && !is_mitts(&shim, exe) {
             bail!(
                 "{} exists and is not Mitts; remove it or choose another --dir",
                 shim.display()
@@ -197,7 +215,7 @@ pub fn remove(dir: &Path, exe: &Path) -> Result<bool> {
     let Ok(meta) = std::fs::symlink_metadata(&shim) else {
         return Ok(false);
     };
-    if !meta.file_type().is_symlink() && !is_self(&shim, exe) {
+    if !meta.file_type().is_symlink() && !is_mitts(&shim, exe) {
         bail!("{} is not Mitts; left in place", shim.display());
     }
     std::fs::remove_file(&shim).with_context(|| format!("removing {}", shim.display()))?;
@@ -230,5 +248,36 @@ mod tests {
         assert!(!for_real_cargo(&args(&["build", "--release"]), None));
         assert!(!for_real_cargo(&args(&["build"]), Some("on")));
         assert!(for_real_cargo(&args(&["build"]), Some("off")));
+    }
+
+    #[test]
+    fn a_mitts_of_another_version_is_told_from_a_cargo() {
+        let old =
+            "MZ old error: Mitts is running as `cargo` and found no other `cargo` on PATH for `";
+        assert!(is_windows_mitts(old.as_bytes()));
+        for other in [
+            "MZ rustup",
+            "MZ a launcher that sets MITTS_CARGO_SHIM=off",
+            &old[3..],
+        ] {
+            assert!(!is_windows_mitts(other.as_bytes()), "{other}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("mitts-new");
+        std::fs::write(&exe, "MZ new").unwrap();
+        let shims = dir.path().join("shims");
+        std::fs::create_dir(&shims).unwrap();
+        let shim = shims.join(format!("cargo{}", std::env::consts::EXE_SUFFIX));
+        for (text, is_ours) in [(old, cfg!(windows)), ("MZ a real Cargo", false)] {
+            for change in [
+                |dir: &Path, exe: &Path| remove(dir, exe).is_ok(),
+                |dir: &Path, exe: &Path| install(dir, exe).is_ok(),
+            ] {
+                let _ = std::fs::remove_file(&shim);
+                std::fs::write(&shim, text).unwrap();
+                assert_eq!(change(&shims, &exe), is_ours, "{text}");
+            }
+        }
     }
 }
