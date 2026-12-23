@@ -58,6 +58,7 @@ fn workspace(root: &Path) {
          [build-dependencies]\ntool = { path = \"../tool\" }\n\n\
          [target.'cfg(any(windows,target_os=\"wasi\",))'.dependencies]\nelsewhere = { path = \"../outside/elsewhere\" }\n\n\
          [target.'cfg(not(unix))'.build-dependencies]\nelsewhere = { path = \"../outside/elsewhere\" }\n\n\
+         [target.'cfg(unix)'.build-dependencies]\non-unix = { path = \"../outside/on-unix\" }\n\n\
          [target.x86_64-pc-windows-msvc.dependencies]\nelse-where = { path = \"../outside/else-where\" }\n",
         &[
             "src/lib.rs",
@@ -89,6 +90,7 @@ fn workspace(root: &Path) {
         &["src/lib.rs"],
     );
     package(root, "outside/elsewhere", "", &["src/lib.rs"]);
+    package(root, "outside/on-unix", "", &["src/lib.rs"]);
     package(
         root,
         "outside/else-where",

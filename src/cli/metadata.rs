@@ -12,6 +12,7 @@ use super::metadata_inherit::Patches;
 use crate::adapter::rust::cargo_json::package_id;
 use crate::adapter::rust::manifest::CargoToml;
 use crate::adapter::rust::registry_config::RegistryConfig;
+use crate::adapter::rust::target_filter::MetadataGraph;
 use crate::adapter::rust::{RustAdapter, RustBuildOptions};
 use crate::cli::MetadataArgs;
 use anstream::{eprintln, println};
@@ -77,6 +78,7 @@ fn metadata_json(args: &MetadataArgs) -> Result<Value> {
         opt.extra_args.push("--workspace".to_string());
     }
     let every_platform = args.filter_platform.is_none();
+    let _filtered = (!every_platform).then(MetadataGraph::of_the_target);
     metadata_for(&opt, &workspace, args.package.clone(), every_platform)
 }
 
@@ -95,8 +97,7 @@ pub(crate) fn metadata_for(
     opt.inspect_only = true;
     let opt = &opt;
     // Without a platform filter the graph has what any platform needs.
-    let every_platform =
-        all_platforms.then(crate::adapter::rust::target_filter::EveryPlatform::begin);
+    let every_platform = all_platforms.then(MetadataGraph::of_every_platform);
     let mut plan = RustAdapter::explain_plan(opt)?;
     drop(every_platform);
     // Under `-Z build-std` the plan also builds the standard library from `rust-src`. Cargo
