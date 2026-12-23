@@ -30,8 +30,7 @@ fn find_configs_in_dir(dir: &Path) -> Vec<PathBuf> {
 /// Discovers all applicable Cargo configuration files from global locations
 /// and the filesystem root down to `start_dir`, ordered from lowest to highest precedence.
 pub fn discover_cargo_config_files(start_dir: &Path) -> Vec<PathBuf> {
-    let find = || discover_cargo_config_files_impl(start_dir, false);
-    super::manifest_snapshot::config_files(start_dir, find)
+    discover_cargo_config_files_impl(start_dir, false)
 }
 
 /// Discovers all existing Cargo configuration files for input tracking and cache invalidation,
