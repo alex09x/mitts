@@ -21,6 +21,8 @@ use std::process::{Command, Output};
 use tempfile::TempDir;
 
 const TARGET: &str = "wasm32-unknown-unknown";
+/// Its libraries and programs are components, not modules.
+const COMPONENTS: &str = "wasm32-wasip2";
 
 fn write(path: impl AsRef<Path>, contents: &str) {
     let path = path.as_ref();
@@ -30,18 +32,20 @@ fn write(path: impl AsRef<Path>, contents: &str) {
 
 /// Whether the toolchain has the target's standard library. CI installs it; elsewhere the
 /// test says it is skipped instead of failing on a missing component.
-fn target_installed() -> bool {
+fn target_installed(target: &str) -> bool {
     let sysroot = Command::new("rustc")
         .args(["--print", "sysroot"])
         .output()
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
-    Path::new(&sysroot)
-        .join("lib/rustlib")
-        .join(TARGET)
-        .join("lib")
-        .is_dir()
+    let libraries = Path::new(&sysroot).join("lib/rustlib").join(target);
+    let installed = libraries.join("lib").is_dir();
+    if !installed {
+        assert!(std::env::var_os("CI").is_none(), "CI must install {target}");
+        eprintln!("skipped: rustup target add {target}");
+    }
+    installed
 }
 
 fn project(root: &Path) {
@@ -127,12 +131,78 @@ fn crate_lines<'a>(log: &'a str, name: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// The files the records of a build for `target` name for each crate, and how many crates were
+/// compiled.
+fn files_in_records(root: &Path, target: &str) -> (Vec<(String, Vec<String>)>, usize) {
+    let args = ["build", "--target", target, "--message-format=json"];
+    let output = mitts(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let mut found = Vec::new();
+    let mut compiled = 0;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let record: serde_json::Value = serde_json::from_str(line).expect(line);
+        if record["reason"] == "compiler-artifact" {
+            let files = record["filenames"].as_array().unwrap().iter();
+            let files = files.map(|file| file.as_str().unwrap().to_string());
+            let name = record["target"]["name"].as_str().unwrap();
+            found.push((name.to_string(), files.collect()));
+            compiled += usize::from(record["fresh"] == false);
+        }
+    }
+    found.sort();
+    (found, compiled)
+}
+
+/// A module taken from the store was left out of its record, and that of a dependency was named
+/// though it is not in the target directory. The dependency's module also was in the key of what
+/// uses the crate only while it was compiled, so the next build compiled that again.
+#[test]
+fn records_name_the_modules_that_are_there() {
+    for target in [TARGET, COMPONENTS] {
+        if !target_installed(target) {
+            continue;
+        }
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let library = |dir: &str, name: &str, rest: &str| {
+            let package = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+            write(root.join(dir).join("Cargo.toml"), &(package + rest));
+            write(root.join(dir).join("src/lib.rs"), "pub fn f() {}\n");
+        };
+        library(
+            "",
+            "app",
+            "[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\ndep = { path = \"dep\" }\n",
+        );
+        library("dep", "dep", "[lib]\ncrate-type = [\"rlib\", \"cdylib\"]\n");
+        let (files, compiled) = files_in_records(root, target);
+        assert_eq!(compiled, 2, "{target}");
+        let module = root.join("target").join(target).join("debug/app.wasm");
+        let module = module.canonicalize().unwrap();
+        for (name, files) in &files {
+            assert!(!files.is_empty(), "{target}: {name}");
+            assert!(files.iter().all(|f| Path::new(f).is_file()), "{files:?}");
+        }
+        let app = Path::new(&files[0].1[0]);
+        assert_eq!(app.canonicalize().unwrap(), module, "{target}");
+        let again = files_in_records(root, target);
+        assert_eq!(again, (files.clone(), 0), "{target}: again");
+        fs::remove_file(&module).unwrap();
+        let restored = files_in_records(root, target);
+        assert_eq!(restored, (files, 0), "{target}: from the store");
+    }
+}
+
 #[test]
 fn wasm_cdylib_is_required_on_compile_and_restore() {
-    if !target_installed() {
-        assert!(std::env::var_os("CI").is_none(), "CI must install {TARGET}");
-        return;
+    for target in [TARGET, COMPONENTS] {
+        if target_installed(target) {
+            cdylib_is_required_on_compile_and_restore(target);
+        }
     }
+}
+
+fn cdylib_is_required_on_compile_and_restore(target: &str) {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
     write(
@@ -152,21 +222,21 @@ fn wasm_cdylib_is_required_on_compile_and_restore() {
                 "build",
                 "--release",
                 "--target",
-                TARGET,
+                target,
                 "--target-dir",
                 dir,
                 "-v",
             ],
         )
     };
-    let module = |dir: &str| root.join(dir).join(TARGET).join("release/wasm_probe.wasm");
+    let module = |dir: &str| root.join(dir).join(target).join("release/wasm_probe.wasm");
     let check = |dir: &str| {
         let output = build(dir);
         let log = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(output.status.success(), "{log}");
         let bytes = fs::read(module(dir))
             .unwrap_or_else(|e| panic!("{}: {e}\n{log}", module(dir).display()));
-        assert!(bytes.starts_with(b"\0asm\x01\0\0\0"));
+        assert!(bytes.starts_with(b"\0asm"));
         (bytes, log)
     };
     let (initial, _) = check("cold");
@@ -193,12 +263,12 @@ fn wasm_cdylib_is_required_on_compile_and_restore() {
     );
     let metadata = mitts(
         root,
-        &["check", "--target", TARGET, "--target-dir", "mixed"],
+        &["check", "--target", target, "--target-dir", "mixed"],
     );
     assert!(metadata.status.success(), "{metadata:?}");
     assert!(!root
         .join("mixed")
-        .join(TARGET)
+        .join(target)
         .join("debug/wasm_probe.wasm")
         .exists());
     let (mixed, _) = check("mixed");
@@ -213,12 +283,7 @@ fn wasm_cdylib_is_required_on_compile_and_restore() {
 
 #[test]
 fn a_foreign_target_builds_with_host_tools_and_target_dependencies() {
-    if !target_installed() {
-        assert!(
-            std::env::var_os("CI").is_none(),
-            "CI must install the {TARGET} standard library"
-        );
-        eprintln!("skipped: rustup target add {TARGET}");
+    if !target_installed(TARGET) {
         return;
     }
     let temp = TempDir::new().unwrap();

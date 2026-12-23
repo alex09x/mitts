@@ -41,8 +41,10 @@ pub fn single_flight_key(unit: &PlannedCompilationUnit, action_key: &str) -> Str
     else {
         return versioned_action_lock_key(action_key);
     };
+    // Each test executable asks for all of `tests/`: a file is read once.
+    let digest = crate::core::watched::digest_file;
     let mut files = Vec::new();
-    if super::unit_inputs::scan_dir_inputs(dir, pkg_dir, &mut files).is_err() {
+    if super::unit_inputs::scan_dir_inputs_with(dir, pkg_dir, &mut files, digest).is_err() {
         return versioned_action_lock_key(action_key);
     }
     files.sort();

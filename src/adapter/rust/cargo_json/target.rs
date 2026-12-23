@@ -109,7 +109,8 @@ fn describe(manifest: &CargoToml, kind: Kind, name: &str, src: &Path, edition: &
         },
         "crate_types": crate_types,
         "name": name,
-        "src_path": src,
+        // As Cargo: without `.` and `..`, and with the separators of the platform.
+        "src_path": crate::adapter::rust::planner_paths::normalize_lexically(src),
         "edition": edition,
         "doc": declared.doc.unwrap_or(doc),
         "doctest": doctested && declared.doctest.unwrap_or(true),

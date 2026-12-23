@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use crate::adapter::rust::dag_unit_build_script::results::ScriptResults;
 use crate::adapter::rust::types::RustBuildOptions;
 use crate::core::action::{Action, ToolchainInfo};
 use crate::core::action_cache::ActionCache;
@@ -47,6 +48,7 @@ pub struct ExecutionContext<'a> {
     pub target_index: Option<&'a Arc<Mutex<crate::core::TargetArtifactIndex>>>,
     pub tracked_extra_files: Option<&'a TrackedExtraFilesMap>,
     pub tracked_env_vars: Option<&'a TrackedEnvVarsMap>,
+    pub script_results: Option<&'a ScriptResults>,
 }
 
 impl<'a> ExecutionContext<'a> {
@@ -84,6 +86,7 @@ impl<'a> ExecutionContext<'a> {
             target_index: self.target_index,
             tracked_extra_files: self.tracked_extra_files,
             tracked_env_vars: self.tracked_env_vars,
+            script_results: self.script_results,
         }
     }
 }

@@ -195,9 +195,7 @@ impl<'a> Rustdoc<'a> {
             add(&["-L", &format!("dependency={}", dir.display())]);
         }
         for (name, path) in externs {
-            if *name != crate_name || unit.kind == "bin" {
-                add(&["--extern", &format!("{name}={}", path.display())]);
-            }
+            add(&["--extern", &format!("{name}={}", path.display())]);
         }
         if unit.kind == "proc-macro" {
             // In the prelude of a proc-macro crate since 2018, as rustc gets it.

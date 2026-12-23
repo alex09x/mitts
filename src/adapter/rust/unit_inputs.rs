@@ -60,6 +60,16 @@ pub fn scan_dir_inputs(
     pkg_dir: &Path,
     inputs: &mut Vec<(String, String)>,
 ) -> Result<()> {
+    scan_dir_inputs_with(dir, pkg_dir, inputs, Sha256::digest_file)
+}
+
+/// [`scan_dir_inputs`] with the digests `digest` gives.
+pub(super) fn scan_dir_inputs_with(
+    dir: &Path,
+    pkg_dir: &Path,
+    inputs: &mut Vec<(String, String)>,
+    digest: impl Fn(&Path) -> Result<String>,
+) -> Result<()> {
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current_dir) = stack.pop() {
         let entries = fs::read_dir(&current_dir)
@@ -80,7 +90,7 @@ pub fn scan_dir_inputs(
                 if is_ignored_file_name(&name_str) {
                     continue;
                 }
-                let hash = Sha256::digest_file(&path)
+                let hash = digest(&path)
                     .with_context(|| format!("Failed to hash package file {:?}", path))?;
                 let rel = super::inputs::portable_label(
                     path.strip_prefix(pkg_dir)

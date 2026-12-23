@@ -75,6 +75,31 @@ fn the_arguments_go_to_the_selected_target_alone() {
     assert!(text.contains("the library got the arguments"), "{text}");
 }
 
+/// An example, integration test or benchmark links the library, which gets no arguments.
+#[test]
+fn every_kind_of_target_can_be_the_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    package(root);
+    for file in ["examples/show.rs", "tests/it.rs", "benches/speed.rs"] {
+        let file = root.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let text =
+            "#[cfg(not(special))]\ncompile_error!(\"no arguments\");\nfn main() { demo::f() }\n";
+        fs::write(file, text).unwrap();
+    }
+    for target in [
+        &["--example", "show"][..],
+        &["--examples"],
+        &["--test", "it"],
+        &["--bench", "speed"],
+    ] {
+        let args = [target, &["--", "--cfg", "special"]].concat();
+        let (output, text) = rustc(root, &args);
+        assert!(output.status.success(), "{target:?}\n{text}");
+    }
+}
+
 #[test]
 fn arguments_for_several_targets_are_refused() {
     let temp = tempfile::tempdir().unwrap();
@@ -91,6 +116,37 @@ fn arguments_for_several_targets_are_refused() {
             text.contains("can only be passed to one target"),
             "{args:?}\n{text}"
         );
+    }
+}
+
+/// `cargo asm` reads the file from the `deps` directory.
+#[test]
+fn what_is_emitted_besides_the_library_stays_in_deps() {
+    let temp = tempfile::tempdir().unwrap();
+    package(temp.path());
+    let deps = temp.path().join("target/release/deps");
+    let assembly = || -> Vec<std::path::PathBuf> {
+        let files = fs::read_dir(&deps).into_iter().flatten().flatten();
+        let files = files.map(|entry| entry.path());
+        files
+            .filter(|p| p.extension().is_some_and(|e| e == "s"))
+            .collect()
+    };
+    for _ in 0..2 {
+        let args = [
+            "--lib",
+            "--release",
+            "--",
+            "--emit",
+            "asm",
+            "-Ccodegen-units=1",
+        ];
+        let (output, text) = rustc(temp.path(), &args);
+        assert!(output.status.success(), "{text}");
+        let found = assembly();
+        assert_eq!(found.len(), 1, "{text}");
+        // The second run finds it gone and takes it from the store.
+        fs::remove_file(&found[0]).unwrap();
     }
 }
 

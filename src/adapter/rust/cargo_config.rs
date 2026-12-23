@@ -257,6 +257,10 @@ pub fn resolve_config_start_dir_with_opt(
     if let Some(explicit) = explicit_start_dir {
         return explicit.to_path_buf();
     }
+    super::manifest_snapshot::config_start(base_dir, || find_config_start_dir(base_dir))
+}
+
+fn find_config_start_dir(base_dir: &Path) -> PathBuf {
     if let Ok(cwd) = std::env::current_dir() {
         // Compare real paths: on macOS the working directory comes back as
         // `/private/var/…` while the project may be named `/var/…`.

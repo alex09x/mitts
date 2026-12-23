@@ -265,8 +265,11 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
     };
     // Dependents key on the bytes they compile against, not on the result key alone.
     if let Some(rk_map) = ctx.resolved_keys {
+        // Nothing compiles against a WebAssembly module, and a restore binds without it.
+        let module = wasm::required(unit, ctx);
         let hashes: Vec<_> = cached_outputs
             .iter()
+            .filter(|o| module.as_ref() != Some(&o.relative_path))
             .map(|o| (o, super::remote::bound_hash(ctx, unit, o)))
             .collect();
         let bound = bind_interface_digest(

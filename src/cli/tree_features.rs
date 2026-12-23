@@ -158,8 +158,8 @@ pub fn graph(doc: &Value) -> Graph {
         graph: Graph {
             packages: base.packages.clone(),
             edges: BTreeMap::new(),
-            root: base.root.clone(),
             members: base.members.clone(),
+            default_members: base.default_members.clone(),
             labels: BTreeMap::new(),
         },
         deps,

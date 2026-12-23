@@ -107,36 +107,20 @@ pub fn discover_test_binaries(
         .unwrap_or_else(|| PathBuf::from("Cargo.toml"));
     let mut manifest_test_target_count = 0;
 
-    let root_toml = crate::adapter::rust::manifest::CargoToml::from_file(&root_manifest)
-        .with_context(|| format!("failed to read root manifest {}", root_manifest.display()))?;
-    let members = root_toml
-        .discover_workspace_members(root_dir)
-        .with_context(|| {
+    let members =
+        crate::adapter::rust::workspace_members::members(&root_manifest).with_context(|| {
             format!(
                 "failed to discover workspace members for {}",
                 root_dir.display()
             )
         })?;
-    for (pkg_name, pkg_dir) in members {
-        if opt.exclude.iter().any(|ex| ex == &pkg_name) {
+    for member in members {
+        if !crate::adapter::rust::test_selection::may_be_tested(opt, &member.name) {
             continue;
         }
-        if opt.selected_package_names().next().is_some()
-            && !opt.selected_package_names().any(|name| name == pkg_name)
-        {
-            continue;
-        }
-        let member_manifest = pkg_dir.join("Cargo.toml");
-        let toml = crate::adapter::rust::manifest::CargoToml::from_file(&member_manifest)
-            .with_context(|| {
-                format!(
-                    "failed to read workspace member manifest {}",
-                    member_manifest.display()
-                )
-            })?;
-        let mut test_targets = toml.discover_test_targets(&pkg_dir);
+        let mut test_targets = member.manifest.discover_test_targets(&member.dir);
         if opt.selects_benches() {
-            test_targets.extend(toml.discover_bench_targets(&pkg_dir));
+            test_targets.extend(member.manifest.discover_bench_targets(&member.dir));
         }
         crate::adapter::rust::test_selection::select_test_targets(&mut test_targets, opt);
         manifest_test_target_count += test_targets.len();

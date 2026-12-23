@@ -218,9 +218,6 @@ fn key(stem: &str) -> &str {
 /// (`app.<codegen unit>.<session>.rcgu.o` on macOS, `.rcgu.dwo` with split DWARF) are told
 /// apart by the compile they come from, whose name is their last part: a program's carry no
 /// key, and a library's (`app-<key>.<codegen unit>...`) one that an edit does not change.
-///
-/// Before 0.6.9 the unit tests of a program were the crate `app_bin_test`, without a key in
-/// the names of their files, which are old versions of the present `app-bintest-<key>...`.
 fn version_of(name: &str) -> Option<(String, String)> {
     let stem = versioned_stem(name);
     let compile = name
@@ -232,17 +229,9 @@ fn version_of(name: &str) -> Option<(String, String)> {
             format!("{}-.rcgu", head(stem)),
             format!("{}.{session}", key(stem)),
         )),
-        (Some((krate, session)), None) => Some((
-            match krate.strip_suffix("_bin_test") {
-                Some(program) => format!("{program}-bintest-.rcgu"),
-                None => format!("{krate}.rcgu"),
-            },
-            session.to_string(),
-        )),
+        (Some((krate, session)), None) => Some((format!("{krate}.rcgu"), session.to_string())),
         (None, Some(stem)) => Some((head(stem).to_string(), key(stem).to_string())),
-        (None, None) => name
-            .strip_suffix("_bin_test.pdb")
-            .map(|program| (format!("{program}-bintest"), String::new())),
+        (None, None) => None,
     }
 }
 

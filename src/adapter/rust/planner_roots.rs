@@ -15,14 +15,6 @@ use super::types::RustBuildOptions;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// Whether the member at `dir` matches one `workspace.default-members` entry, globs included.
-pub(super) fn is_default_member_dir(pattern: &str, project_dir: &Path, dir: &Path) -> bool {
-    let clean = pattern.trim_start_matches("./").trim_end_matches('/');
-    let clean = if clean.is_empty() { "." } else { clean };
-    dir.strip_prefix(project_dir)
-        .is_ok_and(|rel| super::workspace_glob::member_matches(clean, rel))
-}
-
 pub(super) fn selected_roots(
     root: &CargoToml,
     members: &HashMap<String, (PathBuf, CargoToml)>,
@@ -34,29 +26,18 @@ pub(super) fn selected_roots(
         .iter()
         .any(|arg| arg == "--workspace" || arg == "--all");
     let virtual_workspace = root.workspace.is_some() && root.package.is_none();
-    let defaults = root
-        .workspace
-        .as_ref()
-        .map(|w| &w.default_members)
-        .filter(|items| !items.is_empty());
-    let is_default_member = |name: &str| {
-        defaults.map_or_else(
-            || members.contains_key(name),
-            |items| {
-                // `default-members` takes the same globs as `members` (ratatui lists
-                // `examples/apps/*`).
-                items.iter().any(|pattern| {
-                    members
-                        .get(name)
-                        .is_some_and(|(dir, _)| is_default_member_dir(pattern, project_dir, dir))
-                })
-            },
-        )
-    };
-    if let Some(items) = defaults {
-        if !members.keys().any(|name| is_default_member(name)) {
-            anyhow::bail!("No workspace members matched default-members: {:?}", items);
+    let defaults = super::workspace_members::default_dirs(root, project_dir)?;
+    let is_default_member = |name: &str| match (&defaults, members.get(name)) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(entries), Some((dir, _))) => {
+            let dir = super::planner_paths::normalize_lexically(dir);
+            entries.iter().any(|dirs| dirs.contains(&dir))
         }
+    };
+    if defaults.is_some() && !members.keys().any(|name| is_default_member(name)) {
+        let listed = root.workspace.as_ref().map(|w| &w.default_members);
+        anyhow::bail!("No workspace members matched default-members: {listed:?}");
     }
     let requested: HashSet<&str> = opt.selected_package_names().collect();
     let mut names: HashSet<String> = members.keys().cloned().collect();
@@ -71,12 +52,14 @@ pub(super) fn selected_roots(
         if !requested.is_empty() {
             return requested.contains(name.as_str());
         }
+        // `default-members` may leave the root package out.
         (has_all && members.contains_key(name))
             || ((virtual_workspace || defaults.is_some()) && is_default_member(name))
-            || root
-                .package
-                .as_ref()
-                .is_some_and(|package| package.name == *name)
+            || (defaults.is_none()
+                && root
+                    .package
+                    .as_ref()
+                    .is_some_and(|package| package.name == *name))
     });
     Ok((names, has_all))
 }
@@ -141,10 +124,16 @@ pub fn prune_plan_root_units(
                     b == &u.target_name || b.replace('-', "_") == u.target_name.replace('-', "_")
                 })
             };
-        let lib_matches = selecting_examples
-            || (!only_tests_sel
-                && !lib_tests_only
-                && (is_test_mode || opt.lib_only || (opt.bin_targets.is_empty() && !opt.all_bins)));
+        let lib_matches = if opt.for_one_target && selecting_examples {
+            opt.lib_only
+        } else {
+            selecting_examples
+                || (!only_tests_sel
+                    && !lib_tests_only
+                    && (is_test_mode
+                        || opt.lib_only
+                        || (opt.bin_targets.is_empty() && !opt.all_bins)))
+        };
         let example_matches = u.kind == "example"
             && ((selecting_examples
                 && (opt.all_examples

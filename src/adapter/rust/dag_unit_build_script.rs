@@ -10,6 +10,7 @@
 
 pub mod compile;
 pub mod keys;
+pub mod results;
 pub mod script_inputs;
 
 pub(crate) use keys::prepare_unit_build_script_keys;
@@ -19,7 +20,9 @@ use super::build_script_directives::BuildScriptDirectives;
 use super::dag_cache::ExecutionContext;
 use super::types::PlannedCompilationUnit;
 use super::unit_output::UnitFailure;
-use crate::adapter::rust::dag_unit_build_script::keys::register_directives_in_ctx;
+use crate::adapter::rust::dag_unit_build_script::keys::{
+    register_directives_in_ctx, register_watched_in_ctx,
+};
 use anyhow::{bail, Result};
 use std::collections::HashMap;
 use std::fs;
@@ -107,10 +110,9 @@ pub(crate) fn run_build_script_if_needed<'a>(
         &config_dir,
     )? {
         register_directives_in_ctx(unit, &directives, ctx);
+        register_watched_in_ctx(unit, &directives, ctx);
         return Ok((Some(directives), None, None, None));
     }
-    // Where the script's `[env]` comes from, for the freshness checks below.
-    let env_dir = super::cargo_config::env_config_dir(unit);
 
     let extern_crates = super::dag_unit_externs::build_script_externs(
         unit,
@@ -133,10 +135,19 @@ pub(crate) fn run_build_script_if_needed<'a>(
         }
     }
 
-    // 1. Check CAS execution cache BEFORE allocating any staging directory or jobserver token
-    let (cached_directives, build_key_opt) = if ctx.opt.no_cache {
-        (None, None)
-    } else {
+    // What the result depends on that is not the same for the whole build.
+    let request = {
+        let mut env: Vec<_> = build_dep_env.iter().collect();
+        env.sort();
+        let (package, manifest) = (&unit.package_id, &unit.manifest_path);
+        let (for_host, features) = (unit.for_host, &unit.features);
+        format!("{package}\n{manifest:?}\n{for_host}\n{features:?}\n{extern_crates:?}\n{env:?}")
+    };
+    // Held until the result is settled: the package's other units wait for it here.
+    let slot = ctx.script_results.map(|results| results.slot(&request));
+    let mut settled = slot.as_ref().map(|slot| slot.hold());
+    let is_first = settled.as_ref().is_none_or(|settled| settled.is_none());
+    let restore = || {
         super::build_script::try_restore_build_script_with_key(
             unit,
             ctx.opt.release,
@@ -145,7 +156,15 @@ pub(crate) fn run_build_script_if_needed<'a>(
             Some(&artifacts_dir),
             &extern_crates,
             Some(&build_dep_env),
-        )?
+        )
+    };
+
+    // 1. Check CAS execution cache BEFORE allocating any staging directory or jobserver token
+    let is_there = |d: &BuildScriptDirectives| d.out_dir.as_ref().is_none_or(|out| out.is_dir());
+    let (cached_directives, build_key_opt) = match settled.as_deref() {
+        Some(Some((d, key))) if is_there(d) => (Some(d.clone()), key.clone()),
+        _ if ctx.opt.no_cache => (None, None),
+        _ => restore()?,
     };
     // A cached script that writes into a writable OUT_DIR (`scratch`) is restored only where
     // its writes are present; elsewhere (another project, after `clean`) it runs again.
@@ -178,45 +197,9 @@ pub(crate) fn run_build_script_if_needed<'a>(
             )?),
             None => None,
         };
-        let session_key = build_key_opt
-            .as_ref()
-            .map(|key| format!("__build_script_session__:{key}"));
-        let pkg_dir = unit
-            .manifest_path
-            .parent()
-            .unwrap_or(std::path::Path::new("."));
-        let session_result = session_key
-            .as_ref()
-            .and_then(|key| {
-                ctx.resolved_keys.and_then(|keys| {
-                    keys.lock()
-                        .unwrap()
-                        .get(key)
-                        .and_then(|value| toml::from_str::<BuildScriptDirectives>(value).ok())
-                })
-            })
-            .filter(|directives| {
-                directives.is_fresh_with_missing(pkg_dir, &env_dir, true)
-                    && directives
-                        .out_dir
-                        .as_ref()
-                        .is_some_and(|out| out.starts_with(ctx.cas.root()) && out.is_dir())
-            });
-        let rechecked = if session_result.is_some() {
-            session_result
-        } else if build_key_opt.is_some() {
-            super::build_script::try_restore_build_script_with_key(
-                unit,
-                ctx.opt.release,
-                &unit.features,
-                ctx.opt.target_triple.as_deref(),
-                Some(&artifacts_dir),
-                &extern_crates,
-                Some(&build_dep_env),
-            )?
-            .0
-        } else {
-            None
+        let rechecked = match build_key_opt {
+            Some(_) => restore()?.0,
+            None => None,
         };
         // A result published while we waited (another worktree of the swarm ran the
         // script) is used like a first-try hit: the clippy pass over build.rs below still
@@ -295,23 +278,20 @@ pub(crate) fn run_build_script_if_needed<'a>(
                     marked_now,
                 )?;
             }
-            if d.rerun_if_changed_hashes
-                .values()
-                .any(|hash| hash == "<missing>")
-                && d.out_dir
-                    .as_ref()
-                    .is_some_and(|out| out.starts_with(ctx.cas.root()) && out.is_dir())
-                && d.is_fresh_with_missing(pkg_dir, &env_dir, true)
-            {
-                if let (Some(keys), Some(key), Ok(value)) =
-                    (ctx.resolved_keys, session_key.as_ref(), toml::to_string(&d))
-                {
-                    keys.lock().unwrap().insert(key.clone(), value);
-                }
-            }
             (d, Some(staging_dir), Some(job_reservation))
         }
     };
+    // Also when the script watches a file that is not there: it has run in this build. What an
+    // uncached build made, or one that could not store it, is in the staging directory of this
+    // unit alone, which goes with the unit.
+    let is_shared = script_cache_dir.as_ref().is_some_and(|(stored, _)| {
+        let out_dir = directives.out_dir.as_ref();
+        out_dir.is_none_or(|out| out.starts_with(stored) && out.is_dir())
+    });
+    if let Some(settled) = settled.as_mut().filter(|_| is_shared) {
+        **settled = Some((directives.clone(), build_key_opt.clone()));
+    }
+    drop(settled);
 
     if ctx.opt.mode == super::types::BuildMode::Clippy && unit.is_primary {
         let already_linted = ctx.resolved_keys.is_some_and(|rk| {
@@ -389,6 +369,9 @@ pub(crate) fn run_build_script_if_needed<'a>(
 
     show_warnings(ctx, unit, &directives.warnings);
     register_directives_in_ctx(unit, &directives, ctx);
+    if is_first {
+        register_watched_in_ctx(unit, &directives, ctx);
+    }
 
     Ok((Some(directives), staging_dir_opt, retained_job, stage_guard))
 }

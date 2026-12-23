@@ -134,7 +134,8 @@ pub(super) fn package_json(entry: &PackageEntry, registries: &RegistryConfig) ->
         "categories": list("categories"),
         "keywords": list("keywords"),
         "documentation": field("documentation"),
-        "license_file": field("license-file"),
+        // An inherited one leads from the package to the workspace's file.
+        "license_file": package.and_then(|p| p.license_file.clone()),
         "default_run": field("default-run"),
         "rust_version": package.and_then(|p| p.rust_version.clone()),
         "publish": publish,

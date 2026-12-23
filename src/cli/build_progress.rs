@@ -68,9 +68,14 @@ pub fn compiler_output_only() -> BuildProgressCallback {
     }))
 }
 
-/// Not through `anstream`: the text is the compiler's, for whatever reads it.
+/// Not through `anstream`: the text is the compiler's, for whatever reads it. Whole lines, as
+/// Cargo passes it on: a JSON record may follow.
 pub(super) fn to_stdout(text: &str) {
-    std::print!("{text}");
+    if text.is_empty() || text.ends_with('\n') {
+        std::print!("{text}");
+    } else {
+        std::println!("{text}");
+    }
 }
 
 /// Prints to stderr, above the bar when one is drawn. A hidden bar (stderr is not a

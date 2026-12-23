@@ -194,8 +194,10 @@ pub(super) fn restore(
     let artifact_key = super::dag_unit_publish::artifact_disambiguator(&res_key, None);
 
     let module_only = module.is_some() && unit.kind == "cdylib";
+    let needs_example = !metadata_only && !unit.library_example.is_empty();
     let mut valid = module_only
         || !entry.outputs.is_empty()
+            && (!needs_example || entry.outputs.iter().any(super::library_example::is_file))
             && (!needs_library
                 || entry.outputs.iter().any(|o| match only_static {
                     true => super::artifact_kind::is_static(&o.relative_path),
@@ -380,8 +382,9 @@ pub(super) fn restore(
             .iter()
             .map(|o| ctx.target_dir.join(&o.relative_path))
             .collect();
-        if let Some(module) = module.filter(|_| unit.is_primary) {
-            outputs.push(wasm::place(ctx, &module)?);
+        let module = module.filter(|_| unit.is_primary);
+        if let Some(module) = &module {
+            outputs.push(wasm::place(ctx, module)?);
         }
         ctx.recorded_actions.lock().unwrap().push(Action {
             id: entry.action_id.clone(),
@@ -394,6 +397,7 @@ pub(super) fn restore(
             env,
             dependencies: Vec::new(),
         });
+        entry.outputs.extend(module);
         let made = super::cargo_json::Made {
             outputs: &entry.outputs,
             artifact_key: &artifact_key,

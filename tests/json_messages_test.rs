@@ -91,6 +91,13 @@ fn workspace(root: &Path) {
     );
 }
 
+/// The path as the tools write it: without links, and without the `\\?\` that
+/// `canonicalize` adds on Windows.
+fn plain(dir: &Path) -> std::path::PathBuf {
+    let dir = fs::canonicalize(dir).unwrap();
+    std::path::PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\"))
+}
+
 /// The records of a run in the workspace, with its path written as `WS`.
 fn records(tool: &str, root: &Path, args: &[&str]) -> Vec<Value> {
     let output = Command::new(tool)
@@ -178,8 +185,7 @@ fn cargo() -> Option<String> {
 fn every_target_is_reported_as_cargo_reports_it() {
     let Some(cargo) = cargo() else { return };
     let temp = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(temp.path()).unwrap();
-    let base = std::path::PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+    let base = plain(temp.path());
     let (theirs, ours) = (base.join("c"), base.join("m"));
     workspace(&theirs);
     workspace(&ours);
@@ -221,7 +227,7 @@ fn every_target_is_reported_as_cargo_reports_it() {
 #[test]
 fn records_name_the_files_in_the_target_directory() {
     let temp = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(temp.path()).unwrap();
+    let root = plain(temp.path());
     workspace(&root);
     let mitts = env!("CARGO_BIN_EXE_mitts");
     let records = records(mitts, &root, &["build", "--all-targets"]);

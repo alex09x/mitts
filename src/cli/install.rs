@@ -431,7 +431,7 @@ fn package_of(dir: &Path, wanted: Option<&str>) -> Result<(PathBuf, String, Stri
         }
     }
     if toml.workspace.is_some() {
-        let members = toml.discover_workspace_members(dir)?;
+        let members = super::project_info::local_package_dirs(&manifest)?;
         let mut with_bins = Vec::new();
         for (name, member_dir) in members {
             if wanted.is_some_and(|w| !w.is_empty() && w != name) {

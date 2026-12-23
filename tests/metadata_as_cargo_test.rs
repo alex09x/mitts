@@ -47,7 +47,7 @@ fn workspace(root: &Path) {
         "license-file.workspace = true\ncategories = [\"cli\"]\nkeywords = [\"k\"]\npublish = false\n\n\
          [package.metadata.docs.rs]\ntargets = [\"x\"]\n\n\
          [lib]\nname = \"engine\"\ncrate-type = [\"rlib\", \"cdylib\"]\ndoctest = false\n\n\
-         [[bin]]\nname = \"z-tool\"\npath = \"src/z.rs\"\ndoc = false\n\n\
+         [[bin]]\nname = \"z-tool\"\npath = \"./src/../src/z.rs\"\ndoc = false\n\n\
          [[example]]\nname = \"plug\"\ncrate-type = [\"cdylib\"]\nrequired-features = [\"extra\"]\n\n\
          [[example]]\nname = \"tested\"\ntest = true\n\n[[bench]]\nname = \"speed\"\nharness = false\n\n\
          [features]\ndefault = [\"extra\"]\nextra = [\"dep:hidden\", \"maybe/more\"]\n\n\
@@ -58,6 +58,7 @@ fn workspace(root: &Path) {
          [build-dependencies]\ntool = { path = \"../tool\" }\n\n\
          [target.'cfg(any(windows,target_os=\"wasi\",))'.dependencies]\nelsewhere = { path = \"../outside/elsewhere\" }\n\n\
          [target.'cfg(not(unix))'.build-dependencies]\nelsewhere = { path = \"../outside/elsewhere\" }\n\n\
+         [target.'cfg(unix)'.build-dependencies]\non-unix = { path = \"../outside/on-unix\" }\n\n\
          [target.x86_64-pc-windows-msvc.dependencies]\nelse-where = { path = \"../outside/else-where\" }\n",
         &[
             "src/lib.rs",
@@ -89,6 +90,7 @@ fn workspace(root: &Path) {
         &["src/lib.rs"],
     );
     package(root, "outside/elsewhere", "", &["src/lib.rs"]);
+    package(root, "outside/on-unix", "", &["src/lib.rs"]);
     package(
         root,
         "outside/else-where",
@@ -97,12 +99,33 @@ fn workspace(root: &Path) {
     );
 }
 
+/// A root package that lists its members, some of which are the default ones, and one that is a
+/// member because another reaches it.
+fn rooted(root: &Path) {
+    package(
+        root,
+        "top",
+        "\n[workspace]\nmembers = [\"listed/*\"]\ndefault-members = [\"listed/b\", \".\"]\n\n\
+         [dependencies]\nnear = { path = \"near\" }\n",
+        &["src/lib.rs"],
+    );
+    package(root, "top/near", "", &["src/lib.rs"]);
+    let reaches = "\n[dev-dependencies]\nreached = { path = \"../../reached\" }\n";
+    package(root, "top/listed/a", reaches, &["src/lib.rs"]);
+    package(root, "top/listed/b", "", &["src/lib.rs"]);
+    package(root, "top/reached", "", &["src/lib.rs"]);
+}
+
 /// The document of `tool`, with the workspace's path written as `WS`.
 fn document(tool: &str, root: &Path, args: &[&str]) -> Value {
+    document_in(root, tool, root, args)
+}
+
+fn document_in(dir: &Path, tool: &str, root: &Path, args: &[&str]) -> Value {
     let output = Command::new(tool)
         .args(["metadata", "--format-version", "1", "--offline"])
         .args(args)
-        .current_dir(root)
+        .current_dir(dir)
         .env("CARGO_HOME", root.join("cargo-home"))
         .env("MITTS_CACHE_DIR", root.join("cache"))
         .env_remove("CARGO_TARGET_DIR")
@@ -114,10 +137,9 @@ fn document(tool: &str, root: &Path, args: &[&str]) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     let json_root = json!(root).to_string();
-    let url_root = root.to_string_lossy().replace('\\', "/");
-    let url_root = format!("path+file:///{}", url_root.trim_start_matches('/'));
+    let url_root = url::Url::from_file_path(root).unwrap().to_string();
     let text = String::from_utf8_lossy(&output.stdout)
-        .replace(&url_root, "path+file:///WS")
+        .replace(&url_root, "file:///WS")
         .replace(json_root.trim_matches('"'), "WS");
     let mut document: Value = serde_json::from_str(&text).unwrap();
     // The order of an edge's kinds says nothing.
@@ -160,8 +182,8 @@ fn differences(path: &str, theirs: &Value, ours: &Value, found: &mut Vec<String>
     }
 }
 
-#[test]
-fn the_document_is_the_one_cargo_prints() {
+/// The reference, or `None` where there is none to compare with.
+fn reference() -> Option<String> {
     let cargo = std::env::var("REFERENCE_CARGO")
         .ok()
         .filter(|path| !path.is_empty())
@@ -176,8 +198,46 @@ fn the_document_is_the_one_cargo_prints() {
             "CI must provide cargo as the reference"
         );
         eprintln!("skipped: cargo is not on PATH");
-        return;
+        return None;
     }
+    Some(cargo)
+}
+
+fn assert_same(what: &str, expected: &Value, mut actual: Value) {
+    // An older Cargo has no such field yet.
+    if expected.get("build_directory").is_none() {
+        actual.as_object_mut().unwrap().remove("build_directory");
+    }
+    let mut found = Vec::new();
+    differences("", expected, &actual, &mut found);
+    let found = found.join("\n");
+    assert!(found.is_empty(), "{what} (cargo | mitts)\n{found}");
+}
+
+/// The members, the default ones and the root depend on the directory; in an id a `#`, `%` or
+/// space of the directory's name is encoded.
+#[test]
+fn members_and_ids_are_cargos() {
+    let Some(cargo) = reference() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(temp.path()).unwrap();
+    let base = PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+    let (theirs, ours) = (base.join("c #1%2f"), base.join("m #1%2f"));
+    rooted(&theirs);
+    rooted(&ours);
+    for dir in ["top", "top/listed/a", "top/reached"] {
+        for args in [&[][..], &["--no-deps"]] {
+            let expected = document_in(&theirs.join(dir), &cargo, &theirs, args);
+            let mitts = env!("CARGO_BIN_EXE_mitts");
+            let actual = document_in(&ours.join(dir), mitts, &ours, args);
+            assert_same(&format!("{dir} {args:?}"), &expected, actual);
+        }
+    }
+}
+
+#[test]
+fn the_document_is_the_one_cargo_prints() {
+    let Some(cargo) = reference() else { return };
     let temp = tempfile::tempdir().unwrap();
     let base = fs::canonicalize(temp.path()).unwrap();
     let base = PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
@@ -193,17 +253,7 @@ fn the_document_is_the_one_cargo_prints() {
         &["--filter-platform", "x86_64-unknown-linux-gnu"],
     ] {
         let expected = document(&cargo, &theirs, args);
-        let mut actual = document(env!("CARGO_BIN_EXE_mitts"), &ours, args);
-        // An older Cargo has no such field yet.
-        if expected.get("build_directory").is_none() {
-            actual.as_object_mut().unwrap().remove("build_directory");
-        }
-        let mut found = Vec::new();
-        differences("", &expected, &actual, &mut found);
-        assert!(
-            found.is_empty(),
-            "{args:?} (cargo | mitts)\n{}",
-            found.join("\n")
-        );
+        let actual = document(env!("CARGO_BIN_EXE_mitts"), &ours, args);
+        assert_same(&format!("{args:?}"), &expected, actual);
     }
 }
