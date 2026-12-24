@@ -32,6 +32,7 @@ mod listings;
 mod records;
 mod request;
 mod search;
+mod source;
 
 pub(crate) use library::Library;
 

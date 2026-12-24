@@ -92,12 +92,12 @@ impl Request {
             if let Some(option) = self.pending.filter(|_| word != "-Xlinker" && word != "-Wl") {
                 self.pending = None;
                 self.asked(option, word, bases);
+            } else if let Some(dir) = after("/LIBPATH:").or(after("-LIBPATH:")) {
+                self.asked('L', dir.trim_matches('"'), bases);
             } else if let Some(name) = word.strip_prefix("-l").or(after("--library=")) {
                 self.asked('l', name, bases);
             } else if let Some(dir) = word.strip_prefix("-L").or(after("--library-path=")) {
                 self.asked('L', dir, bases);
-            } else if let Some(dir) = after("/LIBPATH:").or(after("-LIBPATH:")) {
-                self.asked('L', dir.trim_matches('"'), bases);
             }
         }
         self.arguments.push(argument.to_string());

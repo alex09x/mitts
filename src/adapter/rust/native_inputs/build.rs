@@ -11,6 +11,7 @@
 //! The native files of each unit of one build.
 
 use super::attributes::Attributes;
+use super::leads::{self, Leads};
 use super::library::Linker;
 use super::listings::Listings;
 use super::records::{Records, State};
@@ -134,7 +135,7 @@ impl<'p> Natives<'p> {
         };
         request
             .dirs
-            .retain(|dir| !is_known(dir) || has_link_out(dir, is_known));
+            .retain(|dir| !is_known(dir) || leads_out(dir, is_known));
 
         for dep in &unit.dependencies {
             for dir in lock(&self.passed).get(dep).iter().flat_map(|dep| &dep.dirs) {
@@ -174,13 +175,13 @@ impl<'p> Natives<'p> {
             // Shared ones are only noted in the crate, whatever they are.
             request.libraries.retain(|library| library.is_static);
         }
-        self.look_up(unit, &request, &bases, is_known)
+        self.look_up(unit, request, &bases, is_known)
     }
 
     fn look_up(
         &self,
         unit: &PlannedCompilationUnit,
-        request: &Request,
+        mut request: Request,
         bases: &[&Path],
         is_known: impl Fn(&Path) -> bool,
     ) -> UnitNatives {
@@ -191,30 +192,54 @@ impl<'p> Natives<'p> {
         };
         let words = settings.rustflags.iter().chain(&request.arguments);
         let linker = Linker::of(triple, words);
-        let search = request.search(&linker, bases, &self.listings, is_known);
+        let of = format!("{} {} {request:?}", unit.package_id, unit.for_host);
 
-        let mut natives = UnitNatives::default();
-        let mut now: BTreeMap<String, State> = BTreeMap::new();
-        for (library, files) in search.found {
-            let state = now.entry(library).or_default();
-            for file in files {
-                let (mut next, mut seen) = (vec![file], HashSet::new());
-                while let Some((at, path)) = next.pop() {
-                    if !seen.insert(path.clone()) {
-                        continue;
+        // Again with what the scripts ask for that have been found.
+        let mut asked = HashSet::new();
+        let (search, mut natives, mut now) = loop {
+            let mut search = request.search(&linker, bases, &self.listings);
+            let mut natives = UnitNatives::default();
+            let mut now: BTreeMap<String, State> = BTreeMap::new();
+            let mut arguments = Vec::new();
+            for (library, files) in std::mem::take(&mut search.found) {
+                let state = now.entry(library).or_default();
+                for file in files {
+                    let (mut next, mut seen) = (vec![file], HashSet::new());
+                    while let Some((at, path)) = next.pop() {
+                        if !seen.insert(path.clone()) {
+                            continue;
+                        }
+                        let leads = if is_known(&path) {
+                            leads::of(&path)
+                        } else {
+                            // Before it is read: a later write shows.
+                            let metadata = watched::metadata(&path);
+                            let metadata = metadata.unwrap_or(MISSING.to_string());
+                            natives.watched.push((path.clone(), metadata));
+                            let contents = self.records.contents(&path).unwrap_or_default();
+                            state.insert(at.clone(), (path.clone(), contents.digest));
+                            contents.leads
+                        };
+                        for (n, member) in leads.members.into_iter().enumerate() {
+                            next.push((format!("{at}>{n}"), member));
+                        }
+                        let dir = path.parent().unwrap_or(Path::new("."));
+                        let new = leads.arguments.into_iter();
+                        arguments.extend(new.map(|argument| (dir.to_path_buf(), argument)));
                     }
-                    // Before it is read: a later write shows.
-                    let metadata = watched::metadata(&path).unwrap_or(MISSING.to_string());
-                    natives.watched.push((path.clone(), metadata));
-                    let contents = self.records.contents(&path).unwrap_or_default();
-                    for (n, lead) in contents.leads.into_iter().enumerate() {
-                        next.push((format!("{at}>{n}"), lead));
-                    }
-                    state.insert(at, (path, contents.digest));
                 }
             }
-        }
-        let of = format!("{} {} {request:?}", unit.package_id, unit.for_host);
+            arguments.retain(|argument| asked.insert(argument.clone()));
+            if arguments.is_empty() {
+                break (search, natives, now);
+            }
+            for (dir, argument) in arguments {
+                if !request.dirs.contains(&dir) {
+                    request.dirs.push(dir);
+                }
+                request.argument(&argument, bases);
+            }
+        };
         self.records.recall(&of, &mut now);
         for (library, state) in now {
             for (at, (path, digest)) in state {
@@ -340,9 +365,20 @@ fn real(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Whether a file in `dir` is a link to one that `is_known` does not cover.
-fn has_link_out(dir: &Path, is_known: impl Fn(&Path) -> bool) -> bool {
-    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-    let mut links = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()));
-    links.any(|link| !is_known(&link.path()))
+/// Whether a file in `dir` is a link to one that `is_known` does not cover, or a library that only
+/// leads to others.
+fn leads_out(dir: &Path, is_known: impl Fn(&Path) -> bool) -> bool {
+    let mut entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.any(|entry| {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_symlink()) && !is_known(&path) {
+            return true;
+        }
+        let end = path.extension().and_then(|end| end.to_str());
+        let Leads { members, arguments } = match end {
+            Some("a" | "so" | "lib") => leads::of(&path),
+            _ => return false,
+        };
+        !arguments.is_empty() || members.iter().any(|member| !is_known(member))
+    })
 }

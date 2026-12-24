@@ -197,7 +197,8 @@ Build scripts are compiled and executed by Mitts and their results are cached.
   directory in another of these places, so Mitts puts them together first. Every file that
   could be meant counts, in every directory: which one is taken is up to rustc and the linker.
   A program also counts files in link arguments, the libraries of all crates it is linked with,
-  shared ones too, and the files that a thin archive or a linker script leads to. Files in
+  shared ones too, and the files that a thin archive or a linker script leads to, wherever
+  the script or the archive itself lies. Files in
   `OUT_DIR` and in the package of a registry crate are left out unless they are links to
   somewhere else, and `check` and `clippy` read none. A library that is gone counts as the last
   build into this target directory saw it (`target/.mitts-native`). When one is replaced while

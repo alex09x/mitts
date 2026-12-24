@@ -13,6 +13,7 @@
 //! mix two of them, and that can all be missing.
 
 use super::attributes::Attributes;
+use super::leads::{self, Leads};
 use super::{lock, Library};
 use crate::core::hash::Sha256;
 use crate::core::watched;
@@ -35,7 +36,7 @@ pub(super) type State = BTreeMap<String, (PathBuf, String)>;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Contents {
     pub(super) digest: String,
-    pub(super) leads: Vec<PathBuf>,
+    pub(super) leads: Leads,
 }
 
 pub(super) struct Records {
@@ -85,7 +86,13 @@ impl Records {
             let mut lines = record.lines();
             lines.next().filter(|of| *of == metadata)?;
             let digest = lines.next()?.to_string();
-            let leads = lines.map(PathBuf::from).collect();
+            let mut leads = Leads::default();
+            for line in lines {
+                match line.split_at_checked(1)? {
+                    ("=", member) => leads.members.push(member.into()),
+                    (_, argument) => leads.arguments.push(argument.to_string()),
+                }
+            }
             Some(Contents { digest, leads })
         });
         let is_new = record.is_none();
@@ -93,14 +100,24 @@ impl Records {
             Some(contents) => contents,
             None => Contents {
                 digest: Sha256::digest_file(path).ok()?,
-                leads: super::leads::of(path),
+                leads: leads::of(path),
             },
         };
         if cfg!(unix) && is_settled(path) && watched::metadata(path).as_ref() == Some(&metadata) {
             if is_new && is_recorded {
                 let mut text = format!("{metadata}\n{}\n", contents.digest);
-                for lead in &contents.leads {
-                    text += &format!("{}\n", lead.display());
+                for member in &contents.leads.members {
+                    text += &format!(
+                        "={}
+",
+                        member.display()
+                    );
+                }
+                for argument in &contents.leads.arguments {
+                    text += &format!(
+                        "+{argument}
+"
+                    );
                 }
                 self.write(&name, &text);
             }

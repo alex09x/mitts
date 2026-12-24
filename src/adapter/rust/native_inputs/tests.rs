@@ -13,7 +13,6 @@ use super::listings::Listings;
 use super::request::Request;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
 
 const LINUX: &str = "x86_64-unknown-linux-gnu";
 const MACOS: &str = "aarch64-apple-darwin";
@@ -39,13 +38,10 @@ impl Libraries {
         let flags: Vec<String> = flags.iter().map(|f| f.replace("<DIR>", &root)).collect();
         let mut request = Request::default();
         request.flags(flags.iter().map(String::as_str), &[dir]);
-        let out = dir.join("out");
-        let is_known = |path: &Path| path.starts_with(&out);
         let search = request.search(
             &Linker::of(triple, flags.iter()),
             &[dir],
             &Listings::default(),
-            is_known,
         );
         let files = search.found.into_values().flat_map(BTreeMap::into_values);
         let files = files.map(|path| {
@@ -77,7 +73,7 @@ fn a_library_is_looked_for_in_every_directory() {
         &["-Clink-arg=-Wl,-L,a,-Lb,-l,foo"],
         &["-Clink-args=-L a -Xlinker -Lb -l -Xlinker foo"],
         &["-Clink-args=-Wl,--library-path=a -Wl,--library-path=b -Wl,--library=foo"],
-        &["-Clink-args=/LIBPATH:a /libpath:b -lfoo"],
+        &["-Clink-args=/LIBPATH:a -LIBPATH:b -lfoo"],
     ] {
         let all = ["a/libfoo.a", "b/foo.lib", "b/libfoo.a"];
         assert_eq!(dir.named(LINUX, flags), all, "{flags:?}");
@@ -131,7 +127,7 @@ fn files_that_are_not_there_are_waited_for() {
     request.flags(["-La", "-Lb", "-lfoo"].into_iter(), &bases);
     let linker = Linker::of(LINUX, std::iter::empty::<&str>());
     let waits = |request: &Request, file: &str| {
-        let search = request.search(&linker, &bases, &Listings::default(), |_| false);
+        let search = request.search(&linker, &bases, &Listings::default());
         let path = dir.0.path().join(file);
         search.absent.iter().any(|(absent, _)| *absent == path)
     };
@@ -152,12 +148,9 @@ fn a_library_without_a_name_may_be_any_archive() {
     request.flags(["-La", "-Lout"].into_iter(), &bases);
     request.has_unknown = true;
     let linker = Linker::of(LINUX, std::iter::empty::<&str>());
-    let out = dir.0.path().join("out");
-    let search = request.search(&linker, &bases, &Listings::default(), |path| {
-        path.starts_with(&out)
-    });
+    let search = request.search(&linker, &bases, &Listings::default());
     let names: Vec<&String> = search.found["lib"].keys().collect();
-    assert_eq!(names, ["0/libfoo.a"]);
+    assert_eq!(names, ["0/libfoo.a", "1/libmade.a"]);
     // When another comes, it may be that one.
     let listed = search.listed.into_iter().map(|(_, archives)| archives);
     let listed: Vec<Vec<String>> = listed.collect();
@@ -166,12 +159,7 @@ fn a_library_without_a_name_may_be_any_archive() {
 
 #[test]
 fn the_files_in_link_arguments_count() {
-    let dir = Libraries::new(&[
-        "app.manifest",
-        "my libs/libfoo.a",
-        "lib/link.x",
-        "out/version.o",
-    ]);
+    let dir = Libraries::new(&["app.manifest", "my libs/libfoo.a", "lib/link.x"]);
     for (flags, file) in [
         (
             &["-Clink-arg=<DIR>my libs/libfoo.a"][..],
@@ -199,12 +187,7 @@ fn the_files_in_link_arguments_count() {
     ] {
         assert_eq!(dir.named(LINUX, flags), [file], "{flags:?}");
     }
-    for argument in [
-        "<DIR>out/version.o",
-        "<DIR>none.a",
-        "-Wl,--gc-sections",
-        "-T",
-    ] {
+    for argument in ["<DIR>none.a", "-Wl,--gc-sections", "-T"] {
         let flag = format!("-Clink-arg={argument}");
         assert!(dir.named(LINUX, &[&flag]).is_empty(), "{argument}");
     }

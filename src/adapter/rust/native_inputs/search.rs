@@ -30,21 +30,12 @@ pub(super) struct Search {
 }
 
 impl Request {
-    /// Every file that the request could mean. `is_known` says which of them are in the key by
-    /// other ways, or cannot change.
-    pub(super) fn search(
-        &self,
-        linker: &Linker,
-        bases: &[&Path],
-        listings: &Listings,
-        is_known: impl Fn(&Path) -> bool,
-    ) -> Search {
+    /// Every file that the request could mean.
+    pub(super) fn search(&self, linker: &Linker, bases: &[&Path], listings: &Listings) -> Search {
         let mut search = Search::default();
         let mut add = |of: &str, at: String, path: PathBuf| {
             let files = search.found.entry(of.to_string()).or_default();
-            if !is_known(&path) {
-                files.insert(at, path);
-            }
+            files.insert(at, path);
         };
         // Whether a file is there. If not, it is waited for.
         let mut absent = Vec::new();
