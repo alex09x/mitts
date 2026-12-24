@@ -27,7 +27,10 @@ const DIR: &str = ".mitts-native";
 /// It takes as long to read a record as such a file.
 const SMALL: u64 = 16 * 1024;
 /// A write in the same tick of the file system's clock would not show.
+#[cfg(not(test))]
 const SETTLED_AFTER: Duration = Duration::from_secs(2);
+#[cfg(test)]
+pub(super) const SETTLED_AFTER: Duration = Duration::from_millis(50);
 
 /// What a library came to for a unit: digests by directory and file name.
 pub(super) type State = BTreeMap<String, (PathBuf, String)>;
@@ -213,13 +216,26 @@ impl Drop for Records {
     }
 }
 
-/// Whether a write to `path` from now on is sure to change its time.
+/// Whether a write to `path` from now on is sure to change its times. That of the last write can
+/// be set to anything (`cp -p`, `tar`), so the one of the last change counts as well.
 pub(super) fn is_settled(path: &Path) -> bool {
-    let time = fs::metadata(path).and_then(|meta| meta.modified());
-    time.is_ok_and(|time| {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    let changed = {
+        use std::os::unix::fs::MetadataExt;
+        let (seconds, rest) = (meta.ctime().try_into(), meta.ctime_nsec().try_into());
+        let since = Duration::new(seconds.unwrap_or(0), rest.unwrap_or(0));
+        SystemTime::UNIX_EPOCH + since
+    };
+    #[cfg(not(unix))]
+    let changed = SystemTime::UNIX_EPOCH;
+    let is_old = |time: SystemTime| {
         let age = SystemTime::now().duration_since(time);
         age.is_ok_and(|age| age > SETTLED_AFTER)
-    })
+    };
+    is_old(changed) && meta.modified().is_ok_and(is_old)
 }
 
 fn key(of: &str) -> String {
@@ -275,6 +291,9 @@ mod tests {
                     let file = fs::File::options().write(true).open(&library).unwrap();
                     file.set_times(fs::FileTimes::new().set_modified(old))
                         .unwrap();
+                }
+                if is_old {
+                    std::thread::sleep(2 * SETTLED_AFTER);
                 }
                 let records = Records::new(temp.path());
                 for records in [&records, &records, &Records::new(temp.path())] {

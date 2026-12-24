@@ -18,7 +18,7 @@
 use crate::core::action_cache::CachedOutput;
 use crate::core::lock::FileLock;
 use crate::core::owned_dir::{is_directory, numbered};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{Error, ErrorKind, Result};
@@ -27,9 +27,11 @@ use std::path::{Path, PathBuf};
 pub(crate) const DIR: &str = ".mitts-objects";
 /// Processes that compile one unit at the same time, beyond this many, leave no objects.
 const MOST: usize = 4;
-/// The key of the stored program and the digests of what was compiled with it, then a line for
-/// each of its objects.
+/// The key of the stored program and the digests of what was compiled with it, a line for each
+/// of its objects with its [`stamp`], and [`END`].
 const LIST: &str = ".mitts-list";
+/// The last line: without it the list was not written to the end.
+const END: &str = ".";
 /// In place of the key: the program is not stored.
 const NOT_STORED: &str = "-";
 /// The crate of a build script. It is compiled in the directory of its package's unit.
@@ -77,21 +79,49 @@ fn units_in(root: &Path) -> Vec<PathBuf> {
 struct List {
     key: String,
     outputs: HashSet<String>,
-    objects: HashSet<String>,
+    /// The names of the objects and what they looked like.
+    objects: HashMap<String, String>,
+    is_whole: bool,
 }
 
 impl List {
     fn read(dir: &Path) -> Result<Self> {
         let text = fs::read_to_string(dir.join(LIST))?;
-        let mut lines = text.lines().map(str::to_string);
-        let first = lines.next().unwrap_or_default();
-        let mut words = first.split(' ').map(str::to_string);
+        let mut lines: Vec<&str> = text.lines().collect();
+        let is_whole = lines.pop_if(|last| *last == END).is_some();
+        let mut lines = lines.into_iter();
+        let mut words = lines.next().unwrap_or_default().split(' ');
+        let object = |line: &str| {
+            let (stamp, name) = line.split_once(' ')?;
+            Some((name.to_string(), stamp.to_string()))
+        };
         Ok(Self {
-            key: words.next().unwrap_or_default(),
-            outputs: words.collect(),
-            objects: lines.collect(),
+            key: words.next().unwrap_or_default().to_string(),
+            outputs: words.map(str::to_string).collect(),
+            objects: lines.filter_map(object).collect(),
+            is_whole,
         })
     }
+
+    fn write(dir: &Path, first: &str, objects: &HashMap<String, String>) -> Result<()> {
+        let mut text = format!("{first}\n");
+        for (name, stamp) in objects {
+            text += &format!("{stamp} {name}\n");
+        }
+        let written = dir.join(format!("{LIST}.new"));
+        fs::write(&written, format!("{text}{END}\n"))?;
+        fs::rename(&written, dir.join(LIST))
+    }
+}
+
+/// Tells an object from another one with its name.
+fn stamp(path: &Path) -> String {
+    let file = crate::core::file_id::of(path).map(|id| id.key());
+    let meta = fs::metadata(path).ok();
+    let time = meta.as_ref().and_then(|meta| meta.modified().ok());
+    let time = time.and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+    let size = meta.map_or(0, |meta| meta.len());
+    format!("{size}:{}:{file:?}", time.map_or(0, |time| time.as_nanos())).replace(' ', "")
 }
 
 /// An object file rustc has made.
@@ -99,22 +129,25 @@ pub(crate) fn is_object(name: &str) -> bool {
     name.ends_with(".rcgu.o")
 }
 
-/// The objects in `dir` that are the unit's, not its build script's.
-fn made_in(dir: &Path) -> Result<HashSet<String>> {
+/// The objects in `dir` that are the unit's, not its build script's. A directory or a link with
+/// such a name is none.
+fn made_in(dir: &Path) -> Result<HashMap<String, String>> {
     let unit = dir.file_name().and_then(OsStr::to_str).unwrap_or_default();
     let is_script = |name: &str| name.split('.').next() == Some(SCRIPT);
     let is_script_unit = unit
         .rsplit_once('-')
         .is_some_and(|(krate, _)| krate == SCRIPT);
-    let mut names = HashSet::new();
+    let mut objects = HashMap::new();
     for entry in fs::read_dir(dir)? {
-        if let Ok(name) = entry?.file_name().into_string() {
-            if is_object(&name) && (is_script_unit || !is_script(&name)) {
-                names.insert(name);
+        let entry = entry?;
+        if let Ok(name) = entry.file_name().into_string() {
+            let is_own = is_object(&name) && (is_script_unit || !is_script(&name));
+            if is_own && entry.file_type()?.is_file() {
+                objects.insert(name, stamp(&entry.path()));
             }
         }
     }
-    Ok(names)
+    Ok(objects)
 }
 
 /// Whether the program among `outputs` still has its objects in one of the [`places`] of `dir`.
@@ -122,9 +155,14 @@ pub(crate) fn are_there(dir: &Path, outputs: &[CachedOutput]) -> bool {
     let is_there = |hash: &String| outputs.iter().any(|output| output.cas_hash == *hash);
     places(dir).iter().any(|dir| {
         List::read(dir).is_ok_and(|list| {
-            !list.outputs.is_empty()
+            let has_all = |made: HashMap<String, String>| {
+                let mut names = list.objects.keys();
+                names.all(|name| made.contains_key(name))
+            };
+            list.is_whole
+                && !list.outputs.is_empty()
                 && list.outputs.iter().all(is_there)
-                && made_in(dir).is_ok_and(|made| list.objects.is_subset(&made))
+                && made_in(dir).is_ok_and(has_all)
         })
     })
 }
@@ -152,11 +190,12 @@ pub(crate) fn begin(dir: &Path) -> Result<()> {
     let is_new = || fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
     // An older rustc gives the objects of every compile the same names and writes over them.
     let is_overwritten = |list: List| {
-        let mut names = list.objects.iter();
-        !names.all(|name| crate::adapter::rust::target_versions::names_its_compile(name))
+        let mut names = list.objects.keys();
+        !list.is_whole
+            || !names.all(|name| crate::adapter::rust::target_versions::names_its_compile(name))
     };
     if is_new() || is_overwritten(List::read(dir)?) {
-        fs::write(dir.join(LIST), NOT_STORED)?;
+        List::write(dir, NOT_STORED, &HashMap::new())?;
     }
     clear(dir)
 }
@@ -167,23 +206,21 @@ pub(crate) fn begin(dir: &Path) -> Result<()> {
 pub(crate) fn settle(dir: &Path, key: Option<&str>, outputs: &[CachedOutput]) -> Result<()> {
     let last = List::read(dir)?.objects;
     let made = made_in(dir)?;
-    let mut new: HashSet<&String> = made.difference(&last).collect();
+    // Under a new name, or written again.
+    let is_new = |(name, stamp): &(&String, &String)| last.get(*name) != Some(*stamp);
+    let new = made.iter().filter(is_new);
+    let new = new.map(|(name, stamp)| (name.clone(), stamp.clone()));
+    let mut new: HashMap<String, String> = new.collect();
     if new.is_empty() {
-        // All written again under their old names.
-        new = made.iter().collect();
+        // All written again, faster than the clock of the file system goes on.
+        new = made;
     }
-    let mut list = key.unwrap_or(NOT_STORED).to_string();
+    let mut first = key.unwrap_or(NOT_STORED).to_string();
     for output in outputs {
-        list.push(' ');
-        list += &output.cas_hash;
+        first.push(' ');
+        first += &output.cas_hash;
     }
-    for name in new {
-        list.push('\n');
-        list += name;
-    }
-    let written = dir.join(format!("{LIST}.new"));
-    fs::write(&written, list)?;
-    fs::rename(&written, dir.join(LIST))?;
+    List::write(dir, &first, &new)?;
     clear(dir)
 }
 
@@ -194,7 +231,7 @@ fn clear(dir: &Path) -> Result<()> {
         let entry = entry?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name == LIST || stay.contains(&*name) {
+        if name == LIST || stay.contains_key(&*name) {
             continue;
         }
         if entry.file_type()?.is_dir() {
@@ -321,6 +358,49 @@ mod tests {
             }
             assert!(!are_there(&unit.1, &program("h1")));
         }
+    }
+
+    #[test]
+    fn an_object_written_again_stays_beside_a_new_one() {
+        let unit = Unit::new(UNIT);
+        let dir = &unit.1;
+        begin(dir).unwrap();
+        for name in ["app.0.a.rcgu.o", "app.0.b.rcgu.o"] {
+            fs::write(dir.join(name), "1").unwrap();
+        }
+        settle(dir, Some("k1"), &program("h1")).unwrap();
+        begin(dir).unwrap();
+        for name in ["app.0.a.rcgu.o", "app.0.c.rcgu.o"] {
+            fs::write(dir.join(name), "of the second").unwrap();
+        }
+        settle(dir, Some("k2"), &program("h2")).unwrap();
+        assert_eq!(unit.left(), ["app.0.a.rcgu.o", "app.0.c.rcgu.o"]);
+        assert!(are_there(dir, &program("h2")));
+    }
+
+    #[test]
+    fn neither_a_directory_nor_half_a_list_stands_for_the_objects() {
+        let unit = Unit::new(UNIT);
+        let dir = &unit.1;
+        unit.compile("app.0.a.rcgu.o");
+        settle(dir, Some("k1"), &program("h1")).unwrap();
+        let object = dir.join("app.0.a.rcgu.o");
+        fs::remove_file(&object).unwrap();
+        fs::create_dir(&object).unwrap();
+        assert!(!are_there(dir, &program("h1")));
+        fs::remove_dir(&object).unwrap();
+        fs::write(&object, "").unwrap();
+        assert!(are_there(dir, &program("h1")));
+
+        let list = fs::read_to_string(dir.join(LIST)).unwrap();
+        let first = list.lines().next().unwrap();
+        fs::write(dir.join(LIST), format!("{first}\n")).unwrap();
+        assert!(!are_there(dir, &program("h1")));
+        // The next compile begins anew.
+        unit.compile("app.0.b.rcgu.o");
+        settle(dir, Some("k2"), &program("h2")).unwrap();
+        assert_eq!(unit.left(), ["app.0.b.rcgu.o"]);
+        assert!(are_there(dir, &program("h2")));
     }
 
     #[test]

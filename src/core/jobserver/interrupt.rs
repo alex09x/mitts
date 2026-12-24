@@ -87,7 +87,8 @@ fn ends_a_call() -> bool {
         if now.sa_sigaction == nothing {
             return true;
         }
-        if !matches!(now.sa_sigaction, libc::SIG_DFL | libc::SIG_IGN) {
+        // Somebody who ignores or handles it has set that for the whole program.
+        if now.sa_sigaction != libc::SIG_DFL {
             return false;
         }
         // Without `SA_RESTART` the interrupted call is not taken up again.

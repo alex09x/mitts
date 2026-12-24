@@ -23,7 +23,7 @@
 //! A file that no build has used for a week is removed, if it is named like Mitts' own.
 
 use crate::core::lock::FileLock;
-use crate::core::owned_dir::{is_directory, numbered, OWNER_LOCK};
+use crate::core::owned_dir::{is_directory, is_file, numbered, OWNER_LOCK};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -37,9 +37,15 @@ const MOST: usize = 4;
 const USED: &str = ".used";
 const KEPT_DAYS: u64 = 7;
 
+/// Device and number of a file.
+type FileKey = (u64, u64);
+
 struct Held {
     /// Until the process ends: what it runs after the build (doctests) reads the files.
     _lock: FileLock,
+    /// The file that is locked. Another one in its place belongs to somebody else: the target
+    /// directory was removed in between, and a new build has made it again.
+    owner: Option<FileKey>,
     in_use: bool,
     used: BTreeSet<String>,
 }
@@ -62,22 +68,26 @@ pub(super) fn open(target_dir: &Path, profile: &str, cas_root: &Path) -> Option<
     let mut held = held();
     for n in 0..MOST {
         let dir = profile_dir.join(numbered(NAME, n));
+        let owner = dir.join(OWNER_LOCK);
         if let Some(own) = held.get_mut(&dir) {
-            if !own.in_use {
+            if own.in_use {
+                continue;
+            }
+            if own.owner.is_some() && own.owner == owner_of(&dir) {
                 own.in_use = true;
                 return Some(dir);
             }
-            continue;
+            held.remove(&dir);
         }
-        let owner = dir.join(OWNER_LOCK);
         // One that is there without the file, or that a link leads to, is not Mitts' own.
-        if fs::create_dir(&dir).is_err() && !(is_directory(&dir) && owner.is_file()) {
+        if fs::create_dir(&dir).is_err() && owner_of(&dir).is_none() {
             continue;
         }
         let lock = FileLock::try_acquire_exclusive(&owner);
         if let Ok(Some(lock)) = lock {
             let own = Held {
                 _lock: lock,
+                owner: owner_of(&dir),
                 in_use: true,
                 used: BTreeSet::new(),
             };
@@ -88,11 +98,20 @@ pub(super) fn open(target_dir: &Path, profile: &str, cas_root: &Path) -> Option<
     None
 }
 
+/// The lock file in `dir`, if both are what they seem and no links.
+fn owner_of(dir: &Path) -> Option<FileKey> {
+    let owner = dir.join(OWNER_LOCK);
+    if !is_directory(dir) || !is_file(&owner) {
+        return None;
+    }
+    crate::core::file_id::of(&owner).map(|id| id.key())
+}
+
 /// The directories in `profile_dir`.
 pub(crate) fn dirs(profile_dir: &Path) -> Vec<PathBuf> {
     (0..MOST)
         .map(|n| profile_dir.join(numbered(NAME, n)))
-        .filter(|dir| is_directory(dir) && dir.join(OWNER_LOCK).is_file())
+        .filter(|dir| owner_of(dir).is_some())
         .collect()
 }
 
@@ -228,5 +247,31 @@ mod tests {
         assert_eq!(open(), first, "free again");
         close(&first);
         close(&second);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_somebody_has_put_in_the_place_is_not_taken_for_the_old_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let open = || open(temp.path(), "debug", temp.path()).unwrap();
+        let first = open();
+        close(&first);
+        // `mitts clean`, and another build that runs now.
+        let away = temp.path().join("away");
+        fs::rename(&first, &away).unwrap();
+        fs::create_dir(&first).unwrap();
+        let other = FileLock::try_acquire_exclusive(&first.join(OWNER_LOCK)).unwrap();
+        assert!(other.is_some());
+        let next = open();
+        assert_ne!(next, first);
+        close(&next);
+        drop(other);
+        let next = open();
+        assert_eq!(next, first);
+        close(&next);
+        // A link to the directory whose lock this process had.
+        fs::remove_dir_all(&first).unwrap();
+        std::os::unix::fs::symlink(&away, &first).unwrap();
+        assert_ne!(open(), first);
     }
 }

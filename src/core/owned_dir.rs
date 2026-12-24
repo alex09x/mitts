@@ -34,6 +34,11 @@ pub(crate) fn is_directory(dir: &Path) -> bool {
     fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir())
 }
 
+/// Whether `path` is a file itself and no link to one.
+pub(crate) fn is_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
 /// `name`, `name-1`, `name-2`...: where builds at the same time each need a directory.
 pub(crate) fn numbered(name: &str, n: usize) -> String {
     match n {
