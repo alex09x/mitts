@@ -14,6 +14,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
+use super::git_source::GitSource;
+
 /// A TOML string without its quotes, of either kind.
 fn unquoted(value: &str) -> String {
     value.trim().trim_matches(['"', '\'']).to_string()
@@ -32,11 +34,21 @@ pub struct CargoLockPackage {
     pub dependencies: Vec<String>,
 }
 
+impl CargoLockPackage {
+    pub(super) fn is_from_git(&self, wanted: &GitSource) -> bool {
+        let source = self.source.as_deref().and_then(GitSource::parse);
+        source.is_some_and(|source| source.is_same_source(wanted))
+    }
+}
+
 /// Represents the parsed Cargo.lock file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CargoLock {
     pub version: u32,
     pub packages: Vec<CargoLockPackage>,
+    /// `[[patch.unused]]`: patches that no package of the graph has taken. Without them Cargo
+    /// calls the lock outdated.
+    pub unused_patches: Vec<CargoLockPackage>,
 }
 
 impl CargoLock {
@@ -44,7 +56,9 @@ impl CargoLock {
     pub fn parse(content: &str) -> Result<Self> {
         let mut version = 3u32;
         let mut packages = Vec::new();
+        let mut unused_patches = Vec::new();
         let mut cur_pkg: Option<CargoLockPackage> = None;
+        let mut is_unused = false;
         let mut in_dependencies = false;
 
         for line in content.lines() {
@@ -53,10 +67,16 @@ impl CargoLock {
                 continue;
             }
 
-            if trimmed == "[[package]]" {
+            if trimmed == "[[package]]" || trimmed == "[[patch.unused]]" {
                 if let Some(pkg) = cur_pkg.take() {
-                    packages.push(pkg);
+                    let list = if is_unused {
+                        &mut unused_patches
+                    } else {
+                        &mut packages
+                    };
+                    list.push(pkg);
                 }
+                is_unused = trimmed != "[[package]]";
                 cur_pkg = Some(CargoLockPackage {
                     name: String::new(),
                     version: String::new(),
@@ -114,10 +134,40 @@ impl CargoLock {
         }
 
         if let Some(pkg) = cur_pkg.take() {
-            packages.push(pkg);
+            let list = if is_unused {
+                &mut unused_patches
+            } else {
+                &mut packages
+            };
+            list.push(pkg);
         }
+        let mut lock = Self {
+            version,
+            packages,
+            unused_patches,
+        };
+        if version < 4 {
+            lock.for_each_source(|source| Some(GitSource::parse_plain(source)?.lock_source()));
+        }
+        Ok(lock)
+    }
 
-        Ok(Self { version, packages })
+    /// Before version 4 the name of a branch stands in a source as it is. In memory it is
+    /// always encoded, as in version 4 and in package ids.
+    fn for_each_source(&mut self, change: impl Fn(&str) -> Option<String>) {
+        let is_plain = |source: &str| source.starts_with("git+") && source.contains('?');
+        for package in self.packages.iter_mut().chain(&mut self.unused_patches) {
+            if let Some(source) = package.source.as_mut().filter(|source| is_plain(source)) {
+                *source = change(source).unwrap_or(std::mem::take(source));
+            }
+            for entry in &mut package.dependencies {
+                let (name, version, source) = super::dependency_check::parse_package_spec(entry);
+                let source = source.filter(|source| is_plain(source)).and_then(&change);
+                if let (Some(version), Some(source)) = (version, source) {
+                    *entry = super::resolve_graph::entries::full(name, version, Some(&source));
+                }
+            }
+        }
     }
 
     /// Reads and parses a Cargo.lock file from disk.
@@ -135,12 +185,17 @@ impl CargoLock {
         out.push_str("# It is not intended for manual editing.\n");
         out.push_str(&format!("version = {}\n", self.version));
 
-        let mut sorted_packages = self.packages.clone();
-        sorted_packages.sort_by(|a, b| a.name.cmp(&b.name).then(a.version.cmp(&b.version)));
-
-        for pkg in sorted_packages {
+        let mut lock = self.clone();
+        if self.version < 4 {
+            lock.for_each_source(|source| Some(GitSource::parse(source)?.plain_lock_source()));
+        }
+        lock.packages
+            .sort_by(super::resolve_graph::entries::compare);
+        let packages = lock.packages.iter().map(|pkg| ("package", pkg));
+        let unused = lock.unused_patches.iter().map(|pkg| ("patch.unused", pkg));
+        for (table, pkg) in packages.chain(unused) {
             out.push('\n');
-            out.push_str("[[package]]\n");
+            out.push_str(&format!("[[{table}]]\n"));
             out.push_str(&format!("name = \"{}\"\n", pkg.name));
             out.push_str(&format!("version = \"{}\"\n", pkg.version));
             if let Some(ref src) = pkg.source {
@@ -202,7 +257,9 @@ impl CargoLock {
                     })
                 })
                 .collect();
-            if !self.manifest_dependencies_locked(&toml, &patched, true) {
+            if !self.manifest_dependencies_locked(&toml, &patched, true)
+                || !self.patches_locked(&toml)
+            {
                 return Ok(false);
             }
             let root_dir = manifest_path.parent().unwrap_or(Path::new("."));
@@ -234,6 +291,30 @@ impl CargoLock {
         }
 
         Ok(true)
+    }
+
+    /// Whether the locked packages come from the patches of the root manifest: one is new, or
+    /// names another commit or repository now. A patch for a package that is not in the lock at
+    /// all changes nothing.
+    fn patches_locked(&self, toml: &super::manifest::CargoToml) -> bool {
+        let patches = toml.patch.values().flatten();
+        patches.into_iter().all(|(key, patch)| {
+            let super::manifest::TomlDependency::Detailed(patch) = patch else {
+                return true;
+            };
+            let name = patch.package_name.as_ref().unwrap_or(key);
+            let wanted = GitSource::of_dependency(patch).filter(|_| patch.path.is_none());
+            let is_it = |p: &CargoLockPackage| match &wanted {
+                Some(wanted) => p.is_from_git(wanted),
+                None => p.source.is_none(),
+            };
+            let named = |list: &[CargoLockPackage], is_it: &dyn Fn(&CargoLockPackage) -> bool| {
+                list.iter().any(|p| p.name == *name && is_it(p))
+            };
+            !named(&self.packages, &|_| true)
+                || named(&self.packages, &is_it)
+                || named(&self.unused_patches, &is_it)
+        })
     }
 
     /// Whether every non-path dependency of `toml`, of any kind and for any
@@ -316,18 +397,14 @@ impl CargoLock {
                 if d.path.is_some() {
                     return true;
                 }
-                if let Some(url) = d.git.as_deref() {
+                if let Some(wanted) = GitSource::of_dependency(d) {
                     let pkg_name = d.package_name.as_deref().unwrap_or(dep_name);
-                    let want = match (&d.tag, &d.branch, &d.rev) {
-                        (Some(t), _, _) => format!("git+{url}?tag={t}#"),
-                        (_, Some(b), _) => format!("git+{url}?branch={b}#"),
-                        (_, _, Some(r)) => format!("git+{url}?rev={r}#"),
-                        _ => format!("git+{url}#"),
-                    };
-                    return self.packages.iter().any(|p| {
-                        p.name == pkg_name
-                            && p.source.as_deref().is_some_and(|s| s.starts_with(&want))
-                    });
+                    let has_name = |p: &&CargoLockPackage| p.name == pkg_name;
+                    return self
+                        .packages
+                        .iter()
+                        .filter(has_name)
+                        .any(|p| patched.contains(pkg_name) || p.is_from_git(&wanted));
                 }
                 // `workspace = true` without its own version: the source is in the workspace
                 // table, which may name a path; any locked package of that name will do.

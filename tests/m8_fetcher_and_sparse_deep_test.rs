@@ -116,6 +116,7 @@ edition = "2021"
     let lock = CargoLock {
         version: 3,
         packages: vec![local_pkg, fake_pkg],
+        unused_patches: Vec::new(),
     };
     let fetch_all_res = fetcher
         .fetch_all(

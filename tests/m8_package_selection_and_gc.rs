@@ -30,6 +30,7 @@ fn test_m8_package_selection_target_not_found() {
             checksum: None,
             dependencies: vec![],
         }],
+        unused_patches: Vec::new(),
     };
     let manifests = HashMap::new();
     let root_toml = CargoToml::default();
@@ -74,6 +75,7 @@ fn test_m8_package_selection_transitive_graph() {
     let lockfile = CargoLock {
         version: 3,
         packages: vec![pkg_a.clone(), pkg_b.clone(), pkg_c.clone()],
+        unused_patches: Vec::new(),
     };
 
     let mut manifests = HashMap::new();

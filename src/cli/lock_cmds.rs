@@ -395,6 +395,7 @@ mod tests {
                     dependencies: Vec::new(),
                 })
                 .collect(),
+            unused_patches: Vec::new(),
         }
     }
 

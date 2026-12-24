@@ -94,6 +94,7 @@ fn test_m8_fetcher_offline_error_and_cached_accounting() {
     let lock = CargoLock {
         version: 3,
         packages: vec![no_source_pkg, cached_pkg],
+        unused_patches: Vec::new(),
     };
 
     let fetch_res = fetcher.fetch_all(&lock, &opt).unwrap();

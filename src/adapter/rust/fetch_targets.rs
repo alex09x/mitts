@@ -194,6 +194,7 @@ pub fn fetch_for_targets(
             let sub = CargoLock {
                 version: lock.version,
                 packages: remote.values().cloned().collect(),
+                unused_patches: Vec::new(),
             };
             let got = fetcher.fetch_all(&sub, opt)?;
             result.total_packages += got.total_packages;

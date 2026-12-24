@@ -33,6 +33,7 @@ fn selected_root_union_keeps_both_dependency_closures() {
             make("left", vec![]),
             make("right", vec![]),
         ],
+        unused_patches: Vec::new(),
     };
     let options = RustBuildOptions {
         package: Some("a".into()),

@@ -156,7 +156,7 @@ fn a_git_package_with_two_versions_of_a_renamed_crate_lists_both_in_the_lock() {
         &app.join("Cargo.toml"),
         &format!(
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\
-             user = {{ git = \"file://{}\" }}\n",
+             user = {{ git = \"file://{}\", features = [\"more\"] }}\n",
             repo.display()
         ),
     );
@@ -199,8 +199,8 @@ fn a_git_package_with_two_versions_of_a_renamed_crate_lists_both_in_the_lock() {
         user.contains("\"twin 1.0.0\"") && user.contains("\"twin 2.0.0\""),
         "both versions listed, qualified:\n{user}"
     );
-    // The git package's `more = ["twin-1/more"]` enters the lock, as Cargo would write it
-    // for a default build that turns `more` on: twin 1's optional `helper` is locked.
+    // `more = ["twin-1/more"]` of the git package is on, so twin 1's optional `helper` is
+    // locked.
     let twin1 = lock
         .split("[[package]]")
         .find(|p| p.contains("name = \"twin\"") && p.contains("version = \"1.0.0\""))

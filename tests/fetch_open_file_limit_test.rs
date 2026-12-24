@@ -155,6 +155,7 @@ fn fetching_many_crates_fits_in_the_open_file_limit_of_a_macos_terminal() {
                 dependencies: Vec::new(),
             })
             .collect(),
+        unused_patches: Vec::new(),
     };
     let store = SourceStore::new(temp.path().join("store")).unwrap();
     let fetcher = CrateFetcher::new(store.clone());

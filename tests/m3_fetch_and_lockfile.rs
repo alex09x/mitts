@@ -149,6 +149,7 @@ fn test_cargolock_fast_path_validation() {
                 dependencies: Vec::new(),
             },
         ],
+        unused_patches: Vec::new(),
     };
     lock.write_to_file(&lock_path).expect("write lock");
 

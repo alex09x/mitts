@@ -227,6 +227,7 @@ edition = "2021"
     let lockfile = CargoLock {
         version: 3,
         packages: vec![lock_pkg.clone()],
+        unused_patches: Vec::new(),
     };
 
     let mut units = vec![

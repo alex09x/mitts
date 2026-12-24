@@ -12,143 +12,37 @@
 //! requirement picks the highest non-yanked version it allows, features flow along the
 //! edges, and an optional dependency enters the graph only when a feature turns it on.
 //! Requirements that overlap one compatibility range share one version; incompatible
-//! ones get their own. A patched package replaces its registry version.
+//! ones get their own. A patched package takes the place of the versions it stands for.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use semver::{Version, VersionReq};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use super::git_resolve::GitResolver;
+use super::local_packages::{is_local, named_source, LocalPackages};
 use super::lockfile::{CargoLock, CargoLockPackage};
-use super::registry_config::index_to_lock_source;
 use super::resolver::{ManifestDirectDep, NativeResolver};
-use super::sparse_index::{SparseIndexDep, SparseIndexEntry};
+use super::sparse_index::SparseIndexEntry;
+use node::{all_features, node_offers, Node};
+
+pub(crate) mod entries;
+mod node;
 
 type Key = (String, String);
 
-struct Node {
-    name: String,
-    version: String,
-    source: Option<String>,
-    checksum: String,
-    deps: Vec<SparseIndexDep>,
-    features: HashMap<String, Vec<String>>,
-    /// Optional dependencies without a `dep:` reference have an implicit feature.
-    implicit: HashSet<String>,
-    enabled: BTreeSet<String>,
-    activated: HashSet<String>,
-    requested: HashSet<String>,
-    /// `(package, requirement)` per edge: one package may depend on two versions of a
-    /// crate under two names (serde_with: `schemars` 0.9 and 1), and each must stay.
-    dependencies: BTreeSet<(String, String)>,
-    /// A git, path or patched package: no index feature table to check against.
-    opaque: bool,
+/// A source, a package name and a requirement.
+pub(crate) type Asked = (Key, String);
+
+/// What requirements resolve to.
+pub(crate) struct Graph {
+    /// With every dependency entry written in full (see [`entries`]).
+    pub lock: CargoLock,
+    /// The entry that each request of the graph and of its roots got.
+    pub answers: HashMap<Asked, String>,
 }
 
-impl Node {
-    fn from_entry(entry: &SparseIndexEntry, source: &str) -> Self {
-        let deps: Vec<SparseIndexDep> = entry
-            .deps
-            .iter()
-            .filter(|d| d.kind.as_deref() != Some("dev"))
-            .cloned()
-            .collect();
-        let features = all_features(entry);
-        let explicit: HashSet<String> = features
-            .values()
-            .flatten()
-            .filter_map(|v| v.strip_prefix("dep:").map(str::to_string))
-            .collect();
-        let implicit = deps
-            .iter()
-            .filter(|d| d.optional && !explicit.contains(&d.name))
-            .map(|d| d.name.clone())
-            .collect();
-        Self {
-            name: entry.name.clone(),
-            version: entry.vers.clone(),
-            source: Some(source.to_string()),
-            checksum: entry.cksum.clone(),
-            deps,
-            features,
-            implicit,
-            enabled: BTreeSet::new(),
-            activated: HashSet::new(),
-            requested: HashSet::new(),
-            dependencies: BTreeSet::new(),
-            opaque: false,
-        }
-    }
-
-    /// A git, path or patched package whose dependencies were already handed to the queue.
-    fn opaque(pkg: &CargoLockPackage) -> Self {
-        Self {
-            name: pkg.name.clone(),
-            version: pkg.version.clone(),
-            source: pkg.source.clone(),
-            checksum: pkg.checksum.clone().unwrap_or_default(),
-            deps: Vec::new(),
-            features: HashMap::new(),
-            implicit: HashSet::new(),
-            enabled: BTreeSet::new(),
-            activated: HashSet::new(),
-            requested: HashSet::new(),
-            // Already written as lock entries ("name" or "name version").
-            dependencies: pkg
-                .dependencies
-                .iter()
-                .map(|d| (d.clone(), String::new()))
-                .collect(),
-            opaque: true,
-        }
-    }
-
-    fn is_optional(&self, dep: &str) -> bool {
-        self.deps.iter().any(|d| d.name == dep && d.optional)
-    }
-
-    /// Enables features, closing over their definitions; returns features newly requested
-    /// on dependencies (by dependency name).
-    fn enable(&mut self, feats: &[String]) -> HashMap<String, Vec<String>> {
-        let mut dep_reqs: HashMap<String, Vec<String>> = HashMap::new();
-        let mut stack: Vec<String> = feats.to_vec();
-        while let Some(f) = stack.pop() {
-            if let Some(vals) = self.features.get(&f).cloned() {
-                if !self.enabled.insert(f) {
-                    continue;
-                }
-                for v in vals {
-                    if let Some(d) = v.strip_prefix("dep:") {
-                        self.activate(d);
-                    } else if let Some((d, df)) = v.split_once('/') {
-                        // `dep?/feat` is weak: a build leaves an inactive optional dependency
-                        // out. Cargo's resolver, and so Cargo.lock, still includes it with the
-                        // requested feature; a lockfile that omitted it is rejected by
-                        // `cargo --locked`. Whether the build uses it is decided by the
-                        // feature graph, not here.
-                        let d = d.strip_suffix('?').unwrap_or(d);
-                        self.activate(d);
-                        dep_reqs
-                            .entry(d.to_string())
-                            .or_default()
-                            .push(df.to_string());
-                    } else {
-                        stack.push(v);
-                    }
-                }
-            } else if self.implicit.contains(&f) && self.enabled.insert(f.clone()) {
-                self.activate(&f);
-            }
-            // An unknown feature on a dependency is ignored, as Cargo ignores it there.
-        }
-        dep_reqs
-    }
-
-    fn activate(&mut self, dep: &str) {
-        if self.is_optional(dep) {
-            self.activated.insert(dep.to_string());
-        }
-    }
+/// Whether `version` is one that `req` takes; an empty requirement takes all.
+fn accepts(req: &str, version: &str) -> bool {
+    req.is_empty() || Version::parse(version).is_ok_and(|v| req_of(req).matches(&v))
 }
 
 fn req_of(req: &str) -> VersionReq {
@@ -204,30 +98,6 @@ struct Restart {
     features: Vec<String>,
 }
 
-/// Whether an already chosen node offers `wanted`. A git, path or patched node knows no
-/// feature table here and is taken as it is.
-fn node_offers(node: &Node, wanted: &[String]) -> bool {
-    if node.opaque {
-        return true;
-    }
-    wanted
-        .iter()
-        .all(|f| f == "default" || node.features.contains_key(f) || node.implicit.contains(f))
-}
-
-/// The feature table crates.io publishes in two parts: `features2` holds the ones that use
-/// `dep:` or `?/` syntax, which older Cargo versions could not read.
-fn all_features(entry: &SparseIndexEntry) -> HashMap<String, Vec<String>> {
-    let mut features = entry.features.clone();
-    for (name, values) in &entry.features2 {
-        features
-            .entry(name.clone())
-            .or_default()
-            .extend(values.iter().cloned());
-    }
-    features
-}
-
 /// Whether `entry` offers every feature in `wanted`: a declared feature, or the implicit
 /// feature of an optional dependency that no `dep:` entry hides. Cargo skips a version
 /// that lacks a requested feature (rsa 0.10.0 dropped `sha2`, which crypto-glue asks for).
@@ -251,6 +121,17 @@ fn has_features(entry: &SparseIndexEntry, wanted: &[String]) -> bool {
                     && !hidden.contains(f.as_str())
             })
     })
+}
+
+/// The entries of `key` without the versions that backtracking has ruled out.
+fn allowed(
+    entries: &[SparseIndexEntry],
+    key: &Key,
+    excluded: &HashSet<(Key, String)>,
+) -> Vec<SparseIndexEntry> {
+    let is_excluded = |e: &&SparseIndexEntry| excluded.contains(&(key.clone(), e.vers.clone()));
+    let entries = entries.iter().filter(|e| !is_excluded(e));
+    entries.cloned().collect()
 }
 
 /// The version for `reqs`: a version the existing lock pins (`preferred`) when one still
@@ -376,7 +257,7 @@ impl NativeResolver {
         &self,
         roots: &[ManifestDirectDep],
         offline: bool,
-    ) -> Result<CargoLock> {
+    ) -> Result<Graph> {
         self.rust_affected.lock().unwrap().clear();
         self.set_relaxed(HashSet::new(), false);
         let result = self.resolve_graph_with_limit(roots, offline);
@@ -403,7 +284,7 @@ impl NativeResolver {
 
     /// One attempt under the current relaxation: `Ok(None)` when the graph has no solution,
     /// any other error (fetch, configuration) passed on unchanged.
-    fn try_relaxed(&self, roots: &[ManifestDirectDep], offline: bool) -> Result<Option<CargoLock>> {
+    fn try_relaxed(&self, roots: &[ManifestDirectDep], offline: bool) -> Result<Option<Graph>> {
         match self.resolve_graph_with_limit(roots, offline) {
             Ok(lock) => Ok(Some(lock)),
             Err(e) if e.downcast_ref::<Unsatisfiable>().is_some() => Ok(None),
@@ -415,7 +296,7 @@ impl NativeResolver {
         &self,
         roots: &[ManifestDirectDep],
         offline: bool,
-    ) -> Result<Option<CargoLock>> {
+    ) -> Result<Option<Graph>> {
         let affected: Vec<String> = self.rust_affected.lock().unwrap().clone();
         for one in &affected {
             self.set_relaxed(HashSet::from([one.clone()]), false);
@@ -471,7 +352,7 @@ impl NativeResolver {
         &self,
         roots: &[ManifestDirectDep],
         offline: bool,
-    ) -> Result<CargoLock> {
+    ) -> Result<Graph> {
         let mut index_cache: HashMap<Key, Vec<SparseIndexEntry>> = HashMap::new();
         let mut budget = RESOLVE_ATTEMPTS;
         let mut stack: Vec<HashSet<(Key, String)>> = vec![HashSet::new()];
@@ -534,7 +415,7 @@ impl NativeResolver {
         index_cache: &mut HashMap<Key, Vec<SparseIndexEntry>>,
         excluded: &HashSet<(Key, String)>,
         budget: &mut usize,
-    ) -> Result<CargoLock> {
+    ) -> Result<Graph> {
         let mut pins: HashMap<PinKey, Pin> = HashMap::new();
         loop {
             if *budget == 0 {
@@ -573,7 +454,7 @@ impl NativeResolver {
         pins: &HashMap<PinKey, Pin>,
         index_cache: &mut HashMap<Key, Vec<SparseIndexEntry>>,
         excluded: &HashSet<(Key, String)>,
-    ) -> Result<std::result::Result<CargoLock, Restart>> {
+    ) -> Result<std::result::Result<Graph, Restart>> {
         let patches = self.patches.lock().unwrap().clone();
         let config = self.config.lock().unwrap().clone();
         let preferred = self.preferred.lock().unwrap().clone();
@@ -583,11 +464,14 @@ impl NativeResolver {
         // For each registry package requested by another registry package: that parent and
         // its version, to blame when the request has no solution.
         let mut parent_of: HashMap<Key, Vec<(Key, String)>> = HashMap::new();
-        let mut git = GitResolver::for_cache_dir(self.cache_dir.as_deref(), config.clone())
-            .with_pins(self.git_pins.lock().unwrap().clone());
+        let mut packages = self.local_packages.lock().unwrap();
+        let packages = packages.get_or_insert_with(|| {
+            let pins = self.git_pins.lock().unwrap().clone();
+            LocalPackages::new(self.cache_dir.as_deref(), config, pins)
+        });
         let mut nodes: Vec<Node> = Vec::new();
         let mut by_key: HashMap<Key, Vec<usize>> = HashMap::new();
-        let mut extra: Vec<CargoLockPackage> = Vec::new();
+        let mut answers: HashMap<Asked, usize> = HashMap::new();
         let mut requested_by: HashMap<Key, String> = HashMap::new();
         let mut seen: HashSet<(Key, String, Vec<String>, bool)> = HashSet::new();
         let mut queue: VecDeque<ManifestDirectDep> = roots.iter().cloned().collect();
@@ -606,30 +490,101 @@ impl NativeResolver {
             let to_fetch: Vec<Key> = wave
                 .iter()
                 .map(key)
-                .filter(|k| !index_cache.contains_key(k) && patches.get(&k.0, &k.1).is_none())
+                .filter(|k| {
+                    let is_there = index_cache.contains_key(k) || is_local(&k.0);
+                    !is_there && patches.get(&k.0, &k.1).is_none()
+                })
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
             self.fetch_entries(&to_fetch, offline, index_cache)?;
 
             for r in wave {
-                let k = key(&r);
-                let existing = by_key.get(&k).and_then(|idxs| {
-                    idxs.iter()
-                        .copied()
-                        .find(|&i| {
-                            Version::parse(&nodes[i].version)
-                                .is_ok_and(|v| req_of(&r.req).matches(&v))
-                        })
-                        .map(Ok)
-                        .or_else(|| {
-                            idxs.iter()
-                                .copied()
-                                .find(|&i| {
-                                    same_compat_range(&nodes[i].version, &lowest_bound(&r.req))
-                                })
-                                .map(Err)
-                        })
+                let asked = key(&r);
+                let mut k = asked.clone();
+                // Why a patch does not answer this request.
+                let mut refused = None;
+                if let Some((dir, dep)) = patches.get(&r.source, &r.name) {
+                    let name = dep.package_name.as_ref().unwrap_or(&r.name);
+                    let patch = (packages.source_of(dep, dir)?, name.clone());
+                    let package = packages.get(&patch, offline);
+                    let package = package.with_context(|| format!("patch for `{}`", r.name))?;
+                    let version = &package.entry.vers;
+                    if accepts(&r.req, version) {
+                        k = patch;
+                    } else {
+                        refused = Some(format!(
+                            "patch for `{}` has version {version}, which does not satisfy the requirement `{}`",
+                            r.name, r.req
+                        ));
+                    }
+                }
+                let refuse = |message: &str, other: Option<anyhow::Error>| {
+                    let message = match other {
+                        Some(other) => format!("{message}, and there is no other: {other:#}"),
+                        None => message.to_string(),
+                    };
+                    anyhow::Error::new(Unsatisfiable {
+                        message,
+                        blame: parent_of.get(&asked).cloned().unwrap_or_default(),
+                    })
+                };
+                if is_local(&k.0) {
+                    let package = packages.get(&k, offline)?;
+                    let entry = &package.entry;
+                    if !accepts(&r.req, &entry.vers) {
+                        let (name, version, req) = (&entry.name, &entry.vers, &r.req);
+                        let (at, by) = (&k.0, requested_by.get(&asked));
+                        let by = by.map(|by| format!(" (required by {by})"));
+                        let by = by.unwrap_or_default();
+                        let message = format!(
+                            "{name}{by} is {version} in {at}, which does not satisfy `{req}`"
+                        );
+                        return Err(refuse(&message, None));
+                    }
+                    if !by_key.contains_key(&k) {
+                        by_key.insert(k.clone(), vec![nodes.len()]);
+                        nodes.push(Node::local(&package));
+                    }
+                } else if !index_cache.contains_key(&k) {
+                    // Asked for only because the patch was refused.
+                    let fetched =
+                        self.fetch_entries(std::slice::from_ref(&k), offline, index_cache);
+                    fetched.map_err(|other| match &refused {
+                        Some(message) => refuse(message, Some(other)),
+                        None => other,
+                    })?;
+                }
+                let known = by_key.get(&k).map(Vec::as_slice).unwrap_or_default();
+                let fits = |i: &usize| accepts(&r.req, &nodes[*i].version);
+                // One version for each compatibility range, and the highest one for each
+                // requirement: `>=0.59` next to `0.60` gets 0.61 of its own, as with Cargo.
+                let range = match known {
+                    [] => None,
+                    _ if is_local(&k.0) => None,
+                    _ => {
+                        let locked = preferred.get(&k).map(Vec::as_slice).unwrap_or_default();
+                        let entries: Vec<SparseIndexEntry> =
+                            allowed(&index_cache[&k], &k, excluded);
+                        let req = std::slice::from_ref(&r.req);
+                        let limit = rust_limit;
+                        let pick = pick_version(&entries, req, &r.features, locked, limit);
+                        pick.map(|pick| compat_range(&pick.vers))
+                    }
+                };
+                let in_range = |i: &usize| {
+                    let own = compat_range(&nodes[*i].version);
+                    range.as_ref().is_none_or(|range| *range == own)
+                };
+                let conflicts =
+                    |i: &usize| same_compat_range(&nodes[*i].version, &lowest_bound(&r.req));
+                let existing = known
+                    .iter()
+                    .find(|i| fits(i) && in_range(i))
+                    .map(|i| Ok(*i));
+                let existing = existing.or_else(|| {
+                    let other = known.iter().find(|i| !fits(i) && conflicts(i));
+                    other.map(|i| Err(*i))
                 });
                 let idx = match existing {
                     // The version fits but lacks a feature this edge asks for: restart with
@@ -643,18 +598,6 @@ impl NativeResolver {
                     }
                     Some(Ok(i)) => i,
                     Some(Err(conflicting)) => {
-                        // A patched package has one version, which pins cannot move: a
-                        // request it does not satisfy is a conflict of this branch, blamed on
-                        // the versions that asked for it so the search can avoid them.
-                        if patches.get(&r.source, &r.name).is_some() {
-                            return Err(anyhow::Error::new(Unsatisfiable {
-                                message: format!(
-                                    "patch for `{}` has version {}, which does not satisfy the requirement `{}`",
-                                    r.name, nodes[conflicting].version, r.req
-                                ),
-                                blame: parent_of.get(&k).cloned().unwrap_or_default(),
-                            }));
-                        }
                         // Same compatibility range, no shared version yet: restart with both
                         // requirements pinned, as a unifying resolver would.
                         return Ok(Err(Restart {
@@ -664,36 +607,9 @@ impl NativeResolver {
                         }));
                     }
                     None => {
-                        let node = if let Some((base, dep)) = patches.get(&r.source, &r.name) {
-                            let res = super::patch_resolve::resolve_patch(
-                                &mut git, &config, &r.name, base, dep, offline,
-                            )?;
-                            let primary =
-                                res.primary.expect("patch resolution has a primary package");
-                            if !Version::parse(&primary.version)
-                                .is_ok_and(|v| req_of(&r.req).matches(&v))
-                            {
-                                // A conflict of this branch: a parent version that asked
-                                // for it may be ruled out and another branch tried.
-                                return Err(anyhow::Error::new(Unsatisfiable {
-                                    message: format!(
-                                        "patch for `{}` has version {}, which does not satisfy the requirement `{}`",
-                                        r.name, primary.version, r.req
-                                    ),
-                                    blame: parent_of.get(&k).cloned().unwrap_or_default(),
-                                }));
-                            }
-                            queue.extend(res.registry_deps);
-                            extra.extend(res.packages);
-                            Node::opaque(&primary)
-                        } else {
+                        let node = {
                             // Without the versions ruled out by backtracking.
-                            let entries: Vec<SparseIndexEntry> = index_cache[&k]
-                                .iter()
-                                .filter(|e| !excluded.contains(&(k.clone(), e.vers.clone())))
-                                .cloned()
-                                .collect();
-                            let entries = &entries;
+                            let entries = &allowed(&index_cache[&k], &k, excluded);
                             let locked = preferred.get(&k).cloned().unwrap_or_default();
                             let mut reqs = vec![r.req.clone()];
                             let mut wanted = r.features.clone();
@@ -736,13 +652,16 @@ impl NativeResolver {
                                         reqs.join(" and ")
                                     )
                                 };
-                                anyhow::Error::new(Unsatisfiable {
-                                    message: format!(
-                                        "resolving {} {}{by} from {}: {what}",
-                                        r.name, r.req, r.source
-                                    ),
-                                    blame: parent_of.get(&k).cloned().unwrap_or_default(),
-                                })
+                                let message = format!(
+                                    "resolving {} {}{by} from {}: {what}",
+                                    r.name, r.req, r.source
+                                );
+                                match &refused {
+                                    Some(refused) => {
+                                        refuse(refused, Some(anyhow::anyhow!(message)))
+                                    }
+                                    None => refuse(&message, None),
+                                }
                             })?;
                             // Where the Rust limit changes the pick: a candidate for relaxing
                             // it if the graph turns out to have no solution.
@@ -766,6 +685,8 @@ impl NativeResolver {
                     }
                 };
 
+                answers.insert((asked, r.req.clone()), idx);
+
                 let mut feats = r.features.clone();
                 if r.default_features && nodes[idx].features.contains_key("default") {
                     feats.push("default".to_string());
@@ -786,17 +707,13 @@ impl NativeResolver {
                         continue;
                     }
                     let pkg_name = d.package.clone().unwrap_or_else(|| d.name.clone());
-                    let source = d
-                        .registry
-                        .as_deref()
-                        .map(index_to_lock_source)
-                        .unwrap_or_else(|| parent_source.clone());
+                    let source = d.registry.as_deref().map(named_source);
+                    let source = source.unwrap_or_else(|| parent_source.clone());
+                    let target = (source.clone(), pkg_name.clone());
                     nodes[idx]
                         .dependencies
-                        .insert((pkg_name.clone(), d.req.clone()));
-                    requested_by
-                        .entry((source.clone(), pkg_name.clone()))
-                        .or_insert_with(|| parent.clone());
+                        .insert((target.clone(), d.req.clone()));
+                    requested_by.entry(target).or_insert_with(|| parent.clone());
                     // A registry parent can be backtracked (another version tried); a path or
                     // workspace one cannot.
                     let parent_is_registry = nodes[idx]
@@ -825,81 +742,50 @@ impl NativeResolver {
             }
         }
 
-        // Cargo writes "name version" for a dependency whose name several packages of the
-        // lock share (tonic: strum 0.27 and 0.28); a bare name would be ambiguous when the
-        // lock is read back. The dependent's own requirement picks the version.
-        let mut versions_by_name: HashMap<String, Vec<String>> = HashMap::new();
-        for n in &nodes {
-            versions_by_name
-                .entry(n.name.clone())
-                .or_default()
-                .push(n.version.clone());
-        }
-        for p in &extra {
-            versions_by_name
-                .entry(p.name.clone())
-                .or_default()
-                .push(p.version.clone());
-        }
-        let qualify = |n: &Node, (dep, edge_req): &(String, String)| -> String {
-            let dep = dep.as_str();
-            if dep.contains(' ') {
-                return dep.to_string();
-            }
-            let Some(versions) = versions_by_name.get(dep).filter(|v| v.len() > 1) else {
-                return dep.to_string();
-            };
-            // The edge's own requirement; an opaque node's edges carry none.
-            let req = if edge_req.is_empty() {
-                n.deps
-                    .iter()
-                    .find(|d| d.package.as_deref().unwrap_or(&d.name) == dep)
-                    .and_then(|d| semver::VersionReq::parse(&d.req).ok())
-            } else {
-                semver::VersionReq::parse(edge_req).ok()
-            };
-            let Some(req) = req else {
-                return dep.to_string();
-            };
-            let chosen = versions
-                .iter()
-                .filter_map(|v| semver::Version::parse(v).ok().filter(|pv| req.matches(pv)))
-                .max();
-            match chosen {
-                Some(v) => format!("{dep} {v}"),
-                None => dep.to_string(),
-            }
+        let entry = |idx: &usize| {
+            let node = &nodes[*idx];
+            entries::full(&node.name, &node.version, node.source.as_deref())
         };
-        let mut packages: Vec<CargoLockPackage> = nodes
+        let answers = answers
             .iter()
-            .map(|n| CargoLockPackage {
-                name: n.name.clone(),
-                version: n.version.clone(),
-                source: n.source.clone(),
-                checksum: (!n.checksum.is_empty()).then_some(n.checksum.clone()),
-                // Two edges to one version (a normal and a build dependency) are one entry.
-                dependencies: n
-                    .dependencies
-                    .iter()
-                    .map(|d| qualify(n, d))
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect(),
-            })
-            .collect();
-        for p in extra {
-            if !packages
+            .map(|(asked, idx)| (asked.clone(), entry(idx)));
+        let answers: HashMap<Asked, String> = answers.collect();
+        let locked = nodes.iter().map(|node| CargoLockPackage {
+            name: node.name.clone(),
+            version: node.version.clone(),
+            source: node.source.clone(),
+            checksum: (!node.checksum.is_empty()).then(|| node.checksum.clone()),
+            dependencies: node
+                .dependencies
                 .iter()
-                .any(|q| q.name == p.name && q.version == p.version && q.source == p.source)
-            {
-                packages.push(p);
-            }
-        }
-        packages.sort_by(|a, b| a.name.cmp(&b.name).then(a.version.cmp(&b.version)));
-        Ok(Ok(CargoLock {
+                .filter_map(|asked| answers.get(asked).cloned())
+                .collect(),
+        });
+        let mut lock = CargoLock {
             version: 3,
-            packages,
-        }))
+            packages: locked.collect(),
+            unused_patches: Vec::new(),
+        };
+        lock.packages.sort_by(entries::compare);
+        // Cargo notes the patches that no requirement took.
+        for (name, (dir, dep)) in patches.all() {
+            let name = dep.package_name.as_deref().unwrap_or(name);
+            let key = (packages.source_of(dep, dir)?, name.to_string());
+            if by_key.contains_key(&key) {
+                continue;
+            }
+            let package = packages.get(&key, offline);
+            let package = package.with_context(|| format!("patch for `{name}`"))?;
+            lock.unused_patches.push(CargoLockPackage {
+                name: package.entry.name.clone(),
+                version: package.entry.vers.clone(),
+                source: package.source.clone(),
+                checksum: None,
+                dependencies: Vec::new(),
+            });
+        }
+        lock.unused_patches.sort_by(entries::compare);
+        Ok(Ok(Graph { lock, answers }))
     }
 
     /// Fetches the index entries of `keys`, in parallel when there are several.
