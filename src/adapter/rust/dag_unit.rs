@@ -87,8 +87,12 @@ pub(crate) fn execute_unit(
     let (staging_dir, _staging_release) = match staging_dir_holder {
         Some(s) => (s, None),
         None => {
-            let dir =
-                super::dag_unit_build_script::create_unit_staging_dir(ctx, unit, &clean_crate)?;
+            let dir = super::dag_unit_build_script::create_unit_staging_dir(
+                ctx,
+                unit,
+                &clean_crate,
+                false,
+            )?;
             let guard = super::compiler_args::incremental::StableStageRelease(dir.clone());
             (dir, Some(guard))
         }

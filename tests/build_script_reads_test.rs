@@ -118,6 +118,12 @@ fn a_crate_in_the_cache_has_the_library_it_was_compiled_with() {
 /// `sqlx migrate build-script` writes such a script: the macro cannot say what it reads.
 #[test]
 fn a_file_the_script_watches_may_be_read_by_a_macro() {
+    for incremental in ["1", "0"] {
+        read_by_a_macro(incremental);
+    }
+}
+
+fn read_by_a_macro(incremental: &'static str) {
     let script = "fn main() { println!(\"cargo:rerun-if-changed=migrations\"); }\n";
     let read = "use proc_macro::TokenStream;\n\
                 #[proc_macro]\n\
@@ -129,7 +135,7 @@ fn a_file_the_script_watches_may_be_read_by_a_macro() {
         "app",
         "[dependencies]\nread = { path = \"read\" }\n[workspace]\nmembers = [\"read\"]\n",
     );
-    let project = Project::new(&[
+    let mut project = Project::new(&[
         ("ws/Cargo.toml", &app),
         ("ws/build.rs", script),
         (
@@ -143,6 +149,7 @@ fn a_file_the_script_watches_may_be_read_by_a_macro() {
         ),
         ("ws/read/src/lib.rs", read),
     ]);
+    project.incremental = incremental;
     assert_eq!(project.run(), (2, "one".to_string()));
     project.write("ws/migrations/1.sql", "two\n");
     assert_eq!(project.run(), (1, "two".to_string()));

@@ -24,8 +24,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn debug_objects(deps: &Path) -> BTreeMap<PathBuf, (u64, u64)> {
-    let of_programs = deps.with_file_name(".mitts-objects");
-    let of_programs = fs::read_dir(of_programs).into_iter().flatten().flatten();
+    // A compile that is not incremental goes into the other one of the first two.
+    let of_programs = [".mitts-objects", ".mitts-objects-1"].map(|dir| deps.with_file_name(dir));
+    let of_programs = of_programs.iter().flat_map(fs::read_dir);
+    let of_programs = of_programs.flatten().flatten();
     let mut dirs: Vec<PathBuf> = of_programs.map(|entry| entry.path()).collect();
     dirs.push(deps.to_path_buf());
     dirs.iter()

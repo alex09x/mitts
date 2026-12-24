@@ -59,6 +59,8 @@ struct Project {
     _temp: tempfile::TempDir,
     dir: PathBuf,
     ws: PathBuf,
+    /// `CARGO_INCREMENTAL`. Without it rustc gives the objects of every compile the same names.
+    incremental: &'static str,
 }
 
 impl Project {
@@ -71,6 +73,7 @@ impl Project {
             _temp: temp,
             dir,
             ws,
+            incremental: "1",
         }
     }
 
@@ -88,6 +91,7 @@ impl Project {
             .current_dir(&self.ws)
             .env("MITTS_CACHE_DIR", self.dir.join("cache"))
             .env("RUST_BACKTRACE", "1")
+            .env("CARGO_INCREMENTAL", self.incremental)
             .output()
             .unwrap()
     }
@@ -160,7 +164,16 @@ fn a_backtrace_names_the_lines_of_every_crate() {
 /// The files the map names have to last as long as the program does.
 #[test]
 fn the_lines_stay_after_other_builds() {
-    let project = Project::new();
+    for incremental in ["1", "0"] {
+        let project = Project {
+            incremental,
+            ..Project::new()
+        };
+        lines_stay_after_other_builds(&project);
+    }
+}
+
+fn lines_stay_after_other_builds(project: &Project) {
     project.build();
     let app = fs::metadata(project.ws.join("target/debug/app")).unwrap();
 
@@ -186,6 +199,22 @@ fn the_lines_stay_after_other_builds() {
     fs::write(project.ws.join("src/main.rs"), main).unwrap();
     project.build();
     assert_eq!(project.run().last().unwrap(), "./src/main.rs:4:5");
+    // Only the objects of the last program are left, once the last test has it as well: what a
+    // test has used is not compiled again for the next one.
+    let output = project.mitts(&["test", "--workspace", "--no-run"]);
+    assert!(output.status.success());
+    let debug = project.ws.join("target/debug");
+    let roots = [".mitts-objects", ".mitts-objects-1"].map(|root| debug.join(root));
+    let units = roots.iter().flat_map(fs::read_dir).flatten();
+    let units = units.map(|unit| unit.unwrap().path());
+    let of_app = units.filter(|unit| {
+        let name = unit.file_name().unwrap().to_string_lossy().into_owned();
+        let mut files = fs::read_dir(unit).into_iter().flatten().flatten();
+        name.starts_with("app-")
+            && files.any(|file| file.path().extension().is_some_and(|e| e == "o"))
+    });
+    // The program and its unit tests.
+    assert_eq!(of_app.count(), 2);
 }
 
 /// The directory for the objects of a program is taken while another process compiles it.

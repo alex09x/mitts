@@ -20,13 +20,19 @@ pub struct Project {
     _temp: tempfile::TempDir,
     /// `ws` with the project, `sys` for libraries outside of it, and the cache.
     pub dir: PathBuf,
+    /// `CARGO_INCREMENTAL`.
+    pub incremental: &'static str,
 }
 
 impl Project {
     pub fn new(files: &[(&str, &str)]) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().to_path_buf();
-        let project = Self { _temp: temp, dir };
+        let project = Self {
+            _temp: temp,
+            dir,
+            incremental: "1",
+        };
         for (file, text) in files {
             project.write(file, text);
         }
@@ -54,6 +60,7 @@ impl Project {
             // Flags for the target in the user's configuration would replace those of a test.
             .env("CARGO_HOME", self.dir.join("cargo"))
             .env("MITTS_FAST_LOCK", "1")
+            .env("CARGO_INCREMENTAL", self.incremental)
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&output.stderr).into_owned();

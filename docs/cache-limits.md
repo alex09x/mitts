@@ -96,9 +96,10 @@ Two directories are there on macOS only, both in `target/<profile>`:
   build that runs beside another one uses `.mitts-deps-1`, and so on. A file that no build has
   used for a week is removed.
 - `.mitts-objects` has the object files of your own programs and tests, which a backtrace and a
-  debugger read. A compile that succeeds replaces those of the one before. Two commands that
-  compile the same program at the same time use `.mitts-objects-1` as well; it is cleared when
-  its program has been replaced.
+  debugger read. A compile that succeeds replaces those of the one before. Without incremental
+  compilation, as with `--release`, their names are the same each time, so the next compile
+  goes into `.mitts-objects-1` and the one after it back. Two commands that compile the same
+  program at the same time use both. A directory is cleared when its program has been replaced.
 
 ## Uncached builds do not use the shared store
 
