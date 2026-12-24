@@ -37,7 +37,7 @@ holds its `.cargo` directory.
 | `install.root` | `CARGO_INSTALL_ROOT` | Where `mitts install` puts `bin/`; `--root` wins. |
 | `cargo-new.vcs` | `CARGO_CARGO_NEW_VCS` | Default `--vcs` of `mitts new` / `init` (`git`, `hg`, `pijul`, `fossil` or `none`). |
 | `unstable.build-std`, `unstable.build-std-features` | | Nightly toolchains only, as in Cargo; see [`-Z build-std`](cargo-commands.md#-z-build-std). |
-| `resolver.incompatible-rust-versions` | `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS` | `fallback`: a new lock entry prefers the highest version whose `rust-version` the workspace's lowest `rust-version` (else the rustc in use) supports; `allow`: the highest version. Default `fallback` with resolver "3" (edition 2024), else `allow`. `--ignore-rust-version` means `allow`. |
+| `resolver.incompatible-rust-versions` | `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS` | `fallback`: a new lock entry gets the version whose `rust-version` suits the most members of the workspace, and the highest of those (without a `rust-version` in the members, one that suits the rustc in use); `allow`: the highest version. Default `fallback` with resolver "3" (edition 2024), else `allow`. `--ignore-rust-version` means `allow`. |
 
 ## Debug info: line tables by default
 
@@ -48,11 +48,12 @@ backtraces keep file and line numbers; the variable and type information that on
 debugger (gdb, lldb, an IDE) reads is left out. In a 750 MB test binary we measured, that
 information was about 90% of the file.
 
-On macOS, backtrace frames and lldb do not yet show file and line for the workspace's own
-crates, with any `debug` setting (dependencies and the standard library do). This is not
-new: Apple's linker leaves those crates' objects out of the debug map, because Mitts
-strips the checkout path from them so another checkout can reuse the build. A fix is
-planned.
+On macOS a program does not contain its debug info: it names the object files, and a
+backtrace or a debugger reads those. Mitts keeps the objects of your own programs and tests in
+`target/<profile>/.mitts-objects`. Start a debugger in the workspace root, which the paths of
+your sources are relative to. With `MITTS_SHARE_WORKSPACE_CRATES=1` programs name no path of
+the checkout, so another checkout can use them, and frames of the workspace's own crates have
+no file and line.
 
 To debug with variables, set `debug` explicitly; Mitts then passes it as written, like
 Cargo:

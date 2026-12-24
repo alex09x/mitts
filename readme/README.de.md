@@ -421,10 +421,9 @@ Mitts befindet sich im Pre-Release-Stadium. Beachten Sie Folgendes, bevor Sie da
   Worktrees hinweg nur dann wiederverwendet, wenn ihr Schlüssel pfadunabhängig gestaltet werden kann (keine
   `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`-Lesevorgänge, kein Build-Skript, kein deklariertes unreines Proc-Makro).
   Andernfalls enthält der Schlüssel den absoluten Pfad. Unter macOS werden die Debug-Stabs
-  des Linkers relativ zum Workspace geschrieben (`-oso_prefix`), sodass auch gelinkte
-  Binärdateien geteilt werden; starten Sie den Debugger im Workspace-Root, damit er die
-  Objektdateien der Abhängigkeiten findet. Die Ihrer eigenen Crates werden noch nicht
-  vermerkt: Ein Backtrace unter macOS nennt deren Funktionen ohne Datei und Zeile.
+  des Linkers mit `MITTS_SHARE_WORKSPACE_CRATES=1` relativ zum Workspace geschrieben
+  (`-oso_prefix`), sodass auch gelinkte Binärdateien geteilt werden; ein Backtrace nennt
+  dann die Funktionen Ihrer eigenen Crates ohne Datei und Zeile.
 - **Dateien lesende Makros müssen deklariert werden.** Ein prozedurales Makro gilt als rein,
   sofern das Projekt es nicht deklariert (siehe oben). Abhängige Einheiten gelisteter Makros
   folgen jeder Datei ihres Pakets; ein ungelistetes Makro, das eine Datei liest,

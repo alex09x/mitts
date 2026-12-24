@@ -419,11 +419,10 @@ O Mitts está em pré-lançamento. Conheça estes pontos antes de confiar nele:
 - **Crates de workspace entre checkouts.** Seus próprios crates são reutilizados entre
   worktrees apenas quando sua chave puder se tornar independente de caminho (sem
   leituras de `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`, sem script de build, sem proc macro impura declarada).
-  Caso contrário, a chave inclui o caminho absoluto. No macOS, as informações de depuração (debug stabs)
-  do linker são gravadas relativas ao workspace (`-oso_prefix`), de modo que binários linkados
-  também são compartilhados; inicie o depurador na raiz do workspace para que ele
-  encontre os arquivos de objeto das dependências. Os dos seus próprios crates ainda não são
-  registrados: no macOS, um backtrace mostra as funções deles sem arquivo nem linha.
+  Caso contrário, a chave inclui o caminho absoluto. No macOS, com `MITTS_SHARE_WORKSPACE_CRATES=1`,
+  as informações de depuração (debug stabs) do linker são gravadas relativas ao workspace
+  (`-oso_prefix`), de modo que binários linkados também são compartilhados; um backtrace mostra
+  então as funções dos seus próprios crates sem arquivo nem linha.
 - **Macros que leem seus arquivos cabem a você declarar.** Uma proc macro é tratada
   como pura a menos que o projeto a liste (veja acima). Os dependentes de uma macro listada
   acompanham cada arquivo em seu pacote; uma macro não listada que lê um arquivo

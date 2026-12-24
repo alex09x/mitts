@@ -267,7 +267,8 @@ the config files are inputs, so a changed value rebuilds what read it.
 Without a `Cargo.lock`, Mitts resolves one the way Cargo does: highest
 non-yanked version per requirement, features flowing along the edges, an
 optional dependency included only when a feature turns it on, one version per
-compatibility range. The result is a lockfile Cargo accepts as its own.
+compatibility range. Where requirements conflict, it tries the versions in the
+same order as Cargo, so the lockfile has the versions that Cargo picks.
 
 ### GitHub Actions
 
@@ -428,10 +429,9 @@ Mitts is pre-release. Know these before you rely on it:
   they are reused across worktrees only when their key can be made path-independent (no
   `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH` reads, no build script, no declared impure proc macro).
   Otherwise the key includes the absolute path. On macOS the linker's debug
-  stabs are written relative to the workspace (`-oso_prefix`), so linked
-  binaries are shared too; start the debugger in the workspace root for it to
-  find the object files of dependencies. Those of your own crates are not
-  recorded yet: a macOS backtrace names their functions without file and line.
+  stabs are then written relative to the workspace (`-oso_prefix`), so linked
+  binaries are shared too, and a backtrace names the functions of your own
+  crates without file and line.
 - **Macros that read your files are yours to declare.** A proc macro is treated
   as pure unless the project lists it (see above). A listed macro's dependents
   follow every file in their package; an unlisted macro that reads a file
