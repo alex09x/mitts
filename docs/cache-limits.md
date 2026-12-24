@@ -98,8 +98,9 @@ Two directories are there on macOS only, both in `target/<profile>`:
 - `.mitts-objects` has the object files of your own programs and tests, which a backtrace and a
   debugger read. A compile that succeeds replaces those of the one before. Without incremental
   compilation, as with `--release`, their names are the same each time, so the next compile
-  goes into `.mitts-objects-1` and the one after it back. Two commands that compile the same
-  program at the same time use both. A directory is cleared when its program has been replaced.
+  goes into another directory, such as `.mitts-objects-1`, and a later one takes the place of
+  the oldest. So do two commands that compile the same program at the same time. There are at
+  most four, and one whose program is no longer in the cache is cleared.
 
 ## Uncached builds do not use the shared store
 
