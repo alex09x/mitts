@@ -11,6 +11,7 @@
 //! `mitts tree`: the dependency graph printed the way `cargo tree` prints it.
 
 use super::tree_graph::{EdgeKind, Graph, Package};
+use crate::adapter::rust::git_source::GitSource;
 use crate::adapter::rust::types::BuildMode;
 use crate::adapter::RustBuildOptions;
 use anyhow::{bail, Result};
@@ -462,7 +463,13 @@ pub fn describe(pkg: &Package, format: &str) -> String {
         }
         Some("registry+https://github.com/rust-lang/crates.io-index") => {}
         Some(s) if s.starts_with("git+") => {
-            let _ = write!(p, " ({})", &s[4..]);
+            // As Cargo: the branch encoded, and eight digits of the commit.
+            let git = GitSource::parse_plain(s);
+            let short = git.as_ref().and_then(|git| git.precise.get(..8));
+            let source = git.as_ref().map(|git| git.unpinned());
+            let source = source.as_deref().unwrap_or(s).trim_start_matches("git+");
+            let commit = short.map(|commit| format!("#{commit}")).unwrap_or_default();
+            let _ = write!(p, " ({source}{commit})");
         }
         Some(s) => {
             let url = s.split_once('+').map(|(_, u)| u).unwrap_or(s);

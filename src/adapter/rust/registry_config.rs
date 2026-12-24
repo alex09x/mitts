@@ -19,6 +19,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::credential_provider::{self, ProviderSpec, RegistryRef};
+use super::git_source::GitSource;
+use super::manifest_models::TomlDetailedDep;
 
 /// The source id Cargo writes for crates.io packages.
 pub const CRATES_IO_LOCK_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";
@@ -29,8 +31,8 @@ pub const CRATES_IO_INDEX_URL: &str = "https://index.crates.io";
 enum SourceDef {
     /// A registry, as a lock-style source id (`sparse+…` or `registry+…`).
     Registry(String),
-    /// A git source: the `git+<url>?<ref>` prefix a lock source starts with.
-    Git(String),
+    /// A git source, without a commit.
+    Git(GitSource),
     Directory(PathBuf),
     LocalRegistry(PathBuf),
 }
@@ -153,15 +155,15 @@ impl RegistryConfig {
                 } else if let Some(s) = def.get("local-registry").and_then(|v| v.as_str()) {
                     entry.def = Some(SourceDef::LocalRegistry(base.join(s)));
                 } else if let Some(url) = def.get("git").and_then(|v| v.as_str()) {
-                    let query = ["branch", "tag", "rev"]
-                        .iter()
-                        .find_map(|k| {
-                            def.get(k)
-                                .and_then(|v| v.as_str())
-                                .map(|v| format!("?{k}={v}"))
-                        })
-                        .unwrap_or_default();
-                    entry.def = Some(SourceDef::Git(format!("git+{url}{query}")));
+                    let reference = |name: &str| Some(def.get(name)?.as_str()?.to_string());
+                    let dep = TomlDetailedDep {
+                        git: Some(url.to_string()),
+                        branch: reference("branch"),
+                        tag: reference("tag"),
+                        rev: reference("rev"),
+                        ..Default::default()
+                    };
+                    entry.def = GitSource::of_dependency(&dep).map(SourceDef::Git);
                 }
             }
         }
@@ -375,12 +377,14 @@ impl RegistryConfig {
         if is_crates_io(lock_source) {
             return Some("crates-io".to_string());
         }
-        let git_prefix = lock_source.split('#').next().unwrap_or(lock_source);
+        let git = GitSource::parse_unpinned(lock_source);
         self.sources
             .iter()
             .find(|(_, e)| match &e.def {
                 Some(SourceDef::Registry(s)) => s == lock_source,
-                Some(SourceDef::Git(prefix)) => prefix == git_prefix,
+                Some(SourceDef::Git(source)) => {
+                    git.as_ref().is_some_and(|git| git.is_same_source(source))
+                }
                 _ => false,
             })
             .map(|(n, _)| n.clone())

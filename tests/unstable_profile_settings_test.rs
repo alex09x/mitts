@@ -12,6 +12,10 @@
 //! manifest or the Cargo configuration), `panic = "immediate-abort"`, `codegen-backend` and
 //! `trim-paths`.
 
+#[path = "support/nightly.rs"]
+mod nightly;
+
+use nightly::{nightly, Nightly};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -40,7 +44,7 @@ fn project(root: &Path, profile: &str, config: Option<&str>) -> std::path::PathB
     dir
 }
 
-fn mitts(root: &Path, dir: &Path, toolchain: Option<&str>, args: &[&str]) -> Output {
+fn mitts(root: &Path, dir: &Path, nightly: Option<&Nightly>, args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mitts"));
     cmd.args(args)
         .current_dir(dir)
@@ -48,8 +52,9 @@ fn mitts(root: &Path, dir: &Path, toolchain: Option<&str>, args: &[&str]) -> Out
         .env_remove("RUSTFLAGS")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER");
-    if let Some(t) = toolchain {
-        cmd.env("RUSTUP_TOOLCHAIN", t);
+    if let Some(nightly) = nightly {
+        cmd.env("RUSTUP_TOOLCHAIN", &nightly.toolchain)
+            .env("PATH", nightly.path());
     }
     let out = cmd.output().unwrap();
     assert!(
@@ -94,38 +99,12 @@ fn profile_rustflags_from_the_manifest_and_the_configuration_reach_rustc() {
     assert_eq!(stdout(&mitts(root, &dir, None, &["run", "-q"])), "profile");
 }
 
-/// Needs a nightly toolchain with `rust-src` (`MITTS_BUILD_STD_TOOLCHAIN`, default
-/// `nightly`): rustc takes `-C panic=immediate-abort` and `-Z codegen-backend` only there,
-/// and `immediate-abort` needs the standard library built with it (`-Z build-std`).
+/// Needs a nightly toolchain with `rust-src` (`support/nightly.rs`): rustc takes
+/// `-C panic=immediate-abort` and `-Z codegen-backend` only there, and `immediate-abort` needs
+/// the standard library built with it (`-Z build-std`).
 #[test]
 fn immediate_abort_codegen_backend_and_trim_paths_reach_rustc_on_nightly() {
-    let toolchain =
-        std::env::var("MITTS_BUILD_STD_TOOLCHAIN").unwrap_or_else(|_| "nightly".to_string());
-    let vv = Command::new("rustc")
-        .env("RUSTUP_TOOLCHAIN", &toolchain)
-        .arg("-vV")
-        .output();
-    let vv = vv
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default();
-    let host = vv.lines().find_map(|l| l.strip_prefix("host: "));
-    let sysroot = Command::new("rustc")
-        .env("RUSTUP_TOOLCHAIN", &toolchain)
-        .args(["--print", "sysroot"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    let has_src = Path::new(&sysroot)
-        .join("lib/rustlib/src/rust/library/Cargo.lock")
-        .is_file();
-    let (Some(host), true, true) = (
-        host,
-        vv.contains("-nightly") || vv.contains("-dev"),
-        has_src,
-    ) else {
-        eprintln!("skipped: needs a nightly toolchain with rust-src");
+    let Some(nightly) = nightly("--remap-path-scope") else {
         return;
     };
     let tmp = tempfile::tempdir().unwrap();
@@ -139,7 +118,7 @@ fn immediate_abort_codegen_backend_and_trim_paths_reach_rustc_on_nightly() {
     let out = mitts(
         root,
         &dir,
-        Some(&toolchain),
+        Some(&nightly),
         &[
             "run",
             "--release",
@@ -147,7 +126,7 @@ fn immediate_abort_codegen_backend_and_trim_paths_reach_rustc_on_nightly() {
             "-Z",
             "build-std",
             "--target",
-            host,
+            &nightly.host,
         ],
     );
     assert_eq!(stdout(&out).lines().last(), Some("plain"));

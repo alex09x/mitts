@@ -9,8 +9,7 @@
  */
 
 use super::super::dag_cache::ExecutionContext;
-use crate::adapter::rust::unit_inputs::clean_path;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// More are a loop.
 const MAX_LINKS: usize = 100;
@@ -66,20 +65,42 @@ pub fn record_extra_inputs_in_ctx(
 /// a link again, which somebody can lead elsewhere, so it is not followed.
 fn linked_from(out_dir: &Path, rel: &str) -> Option<PathBuf> {
     let real = out_dir.canonicalize().ok()?;
-    let is_inside = |path: &Path| path.starts_with(out_dir) || path.starts_with(&real);
-    let mut rest = Path::new(rel).components();
-    let mut path = out_dir.to_path_buf();
-    for _ in 0..MAX_LINKS {
-        if let Ok(target) = std::fs::read_link(&path) {
-            path = clean_path(&path.parent()?.join(target));
-            if !is_inside(&path) {
-                return Some(path.join(rest.as_path()));
+    let mut inside = PathBuf::new();
+    let mut rest = PathBuf::from(rel);
+    let mut links = 0;
+    // `inside` has no links in it, and `rest` starts there.
+    loop {
+        let mut parts = rest.components();
+        let part = parts.next()?;
+        let after = parts.as_path().to_path_buf();
+        match part {
+            Component::CurDir => rest = after,
+            Component::ParentDir if inside.pop() => rest = after,
+            Component::ParentDir => return Some(real.parent()?.join(after)),
+            part => {
+                let Ok(target) = std::fs::read_link(real.join(&inside).join(part)) else {
+                    inside.push(part);
+                    rest = after;
+                    continue;
+                };
+                links += 1;
+                if links > MAX_LINKS {
+                    return None;
+                }
+                let target = target.join(after);
+                let own = [out_dir, &real].map(|out| target.strip_prefix(out));
+                let own = own.into_iter().find_map(Result::ok).map(Path::to_path_buf);
+                if let Some(own) = own {
+                    inside = PathBuf::new();
+                    rest = own;
+                } else if target.is_absolute() {
+                    return Some(target);
+                } else {
+                    rest = target;
+                }
             }
-        } else {
-            path.push(rest.next()?);
         }
     }
-    None
 }
 
 #[cfg(all(test, unix))]
@@ -103,6 +124,9 @@ mod tests {
             (temp.path().join("latest"), "dir"),
             ("sub/own.rs".into(), "own.rs"),
             ("loop.rs".into(), "loop.rs"),
+            ("dir/current.rs".into(), "through.rs"),
+            ("../../ext/current.rs".into(), "sub/up.rs"),
+            (out.join("dir/v1.rs"), "absolute.rs"),
         ] {
             symlink(target, out.join(link)).unwrap();
         }
@@ -113,8 +137,14 @@ mod tests {
             ("own.rs", None),
             ("sub/own.rs", None),
             ("loop.rs", None),
+            ("through.rs", Some("latest/current.rs")),
+            ("sub/up.rs", Some("ext/current.rs")),
+            ("absolute.rs", Some("latest/v1.rs")),
         ] {
-            let file = file.map(|file| temp.path().join(file));
+            let root = temp.path().canonicalize().unwrap();
+            let is_up = rel.ends_with("up.rs");
+            let root = if is_up { &root } else { temp.path() };
+            let file = file.map(|file| root.join(file));
             assert_eq!(linked_from(&out, rel), file, "{rel}");
         }
     }

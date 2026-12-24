@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use super::resolve_graph::NotInIndex;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -31,6 +32,26 @@ pub struct SparseIndexEntry {
     /// The version's `rust-version`, when it declares one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_version: Option<String>,
+    /// The native library that it links. Only one package of a graph can link it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<String>,
+}
+
+impl SparseIndexEntry {
+    /// A package that no index has, without dependencies and features.
+    pub(crate) fn unpublished(name: &str, version: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            vers: version.to_string(),
+            deps: Vec::new(),
+            cksum: String::new(),
+            yanked: false,
+            features: HashMap::new(),
+            features2: HashMap::new(),
+            rust_version: None,
+            links: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -363,12 +384,14 @@ impl SparseIndexClient {
             let path = dir.join(&rel_path);
             return match fs::read_to_string(&path) {
                 Ok(content) => Self::parse_lines(&content),
-                Err(_) => Err(anyhow::Error::new(
-                    super::resolve_graph::Unsatisfiable::new(format!(
+                // Only an index without the file says that there is no such crate.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    Err(anyhow::Error::new(NotInIndex(format!(
                         "Crate '{crate_name}' not found in the index ({})",
                         self.base_url
-                    )),
-                )),
+                    ))))
+                }
+                Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
             };
         }
 
@@ -411,11 +434,9 @@ impl SparseIndexClient {
             Err(e) if super::net_retry::status_code(&e) == Some(404) => {
                 // A definite answer, not a network failure: the resolver may try other
                 // versions of whatever asked for this crate.
-                return Err(anyhow::Error::new(
-                    super::resolve_graph::Unsatisfiable::new(format!(
-                        "Crate '{crate_name}' not found in the index ({url})"
-                    )),
-                ));
+                return Err(anyhow::Error::new(NotInIndex(format!(
+                    "Crate '{crate_name}' not found in the index ({url})"
+                ))));
             }
             Err(e) => {
                 if let Ok(entries) = self.parse_index_file(&local_cache_path) {
@@ -486,6 +507,20 @@ mod tests {
             SparseIndexClient::relative_path("serde_json"),
             "se/rd/serde_json"
         );
+    }
+
+    /// Only a missing file means that there is no such crate.
+    #[test]
+    fn a_crate_whose_entry_cannot_be_read_is_an_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let index = temp.path().join("index");
+        fs::create_dir_all(index.join("br/ok/broken")).unwrap();
+        let client = SparseIndexClient::for_local_registry(temp.path()).unwrap();
+        let missing = client.fetch_crate_versions("missing", true).unwrap_err();
+        assert!(missing.is::<NotInIndex>(), "{missing:#}");
+        let broken = client.fetch_crate_versions("broken", true).unwrap_err();
+        assert!(!broken.is::<NotInIndex>(), "{broken:#}");
+        assert!(format!("{broken:#}").contains("broken"), "{broken:#}");
     }
 
     #[test]

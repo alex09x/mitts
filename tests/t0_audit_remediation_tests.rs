@@ -144,6 +144,7 @@ fn test_t0_p0_1_git_dependency_missing_rejects_without_http() {
     let lock = CargoLock {
         version: 3,
         packages: vec![git_pkg],
+        unused_patches: Vec::new(),
     };
     let err_all = fetcher.fetch_all(&lock, &FetchOptions::default());
     assert!(err_all.is_err(), "fetch_all with missing git dep must fail");
@@ -266,6 +267,7 @@ fn test_t0_p0_2_cargo_registry_is_strictly_read_only_and_requires_cargo_ok() {
                 dependencies: Vec::new(),
             },
         ],
+        unused_patches: Vec::new(),
     };
 
     let res = fetcher

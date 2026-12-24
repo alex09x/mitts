@@ -88,10 +88,12 @@ fn links_in_out_dir_lead_where_the_script_led_them() {
 /// The script does not say that it depends on what its links lead to, but rustc reads it.
 #[test]
 fn a_file_outside_that_a_link_leads_to_is_an_input() {
-    for (link, included) in [
-        ("gen.rs", "gen.rs"),
-        ("dir", "dir/gen.rs"),
-        ("chain", "chain"),
+    let (file, dir) = ("<OUTSIDE>/gen.rs", "<OUTSIDE>");
+    for (included, links) in [
+        ("gen.rs", &[(file, "gen.rs")][..]),
+        ("dir/gen.rs", &[(dir, "dir")]),
+        ("chain", &[(file, "chain")]),
+        ("through", &[(dir, "dir"), ("dir/gen.rs", "through")]),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let (dir, outside) = (temp.path().join("linked"), temp.path().join("outside"));
@@ -99,21 +101,18 @@ fn a_file_outside_that_a_link_leads_to_is_an_input() {
         fs::create_dir(&outside).unwrap();
         let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
         let manifest = "[package]\nname = \"linked\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
-        let target = if link == "dir" {
-            outside.clone()
-        } else {
-            outside.join("gen.rs")
-        };
+        let links = format!("{links:?}").replace("<OUTSIDE>", outside.to_str().unwrap());
         // The link leads to one that somebody leads elsewhere, while the old file stays.
-        let is_chain = link == "chain";
+        let is_chain = included == "chain";
         write("Cargo.toml", manifest);
         write(
             "build.rs",
             &format!(
                 "fn main() {{ println!(\"cargo:rerun-if-changed=build.rs\");\n\
-                 let link = std::env::var(\"OUT_DIR\").unwrap() + \"/{link}\";\n\
+                 let out = std::env::var(\"OUT_DIR\").unwrap();\n\
+                 for (target, link) in {links} {{ let link = format!(\"{{out}}/{{link}}\");\n\
                  let _ = std::fs::remove_file(&link);\n\
-                 std::os::unix::fs::symlink({target:?}, link).unwrap(); }}\n"
+                 std::os::unix::fs::symlink(target, link).unwrap(); }} }}\n"
             ),
         );
         write(
@@ -145,7 +144,7 @@ fn a_file_outside_that_a_link_leads_to_is_an_input() {
             assert_eq!(
                 String::from_utf8_lossy(&output.stdout).trim(),
                 value,
-                "{link}"
+                "{included}"
             );
         }
     }

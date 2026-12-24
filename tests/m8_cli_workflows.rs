@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use mitts::cli::{
     handle_build, handle_check, handle_clean, handle_clippy, handle_explain, handle_fetch,
     handle_fmt, handle_gc, handle_run, handle_test, BuildArgs, CheckArgs, CleanArgs, ClippyArgs,
@@ -16,10 +19,7 @@ use mitts::cli::{
 use std::path::PathBuf;
 
 fn fixture_manifest() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join("hello-rust")
-        .join("Cargo.toml")
+    fixture::dir("hello-rust").join("Cargo.toml")
 }
 
 #[test]

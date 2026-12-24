@@ -253,6 +253,42 @@ fn the_members_of_a_thin_archive_count() {
     }
 }
 
+/// Such a script stands for a library, and only it says where the real one is. GNU's linker.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_linker_script_leads_to_a_library() {
+    let in_out_dir =
+        "fn main() { let script = std::env::var(\"OUT_DIR\").unwrap() + \"/libfoo.so\";\n\
+                      std::fs::write(&script, \"INPUT(<DIR>/sys/libfoo.a)\").unwrap();\n\
+                      println!(\"cargo:rerun-if-changed=build.rs\");\n\
+                      println!(\"cargo:rustc-link-arg={script}\"); }\n";
+    let outside = "fn main() { println!(\"cargo:rustc-link-search=native=<DIR>/sys\");\n\
+                   println!(\"cargo:rustc-link-arg=<DIR>/scripts/foo.ld\"); }\n";
+    for (build, script, dir) in [
+        (in_out_dir, "", "sys"),
+        (outside, "INPUT(-lfoo)", "sys"),
+        (outside, "GROUP ( \"<DIR>/my libs/libfoo.a\" )", "my libs"),
+    ] {
+        let project = workspace(&[]);
+        project.write("ws/foo-sys/src/lib.rs", "pub fn get() -> i32 { 0 }\n");
+        project.write(
+            "ws/src/main.rs",
+            "extern \"C\" { fn foo() -> i32; }\n\
+             fn main() { println!(\"{}\", unsafe { foo() } + mid::get()) }\n",
+        );
+        project.write("ws/build.rs", build);
+        project.write("scripts/foo.ld", script);
+        for value in [1, 2, 1] {
+            if !static_library(&project.dir.join(dir), "foo", value) {
+                eprintln!("no C compiler; skipping");
+                return;
+            }
+            assert_eq!(project.run().1, value.to_string(), "{script:?}");
+        }
+        assert_eq!(project.run().0, 0, "{script:?}: nothing has changed");
+    }
+}
+
 /// The time and the size of the new library are those of the old one.
 #[test]
 fn the_contents_of_a_library_count() {

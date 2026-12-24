@@ -139,6 +139,8 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         )?,
     };
 
+    lockfile.warn_of_unused_patches();
+
     // Ensure all path dependencies and workspace packages exist in the lockfile
     let mut sorted_path_deps: Vec<_> = path_dependencies
         .iter()
@@ -154,6 +156,10 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         )
     });
     for (name, _path, dep_toml) in sorted_path_deps {
+        let is_it = |p: &super::lockfile::CargoLockPackage| p.name == *name && p.source.is_none();
+        if lockfile.unused_patches.iter().any(is_it) {
+            continue;
+        }
         let ver = dep_toml
             .package
             .as_ref()
@@ -342,6 +348,7 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
             let full = super::resolver::NativeResolver::for_cache_dir(opt.cache_dir.as_deref())?
                 .prefer_locked(&lockfile)
                 .keep_git_revisions(&lockfile)
+                .with_features(&opt.features)
                 .resolve_manifest(&manifest_path, opt.offline || opt.frozen)?;
             *LOCK_FOR_THIS_BUILD.lock().unwrap() = Some(full);
             drop(manifest_scope);

@@ -8,10 +8,12 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use mitts::cli::coverage::{handle_coverage, CoverageArgs};
 use mitts::cli::test::{handle_test, TestArgs};
 use std::fs;
-use std::path::PathBuf;
 
 #[test]
 fn test_m8_coverage_manifest_and_build_errors() {
@@ -78,10 +80,7 @@ path = "src/main.rs"
 
 #[test]
 fn test_m8_coverage_fail_under_and_test_coverage_flag() {
-    let fixture_manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join("hello-rust")
-        .join("Cargo.toml");
+    let fixture_manifest = fixture::dir("hello-rust").join("Cargo.toml");
 
     let temp = tempfile::tempdir().unwrap();
     let target_dir = temp.path().join("target");

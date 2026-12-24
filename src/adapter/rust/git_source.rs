@@ -29,6 +29,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use super::git_progress::{self, GitStep};
+use super::manifest_models::TomlDetailedDep;
 use crate::core::cache_root::{self, GIT_DIR};
 use crate::core::lock::FileLock;
 use crate::core::source_store::MITTS_OK_MARKER;
@@ -51,34 +52,87 @@ pub struct GitSource {
     pub precise: String,
 }
 
+impl GitReference {
+    fn named(kind: &str, value: String) -> Option<Self> {
+        match kind {
+            "tag" => Some(Self::Tag(value)),
+            "branch" => Some(Self::Branch(value)),
+            "rev" => Some(Self::Rev(value)),
+            _ => None,
+        }
+    }
+
+    fn parts(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::Tag(value) => Some(("tag", value)),
+            Self::Branch(value) => Some(("branch", value)),
+            Self::Rev(value) => Some(("rev", value)),
+            Self::Default => None,
+        }
+    }
+
+    /// `?branch=with%2Fslash`, as in a lockfile of version 4 and in package ids; nothing for
+    /// the default branch.
+    pub fn query(&self) -> String {
+        let encoded = |value: &str| -> String {
+            url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+        };
+        self.parts()
+            .map(|(kind, value)| format!("?{kind}={}", encoded(value)))
+            .unwrap_or_default()
+    }
+}
+
 impl GitSource {
     pub fn parse(source: &str) -> Option<Self> {
+        Self::parse_unpinned(source).filter(|git| !git.precise.is_empty())
+    }
+
+    /// Also without a commit, which is empty then.
+    pub fn parse_unpinned(source: &str) -> Option<Self> {
+        Self::parse_with(source, |query| {
+            let mut pairs = url::form_urlencoded::parse(query.as_bytes());
+            pairs.find_map(|(kind, value)| GitReference::named(&kind, value.into_owned()))
+        })
+    }
+
+    /// A source in a lockfile before version 4, where the name of a branch stands as it is.
+    pub fn parse_plain(source: &str) -> Option<Self> {
+        Self::parse_with(source, |query| {
+            let (kind, value) = query.split_once('=')?;
+            GitReference::named(kind, value.to_string())
+        })
+    }
+
+    fn parse_with(source: &str, reference: impl Fn(&str) -> Option<GitReference>) -> Option<Self> {
         let rest = source.strip_prefix("git+")?;
-        let (spec, precise) = rest.split_once('#')?;
-        if precise.is_empty() {
-            return None;
-        }
-        let (url, query) = match spec.split_once('?') {
-            Some((u, q)) => (u, Some(q)),
-            None => (spec, None),
-        };
-        let mut reference = GitReference::Default;
-        for pair in query.unwrap_or("").split('&') {
-            let Some((k, v)) = pair.split_once('=') else {
-                continue;
-            };
-            reference = match k {
-                "tag" => GitReference::Tag(v.to_string()),
-                "branch" => GitReference::Branch(v.to_string()),
-                "rev" => GitReference::Rev(v.to_string()),
-                _ => continue,
-            };
-        }
+        let (spec, precise) = rest.split_once('#').unwrap_or((rest, ""));
+        let (url, query) = spec.split_once('?').unwrap_or((spec, ""));
         Some(Self {
             url: url.to_string(),
-            reference,
+            reference: reference(query).unwrap_or(GitReference::Default),
             precise: precise.to_string(),
         })
+    }
+
+    /// What a dependency with `git = "..."` names, without a commit.
+    pub fn of_dependency(dep: &TomlDetailedDep) -> Option<Self> {
+        let reference = match (&dep.tag, &dep.branch, &dep.rev) {
+            (Some(tag), _, _) => GitReference::Tag(tag.clone()),
+            (_, Some(branch), _) => GitReference::Branch(branch.clone()),
+            (_, _, Some(rev)) => GitReference::Rev(rev.clone()),
+            _ => GitReference::Default,
+        };
+        Some(Self {
+            url: dep.git.clone()?,
+            reference,
+            precise: String::new(),
+        })
+    }
+
+    /// Whether both name one repository at one reference, whatever the commit.
+    pub fn is_same_source(&self, other: &Self) -> bool {
+        self.reference == other.reference && repository_id(&self.url) == repository_id(&other.url)
     }
 
     fn canonical_url(&self) -> String {
@@ -131,13 +185,34 @@ impl GitSource {
     /// The lock source without its commit (`git+<url>?branch=<b>`): what a manifest's git
     /// dependency names, and the key of the commit a lock pins for it.
     pub fn unpinned(&self) -> String {
-        let query = match &self.reference {
-            GitReference::Tag(t) => format!("?tag={t}"),
-            GitReference::Branch(b) => format!("?branch={b}"),
-            GitReference::Rev(r) => format!("?rev={r}"),
-            GitReference::Default => String::new(),
+        format!("git+{}{}", self.url, self.reference.query())
+    }
+
+    /// [`Self::lock_source`] before version 4 of the lockfile.
+    pub fn plain_lock_source(&self) -> String {
+        let query = self.reference.parts();
+        let query = query.map(|(kind, value)| format!("?{kind}={value}"));
+        let commit = match self.precise.as_str() {
+            "" => String::new(),
+            commit => format!("#{commit}"),
         };
-        format!("git+{}{}", self.url, query)
+        format!("git+{}{}{commit}", self.url, query.unwrap_or_default())
+    }
+}
+
+/// A lock source as Cargo prints it in `cargo metadata`, with the name of a branch as it is.
+pub fn plain_source(source: &str) -> String {
+    let git = GitSource::parse_unpinned(source);
+    git.map_or(source.to_string(), |git| git.plain_lock_source())
+}
+
+/// The URL of a repository in the form in which Cargo compares two of them.
+pub fn repository_id(url: &str) -> String {
+    let url = url.trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    match url.contains("://github.com/") {
+        true => url.to_lowercase(),
+        false => url.to_string(),
     }
 }
 
@@ -466,6 +541,35 @@ mod tests {
         assert_eq!(plain.reference, GitReference::Default);
         assert!(GitSource::parse("git+https://github.com/a/b").is_none());
         assert!(GitSource::parse("registry+https://x#abc").is_none());
+    }
+
+    #[test]
+    fn a_reference_is_encoded_as_cargo_does() {
+        let of = |branch: &str| GitSource {
+            url: "https://example.com/x".into(),
+            reference: GitReference::Branch(branch.into()),
+            precise: "abc".into(),
+        };
+        for (branch, query) in [("with/slash", "with%2Fslash"), ("a+b c=d", "a%2Bb+c%3Dd")] {
+            let source = format!("git+https://example.com/x?branch={query}#abc");
+            assert_eq!(of(branch).lock_source(), source);
+            assert_eq!(GitSource::parse(&source), Some(of(branch)));
+            let plain = format!("git+https://example.com/x?branch={branch}#abc");
+            assert_eq!(of(branch).plain_lock_source(), plain);
+            assert_eq!(GitSource::parse_plain(&plain), Some(of(branch)));
+            assert_eq!(plain_source(&source), plain);
+        }
+        assert_eq!(
+            plain_source("registry+https://x?a=b%2Fc"),
+            "registry+https://x?a=b%2Fc"
+        );
+        let mut other = of("with/slash");
+        other.url = "https://example.com/x.git/".into();
+        assert!(other.is_same_source(&of("with/slash")) && !other.is_same_source(&of("other")));
+        assert_eq!(
+            repository_id("https://github.com/Org/Repo.git"),
+            repository_id("https://github.com/org/repo")
+        );
     }
 
     #[test]

@@ -10,11 +10,11 @@
 
 //! `#[link(name = "foo", kind = "static")]` in the sources of a crate.
 //!
-//! The text is searched, not parsed. A comment that has such an attribute in it, or one behind a
-//! `cfg` that does not hold, asks for a library too many, and that only means to look for one more
-//! file. An attribute that could not be read asks for a library without a name, and so does a
+//! The text is searched, not parsed. An attribute behind a `cfg` that does not hold asks for a
+//! library too many, and that only means to look for one more file. An attribute that could not be read asks for a library without a name, and so does a
 //! source that lies somewhere else. An attribute that a macro of another crate writes is not seen.
 
+use super::source::{after, group, literals, without_comments};
 use super::Library;
 use crate::adapter::rust::unit_inputs::clean_path;
 use std::collections::{BTreeSet, HashSet};
@@ -57,7 +57,7 @@ impl Attributes {
             if !seen.insert(path.clone()) {
                 continue;
             }
-            let source = std::fs::read(&path).unwrap_or_default();
+            let source = without_comments(&std::fs::read(&path).unwrap_or_default());
             all.read(&source);
             for other in others(&source) {
                 match other {
@@ -82,20 +82,12 @@ impl Attributes {
     }
 
     fn read(&mut self, source: &[u8]) {
-        for at in memchr::memmem::find_iter(source, b"link") {
-            let is_word = |byte: Option<&u8>| {
-                byte.is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-            };
-            if is_word(at.checked_sub(1).and_then(|before| source.get(before))) {
-                continue;
-            }
-            let rest = after_trivia(&source[at + 4..]);
-            let Some(rest) = rest.strip_prefix(b"(") else {
+        for (_, rest) in after(source, "link") {
+            // An attribute, or a call of a function `link`.
+            let Some(inside) = group(rest) else {
                 continue;
             };
-            // To the end of the attribute, or of a call of a function `link`.
-            let end = memchr::memchr(b')', rest).unwrap_or(rest.len());
-            let inside = String::from_utf8_lossy(&rest[..end]);
+            let inside = String::from_utf8_lossy(inside);
             let is_no_file = matches!(value(&inside, "kind"), Value::Text(kind)
                 if kind == "raw-dylib" || kind == "framework");
             match value(&inside, "name") {
@@ -119,19 +111,6 @@ impl Attributes {
     }
 }
 
-/// Without spaces and comments at the start.
-fn after_trivia(mut source: &[u8]) -> &[u8] {
-    loop {
-        source = source.trim_ascii_start();
-        let end = match source {
-            [b'/', b'/', ..] => memchr::memchr(b'\n', source),
-            [b'/', b'*', ..] => memchr::memmem::find(source, b"*/").map(|at| at + 1),
-            _ => return source,
-        };
-        source = end.map_or(&[][..], |end| &source[end + 1..]);
-    }
-}
-
 /// A source that is read by the name another one gives it.
 #[derive(Debug, PartialEq, Eq)]
 enum Other {
@@ -145,11 +124,14 @@ enum Other {
 /// What `include!` and `#[path]` in `source` name.
 fn others(source: &[u8]) -> Vec<Other> {
     let mut others = Vec::new();
-    for at in memchr::memmem::find_iter(source, b"include!") {
-        let names = literals(&source[at + 8..]);
+    for (_, rest) in after(source, "include") {
+        let Some(inside) = rest.strip_prefix(b"!").and_then(group) else {
+            continue;
+        };
+        let names = literals(inside);
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         others.push(match names[..] {
-            [file] => Other::At(file.to_string()),
+            [file] if !file.contains('\\') => Other::At(file.to_string()),
             // `concat!(env!("OUT_DIR"), "/bindings.rs")`: what the script wrote is read, too.
             ["OUT_DIR" | "CARGO_MANIFEST_DIR", .., end]
                 if end.ends_with(".rs") && !names.iter().any(|name| name.contains("..")) =>
@@ -159,48 +141,24 @@ fn others(source: &[u8]) -> Vec<Other> {
             _ => Other::Unknown,
         });
     }
-    for at in memchr::memmem::find_iter(source, b"path") {
+    for (before, rest) in after(source, "path") {
         // `#[path = "..."]` or `#[cfg_attr(unix, path = "...")]`, and nobody else's attribute.
-        let before = source[..at].trim_ascii_end().last();
-        let Some(rest) = after_trivia(&source[at + 4..]).strip_prefix(b"=") else {
+        let Some(rest) = rest.strip_prefix(b"=").map(<[u8]>::trim_ascii_start) else {
             continue;
         };
-        let rest = after_trivia(rest);
         if !matches!(before, Some(b'[' | b',')) || !matches!(rest, [b'"' | b'r', ..]) {
             continue;
         }
         let end = memchr::memchr2(b']', b'\n', rest).unwrap_or(rest.len());
-        if let Some(file) = literals(&[b"(", &rest[..end], b")"].concat()).first() {
-            if before == Some(&b'[') || file.ends_with(".rs") {
+        if let Some(file) = literals(&rest[..end]).first() {
+            if file.contains('\\') {
+                others.push(Other::Unknown);
+            } else if before == Some(b'[') || file.ends_with(".rs") {
                 others.push(Other::At(file.clone()));
             }
         }
     }
     others
-}
-
-/// The strings between a bracket at the start of `source` and the one that closes it.
-fn literals(source: &[u8]) -> Vec<String> {
-    let source = after_trivia(source);
-    let (mut depth, mut at, mut found) = (0, 0, Vec::new());
-    while let Some(byte) = source.get(at) {
-        match byte {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth -= 1,
-            b'"' => {
-                let rest = &source[at + 1..];
-                let end = memchr::memchr(b'"', rest).unwrap_or(rest.len());
-                found.push(String::from_utf8_lossy(&rest[..end]).into_owned());
-                at += end + 1;
-            }
-            _ => {}
-        }
-        at += 1;
-        if depth <= 0 {
-            break;
-        }
-    }
-    found
 }
 
 enum Value {
@@ -217,7 +175,7 @@ fn value(inside: &str, key: &str) -> Value {
         rest.strip_prefix('=').filter(|rest| !rest.starts_with('='))
     });
     let Some(text) = part.map(str::trim) else {
-        // Among comments or in another form.
+        // In another form.
         let has_key = inside.contains("name") && inside.contains('=') && key == "name";
         return if has_key { Value::Unknown } else { Value::None };
     };
@@ -235,7 +193,7 @@ mod tests {
 
     fn read(source: &str) -> (Vec<String>, bool) {
         let mut all = Attributes::default();
-        all.read(source.as_bytes());
+        all.read(&without_comments(source.as_bytes()));
         let name = |library: &Library| {
             let kind = if library.is_static { "static" } else { "dylib" };
             format!("{kind}={}", library.name)
@@ -258,6 +216,10 @@ mod tests {
                 "static=foo",
             ),
             (
+                "#[link /* a /* b */ c */ (/* ABI (v1) */ name=\"foo\", kind=\"static\")]",
+                "static=foo",
+            ),
+            (
                 "#[link(name = r#\"foo\"#, modifiers = \"-bundle\")]",
                 "dylib=foo",
             ),
@@ -267,8 +229,6 @@ mod tests {
         for source in [
             "#[link(name = $name, kind = \"static\")]",
             "#[link(name = concat!(\"a\", \"b\"))]",
-            "#[link(/* the name */ name = \"foo\")]",
-            "#[link /* the name */ (/**/ name = \"foo\")]",
         ] {
             assert!(read(source).1, "{source}");
         }
@@ -289,6 +249,7 @@ mod tests {
         let at = |file: &str| vec![Other::At(file.to_string())];
         for (source, other) in [
             ("include!(\"ffi.inc\");", at("ffi.inc")),
+            ("include /* note */ ! (\"ffi.inc\");", at("ffi.inc")),
             ("include! { \"a.rs\" } \"b.rs\"", at("a.rs")),
             ("#[path = \"../b.rs\"] mod b;", at("../b.rs")),
             ("#[ path=r\"../b.rs\" ]\nmod b;", at("../b.rs")),
@@ -312,9 +273,12 @@ mod tests {
             ("include!(file!());", vec![Other::Unknown]),
             ("include_str!(\"notes.md\"); let path = \"x\";", vec![]),
             ("#[template(source = 1, path = \"a.html\")]", vec![]),
-            ("include!(\"", at("")),
+            ("include!(\"", vec![Other::Unknown]),
+            ("include!(\"a\\\\b.rs\")", vec![Other::Unknown]),
         ] {
-            assert_eq!(others(source.as_bytes()), other, "{source}");
+            let source = without_comments(source.as_bytes());
+            let name = String::from_utf8_lossy(&source);
+            assert_eq!(others(&source), other, "{name}");
         }
         let temp = tempfile::tempdir().unwrap();
         let write = |file: &str, text: &str| {

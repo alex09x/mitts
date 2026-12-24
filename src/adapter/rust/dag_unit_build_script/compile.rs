@@ -8,9 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
-use crate::adapter::rust::compiler_args::diagnostics::format_args;
+use crate::adapter::rust::compiler_args::diagnostics::{format_args, is_somebody_elses};
 use crate::adapter::rust::compiler_resolve::RustcOutput;
-use crate::adapter::rust::manifest::CargoToml;
+use crate::adapter::rust::manifest::{CargoToml, TomlDependency};
 use crate::adapter::rust::types::{DiagnosticFormat, PlannedCompilationUnit};
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
@@ -195,6 +195,10 @@ pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<(
             compile_cmd.arg(lf);
         }
     }
+    // The script of a dependency is as little the user's code as its crate (#424).
+    if is_somebody_elses(args.unit, args.pkg_dir) {
+        compile_cmd.args(["--cap-lints", "allow"]);
+    }
     compile_cmd.env("CARGO_CFG_FEATURE", args.features.join(","));
     for (crate_name, artifact_path) in args.extern_crates {
         let rlib = artifact_path.with_extension("rlib");
@@ -218,43 +222,37 @@ pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<(
         compile_cmd.args(["-C", &format!("linker={linker}")]);
     }
     compile_cmd.args(args.platform.compile_flags());
-    let is_dep_active = |name: &str,
-                         val: &crate::adapter::rust::manifest::TomlDependency|
-     -> bool {
-        !matches!(val, crate::adapter::rust::manifest::TomlDependency::Detailed(d) if d.optional == Some(true))
+    let is_dep_active = |name: &str, val: &TomlDependency| -> bool {
+        !matches!(val, TomlDependency::Detailed(d) if d.optional == Some(true))
             || args.features.iter().any(|f| {
                 f == name
                     || f == &format!("dep:{name}")
                     || f == &format!("dep:{}", name.replace('-', "_"))
             })
     };
-    let mut active_build_deps: Vec<String> = args
-        .pkg_toml
-        .build_dependencies
-        .iter()
-        .filter(|(k, v)| is_dep_active(k, v))
-        .map(|(k, _)| k.clone())
-        .collect();
-    for (t_key, t_spec) in &args.pkg_toml.target {
-        if crate::adapter::rust::target_filter::eval_base_target_cfg(t_key, Some(args.target))
+    let targets = args.pkg_toml.target.iter().filter(|(target, _)| {
+        crate::adapter::rust::target_filter::eval_base_target_cfg(target, Some(args.target))
             .unwrap_or(false)
-        {
-            active_build_deps.extend(
-                t_spec
-                    .build_dependencies
-                    .iter()
-                    .filter(|(k, v)| is_dep_active(k, v))
-                    .map(|(k, _)| k.clone()),
-            );
-        }
-    }
-    for dep in &active_build_deps {
-        let clean = dep.replace('-', "_");
-        if !args
-            .extern_crates
-            .iter()
-            .any(|(c, _)| c.replace('-', "_") == clean)
-        {
+    });
+    let tables = targets.map(|(_, tables)| &tables.build_dependencies);
+    let tables = std::iter::once(&args.pkg_toml.build_dependencies).chain(tables);
+    for (dep, val) in tables.flatten().filter(|(k, v)| is_dep_active(k, v)) {
+        let package = match val {
+            TomlDependency::Detailed(d) => d.package_name.as_ref().unwrap_or(dep),
+            TomlDependency::Simple(_) => dep,
+        };
+        // Named by its key or by its library, which can have another name than the package.
+        let ids = args.unit.dependencies.iter().filter(|id| {
+            let name = id.split('@').next();
+            name.is_some_and(|name| name == package)
+        });
+        let libraries = ids.filter_map(|id| id.trim_end_matches(":host").rsplit(':').next());
+        let mut names = libraries.chain([dep.as_str()]).map(|n| n.replace('-', "_"));
+        let has = |name: String| {
+            let mut externs = args.extern_crates.iter();
+            externs.any(|(c, _)| c.replace('-', "_") == name)
+        };
+        if !names.any(has) {
             bail!(
                 "Active build-dependency '{dep}' for '{}' was not resolved in extern_crates",
                 args.unit.package_name

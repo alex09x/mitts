@@ -13,6 +13,10 @@
 //! (`//! [`helper`]`) makes rustc load that host-built crate, and under `-Z build-std` its
 //! std clashed with the rebuilt one ("duplicate diagnostic item in crate `std`").
 
+#[path = "support/nightly.rs"]
+mod nightly;
+
+use nightly::{nightly, Nightly};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -48,7 +52,7 @@ fn fixture(root: &Path) -> std::path::PathBuf {
     demo
 }
 
-fn mitts(root: &Path, dir: &Path, toolchain: Option<&str>, args: &[&str]) -> Output {
+fn mitts(root: &Path, dir: &Path, nightly: Option<&Nightly>, args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mitts"));
     cmd.args(args)
         .current_dir(dir)
@@ -56,8 +60,9 @@ fn mitts(root: &Path, dir: &Path, toolchain: Option<&str>, args: &[&str]) -> Out
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_TARGET");
-    if let Some(t) = toolchain {
-        cmd.env("RUSTUP_TOOLCHAIN", t);
+    if let Some(nightly) = nightly {
+        cmd.env("RUSTUP_TOOLCHAIN", &nightly.toolchain)
+            .env("PATH", nightly.path());
     }
     let out = cmd.output().unwrap();
     assert!(
@@ -97,43 +102,20 @@ fn a_build_dependency_reaches_the_build_script_only() {
 }
 
 /// The issue's reproducer: `-Z build-std` with an explicit target, release profile.
-/// Needs a nightly toolchain with `rust-src` (`MITTS_BUILD_STD_TOOLCHAIN`, default
-/// `nightly`) and the network for the standard library's crates.io dependencies.
+/// Needs a nightly toolchain with `rust-src` (`support/nightly.rs`) and the network for the
+/// standard library's crates.io dependencies.
 #[test]
 fn a_doc_link_to_a_build_dependency_builds_with_std_from_source() {
-    let toolchain =
-        std::env::var("MITTS_BUILD_STD_TOOLCHAIN").unwrap_or_else(|_| "nightly".to_string());
-    let Ok(vv) = Command::new("rustc")
-        .env("RUSTUP_TOOLCHAIN", &toolchain)
-        .args(["-vV"])
-        .output()
-    else {
+    let Some(nightly) = nightly("-Z") else {
         return;
     };
-    let vv = String::from_utf8_lossy(&vv.stdout).to_string();
-    let Some(host) = vv.lines().find_map(|l| l.strip_prefix("host: ")) else {
-        eprintln!("skipped: no {toolchain} toolchain");
-        return;
-    };
-    let sysroot = Command::new("rustc")
-        .env("RUSTUP_TOOLCHAIN", &toolchain)
-        .args(["--print", "sysroot"])
-        .output()
-        .unwrap();
-    let sysroot = String::from_utf8_lossy(&sysroot.stdout).trim().to_string();
-    let has_src = Path::new(&sysroot)
-        .join("lib/rustlib/src/rust/library/Cargo.lock")
-        .is_file();
-    if !(vv.contains("-nightly") || vv.contains("-dev")) || !has_src {
-        eprintln!("skipped: needs a nightly toolchain with rust-src");
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let demo = fixture(tmp.path());
+    let build = ["build", "--release", "-Z", "build-std", "--target"];
     mitts(
         tmp.path(),
         &demo,
-        Some(&toolchain),
-        &["build", "--release", "-Z", "build-std", "--target", host],
+        Some(&nightly),
+        &[&build[..], &[nightly.host.as_str()]].concat(),
     );
 }

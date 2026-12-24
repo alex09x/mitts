@@ -41,6 +41,27 @@ fn names_are_versions_of_one_file_when_only_the_key_differs() {
     assert_eq!(head(&format!("librand-{K1}")), "librand");
 }
 
+/// `mitts check` after `mitts build` removed the libraries of the build: the next one had to put
+/// them back, and a program had lost what its debug map names.
+#[test]
+fn a_check_leaves_the_libraries_of_the_last_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let deps = dir.path().join("debug/deps");
+    let of = |key: &str| ["rlib", "rmeta"].map(|ext| format!("libfar-{key}.{ext}"));
+    files(&deps, &[of(K1), of(K2)].concat());
+    let checked = format!("libfar-{K3}.rmeta");
+    files(&deps, std::slice::from_ref(&checked));
+    prune_dir(&deps, &names(&[&checked]));
+    let left = |key: &str| of(key).map(|name| deps.join(name).exists());
+    assert_eq!([left(K1), left(K2)], [[true, false]; 2]);
+    assert!(deps.join(&checked).exists());
+
+    let built = of(K2);
+    files(&deps, &built);
+    prune_dir(&deps, &built.into_iter().collect());
+    assert_eq!([left(K1), left(K2)], [[false; 2], [true; 2]]);
+}
+
 /// rustc 1.9x names the objects it keeps on macOS `app.<codegen unit>.<session>.rcgu.o`,
 /// with no key: one compile's objects share the session, another compile has another one.
 #[test]

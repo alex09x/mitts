@@ -145,6 +145,7 @@ fn test_m8_fetcher_cargo_registry_src_and_cache_fallbacks() {
                 dependencies: Vec::new(),
             },
         ],
+        unused_patches: Vec::new(),
     };
     let fetch_result = fetcher.fetch_all(&lock, &opt).unwrap();
     assert_eq!(fetch_result.total_packages, 1);

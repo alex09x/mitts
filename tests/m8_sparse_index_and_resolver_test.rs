@@ -91,6 +91,7 @@ fn test_m8_resolver_detailed_remote_dependency() {
 
     let entry = SparseIndexEntry {
         rust_version: None,
+        links: None,
         name: "demo-remote".into(),
         vers: "1.0.0".into(),
         deps: Vec::new(),

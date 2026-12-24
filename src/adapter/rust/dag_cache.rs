@@ -151,6 +151,11 @@ pub(super) fn restore(
         },
         None => return refuse("no entry under the candidate keys"),
     };
+    if let super::debug_map::DebugMap::Kept(dir) = super::debug_map::of(ctx, unit) {
+        if !super::debug_map::objects::are_there(&dir, &entry.outputs) {
+            return refuse("the objects its debug map names are gone");
+        }
+    }
     // This project uses the entry too: GC must not see it as only another project's.
     ctx.ac.record_scope(
         &entry,

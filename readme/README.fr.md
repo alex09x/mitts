@@ -420,11 +420,10 @@ Mitts est en version préliminaire. Sachez ceci avant de vous appuyer dessus :
 - **Crates d'espace de travail entre checkouts.** Vos propres crates ne sont réutilisées entre
   worktrees que lorsque leur clé peut être rendue indépendante du chemin (pas de
   lecture de `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`, pas de script de build, pas de macro procédurale impure déclarée).
-  Sinon, la clé inclut le chemin absolu. Sur macOS, les stabs de débogage de l'éditeur de liens
-  sont écrits de manière relative à l'espace de travail (`-oso_prefix`), de sorte que les binaires liés
-  sont également partagés ; démarrez le débogueur à la racine de l'espace de travail pour qu'il
-  trouve les fichiers objets des dépendances. Ceux de vos propres crates ne sont pas encore
-  enregistrés : sous macOS, une backtrace donne leurs fonctions sans fichier ni ligne.
+  Sinon, la clé inclut le chemin absolu. Sur macOS, avec `MITTS_SHARE_WORKSPACE_CRATES=1`, les
+  stabs de débogage de l'éditeur de liens sont écrits de manière relative à l'espace de travail
+  (`-oso_prefix`), de sorte que les binaires liés sont également partagés ; une backtrace donne
+  alors les fonctions de vos propres crates sans fichier ni ligne.
 - **Les macros qui lisent vos fichiers doivent être déclarées par vos soins.** Une macro procédurale est traitée
   comme pure sauf si le projet la répertorie (voir ci-dessus). Les dépendants d'une macro répertoriée
   suivent chaque fichier de leur paquet ; une macro non répertoriée qui lit un fichier

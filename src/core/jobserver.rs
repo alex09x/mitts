@@ -19,6 +19,8 @@ mod unix;
 use unix::{create_managed_unix, try_open_inherited};
 
 #[cfg(unix)]
+mod interrupt;
+#[cfg(unix)]
 mod managed_slots;
 #[cfg(unix)]
 mod unit_share;

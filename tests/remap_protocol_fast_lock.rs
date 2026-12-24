@@ -12,10 +12,11 @@ use mitts::adapter::rust::builder::compute_options_hash;
 use mitts::adapter::rust::types::RustBuildOptions;
 use std::path::{Path, PathBuf};
 
-/// Golden options signature from 0.3.3: an old workspace fast lock must not
-/// bypass the new remap protocol even when every user option is unchanged.
+/// Signatures of these options in 0.3.3 and 0.6.9: what another version of Mitts has recorded
+/// does not say that the build is up to date, though every option of the user is the same.
+/// 0.6.10 took the word of 0.6.9, so a project got the fixes only after the next edit.
 #[test]
-fn remap_protocol_invalidates_legacy_fast_lock_options() {
+fn the_record_of_another_version_is_not_taken() {
     let options = RustBuildOptions {
         native: true,
         cache_dir: Some(PathBuf::from("/workspace/cache")),
@@ -26,8 +27,10 @@ fn remap_protocol_invalidates_legacy_fast_lock_options() {
         Path::new("/workspace/project/target"),
         Path::new("/workspace/project/Cargo.toml"),
     );
-    assert_ne!(
-        signature,
-        "14dd7b2c51b5d08cf1a517ded78666979cdf157edf4a2eb001a8e4c3c45d896e"
-    );
+    for recorded in [
+        "14dd7b2c51b5d08cf1a517ded78666979cdf157edf4a2eb001a8e4c3c45d896e",
+        "9b8c7df1be775341c17446a5166670efb6083327249b689e6f6d2b8f9a352c31",
+    ] {
+        assert_ne!(signature, recorded);
+    }
 }

@@ -8,8 +8,10 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use mitts::core::lock::FileLock;
-use std::path::PathBuf;
 use std::process::Command;
 
 #[test]
@@ -32,10 +34,7 @@ fn test_m8_main_binary_dispatch_and_subcommands() {
     }
 
     // 2. Dispatch successful command through main
-    let fixture_manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join("hello-rust")
-        .join("Cargo.toml");
+    let fixture_manifest = fixture::dir("hello-rust").join("Cargo.toml");
     let output_clean = Command::new(bin_path)
         .arg("clean")
         .arg("--manifest-path")

@@ -75,6 +75,7 @@ fn test_m8_package_selection_default_members_and_incompatible() {
                 dependencies: Vec::new(),
             },
         ],
+        unused_patches: Vec::new(),
     };
 
     let opt = RustBuildOptions::default();

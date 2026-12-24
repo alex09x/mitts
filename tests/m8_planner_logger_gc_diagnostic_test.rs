@@ -141,6 +141,7 @@ path = "src/lib.rs"
     let entries = vec![
         SparseIndexEntry {
             rust_version: None,
+            links: None,
             name: "foo".to_string(),
             vers: "0.1.0".to_string(),
             deps: vec![],
@@ -151,6 +152,7 @@ path = "src/lib.rs"
         },
         SparseIndexEntry {
             rust_version: None,
+            links: None,
             name: "foo".to_string(),
             vers: "0.2.0".to_string(),
             deps: vec![],

@@ -8,14 +8,18 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use super::local_packages::{self, LocalPackages};
 use super::lockfile::{CargoLock, CargoLockPackage};
 use super::manifest::{CargoToml, TomlDependency};
+use super::manifest_models::TomlDetailedDep;
 use super::registry_config::{EffectiveSource, RegistryConfig, CRATES_IO_LOCK_SOURCE};
+use super::resolve_graph::{entries, Graph};
+use super::rust_version::Release;
 use super::sparse_index::{SparseIndexClient, SparseIndexEntry};
 use super::vendor_source::VendorDir;
 use anyhow::{bail, Context, Result};
 use semver::{Version, VersionReq};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 pub mod manifest_extract;
@@ -25,7 +29,7 @@ mod path_packages;
 use member_deps::DepSpec;
 use std::sync::{Arc, Mutex};
 
-/// A package's dependency entries before qualification (see [`DepSpec`]).
+/// A member's dependencies before they are resolved.
 type DepSpecs = Vec<DepSpec>;
 
 #[derive(Debug, Clone)]
@@ -66,15 +70,15 @@ impl IndexSource {
     }
 }
 
-/// The Rust version new lock entries should support (`resolver.incompatible-rust-versions`
-/// = `fallback`, explicit or from resolver "3"); `None` with `allow` or
+/// The Rust versions new lock entries should suit (`resolver.incompatible-rust-versions`
+/// = `fallback`, explicit or from resolver "3"); none with `allow` or
 /// `--ignore-rust-version`.
-fn rust_limit_for(manifest_path: &Path, dir: &Path) -> Result<Option<(u64, u64, u64)>> {
+fn rust_versions_for(manifest_path: &Path, dir: &Path) -> Result<Vec<Release>> {
     if super::rust_version::is_ignored() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let Ok(toml) = CargoToml::from_file(manifest_path) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     // Cargo reads its configuration from where it was started (`-C` already moved there),
     // not from the manifest's directory.
@@ -90,7 +94,7 @@ fn rust_limit_for(manifest_path: &Path, dir: &Path) -> Result<Option<(u64, u64, 
     let edition = toml.package.as_ref().and_then(|p| p.edition.clone());
     let versions = workspace_rust_versions(dir, &toml);
     let refs: Vec<&str> = versions.iter().map(String::as_str).collect();
-    super::rust_version::resolver_limit(
+    super::rust_version::resolver_versions(
         configured.as_deref(),
         resolver.as_deref(),
         edition.as_deref(),
@@ -188,16 +192,13 @@ pub struct NativeResolver {
     /// Commits the existing Cargo.lock pins for git dependencies, by unpinned lock source
     /// (`git+<url>?branch=<b>`): used instead of asking the remote, as Cargo does (#330).
     pub(crate) git_pins: Mutex<HashMap<String, String>>,
-    /// `resolver.incompatible-rust-versions = "fallback"`: the Rust version new picks
-    /// should support. `None`: any version (`allow`).
-    pub(crate) rust_limit: Mutex<Option<(u64, u64, u64)>>,
-    /// Packages (by name) whose pick the limit changed in the last resolution.
-    pub(crate) rust_affected: Mutex<Vec<String>>,
-    /// Packages the limit does not apply to in this attempt.
-    pub(crate) rust_relaxed: Mutex<HashSet<String>>,
-    /// The limit applies to no package in this attempt (it is still evaluated, to record
-    /// the packages it would change).
-    pub(crate) rust_relax_all: Mutex<bool>,
+    /// The git and path packages met so far.
+    pub(crate) local_packages: Mutex<Option<LocalPackages>>,
+    /// `--features dep/feat` of a build: the features of the members' dependencies.
+    extra_features: Vec<String>,
+    /// `resolver.incompatible-rust-versions = "fallback"`: the Rust versions new picks
+    /// should suit, lowest first. Empty: any version (`allow`).
+    pub(crate) rust_versions: Mutex<Vec<Release>>,
 }
 
 impl NativeResolver {
@@ -217,10 +218,9 @@ impl NativeResolver {
             patches: Mutex::new(Default::default()),
             preferred: Mutex::new(HashMap::new()),
             git_pins: Mutex::new(HashMap::new()),
-            rust_limit: Mutex::new(None),
-            rust_affected: Mutex::new(Vec::new()),
-            rust_relaxed: Mutex::new(HashSet::new()),
-            rust_relax_all: Mutex::new(false),
+            local_packages: Mutex::new(None),
+            extra_features: Vec::new(),
+            rust_versions: Mutex::new(Vec::new()),
         })
     }
 
@@ -234,10 +234,9 @@ impl NativeResolver {
             patches: Mutex::new(Default::default()),
             preferred: Mutex::new(HashMap::new()),
             git_pins: Mutex::new(HashMap::new()),
-            rust_limit: Mutex::new(None),
-            rust_affected: Mutex::new(Vec::new()),
-            rust_relaxed: Mutex::new(HashSet::new()),
-            rust_relax_all: Mutex::new(false),
+            local_packages: Mutex::new(None),
+            extra_features: Vec::new(),
+            rust_versions: Mutex::new(Vec::new()),
         }
     }
 
@@ -269,6 +268,13 @@ impl NativeResolver {
             }
         }
         drop(git_pins);
+        self
+    }
+
+    /// Resolves with these features of dependencies turned on as well (`dep/feat`). The members
+    /// have all of theirs anyway.
+    pub fn with_features(mut self, features: &[String]) -> Self {
+        self.extra_features = features.to_vec();
         self
     }
 
@@ -361,10 +367,14 @@ impl NativeResolver {
     pub fn resolve_manifest(&self, manifest_path: &Path, offline: bool) -> Result<CargoLock> {
         fs::read_to_string(manifest_path)
             .with_context(|| format!("Failed to read manifest at {:?}", manifest_path))?;
+        // Every member asks for the manifest of the workspace.
+        let _scope = super::manifest_snapshot::scope();
         let manifest_dir = manifest_path.parent().unwrap_or(Path::new("."));
 
         let mut path_deps = Vec::new();
         let mut remote_deps = Vec::new();
+        // The native libraries that members link, and the member.
+        let mut linked: BTreeMap<String, (String, String)> = BTreeMap::new();
         // Keyed by "name version": two path packages may share a name (rand_core 0.3 is a
         // shim over rand_core 0.4). A dependency entry carries the path package's version
         // so an ambiguous name can be qualified like Cargo writes it.
@@ -377,19 +387,16 @@ impl NativeResolver {
             .map(|t| super::patch_resolve::PatchSet::from_manifest(&t, manifest_dir, &config))
             .transpose()?
             .unwrap_or_default();
-        *self.rust_limit.lock().unwrap() = rust_limit_for(manifest_path, manifest_dir)?;
-        let mut git_resolver = super::git_resolve::GitResolver::for_cache_dir(
-            self.cache_dir.as_deref(),
-            config.clone(),
-        )
-        .with_pins(self.git_pins.lock().unwrap().clone());
-        let mut git_out = super::git_resolve::GitResolution::default();
+        *self.rust_versions.lock().unwrap() = rust_versions_for(manifest_path, manifest_dir)?;
+        let git_pins = self.git_pins.lock().unwrap().clone();
+        let local = LocalPackages::new(self.cache_dir.as_deref(), config, git_pins);
 
         if let Ok(toml) = CargoToml::from_file(manifest_path) {
-            // (dir, manifest, is_member): path packages outside the workspace are walked
-            // too, as Cargo does, but only their regular and build dependencies count.
-            let mut manifests: Vec<(PathBuf, CargoToml, bool)> =
-                vec![(manifest_dir.to_path_buf(), toml.clone(), true)];
+            // The members. A path package outside of the workspace is resolved like one from a
+            // registry, with the features that somebody asks for.
+            // They come in the order of Cargo: those listed, each with the members that it
+            // depends on after it, and the root package last.
+            let mut left: Vec<(PathBuf, CargoToml)> = Vec::new();
             // A member that cannot be read fails the resolve: dropping it would write a
             // Cargo.lock without its dependencies.
             if toml.workspace.is_some() {
@@ -403,134 +410,110 @@ impl NativeResolver {
                         .and_then(|p| p.version.clone())
                         .unwrap_or_else(|| "0.0.0".to_string());
                     path_deps.push((m_name, ver));
-                    if m_dir != manifest_dir {
-                        manifests.push((m_dir, m_toml, true));
-                    }
+                    left.push((m_dir, m_toml));
                 }
             }
-            // The members: a dependency without `path` names one of them only if its version
-            // fits; otherwise it is a published namesake, resolved in its registry.
-            let local_packages: Vec<(String, String)> = path_deps.clone();
-            let mut seen_path_dirs: HashSet<PathBuf> = HashSet::new();
-            let mut i = 0;
-            while i < manifests.len() {
-                let (m_dir, m_toml, is_member) = manifests[i].clone();
-                i += 1;
+            left.push((manifest_dir.to_path_buf(), toml.clone()));
+            left.reverse();
+            let mut seen: HashSet<PathBuf> = HashSet::new();
+            while let Some((m_dir, m_toml)) = left.pop() {
+                let canon = m_dir.canonicalize().unwrap_or_else(|_| m_dir.clone());
+                if !seen.insert(canon) {
+                    continue;
+                }
+                let mut depends_on = Vec::new();
                 let mut m_dep_list: DepSpecs = Vec::new();
+                // The keys of this member's dependencies, and where they are in `remote_deps`.
+                let mut asked: Vec<(&str, usize)> = Vec::new();
                 // Like `cargo generate-lockfile`: a member's regular, build and dev
-                // dependencies, for every target, all enter the lockfile.
-                let mut dep_tables: Vec<&HashMap<String, TomlDependency>> =
-                    vec![&m_toml.dependencies, &m_toml.build_dependencies];
-                if is_member {
-                    dep_tables.push(&m_toml.dev_dependencies);
-                }
-                for spec in m_toml.target.values() {
-                    dep_tables.push(&spec.dependencies);
-                    dep_tables.push(&spec.build_dependencies);
-                    if is_member {
-                        dep_tables.push(&spec.dev_dependencies);
-                    }
-                }
-                for (dep_name, dep_val) in dep_tables.into_iter().flatten() {
-                    match dep_val {
-                        TomlDependency::Detailed(d) if d.path.is_some() => {
-                            let dep_dir = m_dir.join(d.path.as_ref().unwrap());
-                            let dep_m = dep_dir.join("Cargo.toml");
-                            if let Ok(dt) = CargoToml::from_file(&dep_m) {
-                                let p_ref = dt.package.as_ref();
-                                let name = p_ref
-                                    .map(|p| p.name.clone())
-                                    .unwrap_or_else(|| dep_name.clone());
-                                let ver = p_ref
-                                    .and_then(|p| p.version.clone())
-                                    .unwrap_or_else(|| "0.0.0".to_string());
-                                m_dep_list.push(DepSpec::path(name.clone(), ver.clone()));
-                                if !path_deps.iter().any(|(n, v)| n == &name && v == &ver) {
-                                    path_deps.push((name.clone(), ver));
-                                    let canon =
-                                        dep_dir.canonicalize().unwrap_or_else(|_| dep_dir.clone());
-                                    // A member's path dependency inside the workspace is
-                                    // a member too, dev-dependencies included (parking_lot's
-                                    // lock_api, which no `members` list names).
-                                    let dep_is_member = is_member
-                                        && toml.workspace.as_ref().is_some_and(|ws| {
-                                            super::workspace_glob::path_dependency_is_member(
-                                                manifest_dir,
-                                                &ws.exclude,
-                                                &ws.members,
-                                                &dep_dir,
-                                            )
-                                        });
-                                    if seen_path_dirs.insert(canon) {
-                                        manifests.push((dep_dir, dt, dep_is_member));
-                                    }
-                                }
+                // dependencies, for every target, all enter the lockfile, the optional ones
+                // too: it is resolved with every feature on.
+                for declared in super::manifest_order::dependencies(&m_toml) {
+                    let dep_name = declared.name;
+                    let d = local_packages::detailed(declared.dep);
+                    let mut name = d.package_name.as_ref().unwrap_or(dep_name).clone();
+                    if let Some(path) = &d.path {
+                        let dep_dir = m_dir.join(path);
+                        let Ok(dt) = CargoToml::from_file(&dep_dir.join("Cargo.toml")) else {
+                            continue;
+                        };
+                        let package = dt.package.as_ref();
+                        name = package.map(|p| p.name.clone()).unwrap_or(name);
+                        // A member's path dependency inside the workspace is a member too, its
+                        // dev-dependencies included (parking_lot's lock_api, which no `members`
+                        // list names).
+                        let is_member = toml.workspace.as_ref().is_some_and(|ws| {
+                            super::workspace_glob::path_dependency_is_member(
+                                manifest_dir,
+                                &ws.exclude,
+                                &ws.members,
+                                &dep_dir,
+                            )
+                        });
+                        let version = package.and_then(|p| p.version.clone());
+                        let own = (name.clone(), version.unwrap_or("0.0.0".to_string()));
+                        if is_member || path_deps.contains(&own) {
+                            m_dep_list.push(DepSpec::Path(own.clone()));
+                            if !path_deps.contains(&own) {
+                                path_deps.push(own);
                             }
-                        }
-                        // A git dependency is pinned to the commit its tag, branch or rev names
-                        // right now; its own dependencies join the resolution below.
-                        // A member's optional dependencies stay in: it resolves with every feature on.
-                        TomlDependency::Detailed(d) if d.git.is_some() => {
-                            let name = git_resolver.resolve(dep_name, d, offline, &mut git_out)?;
-                            m_dep_list.push(DepSpec::bare(name));
-                        }
-                        TomlDependency::Simple(req) => {
-                            m_dep_list.push(DepSpec::registry(dep_name.clone(), Some(req.clone())));
-                            if !member_deps::path_package_takes(
-                                &local_packages,
-                                dep_name,
-                                Some(req),
-                            ) {
-                                remote_deps.push(ManifestDirectDep::crates_io(dep_name, req));
+                            if is_member {
+                                depends_on.push((dep_dir, dt));
                             }
-                        }
-                        TomlDependency::Detailed(d) => {
-                            let pkg = d.package_name.as_ref().unwrap_or(dep_name).clone();
-                            m_dep_list.push(DepSpec::registry(pkg.clone(), d.version.clone()));
-                            if !member_deps::path_package_takes(
-                                &local_packages,
-                                &pkg,
-                                d.version.as_deref(),
-                            ) {
-                                remote_deps.push(ManifestDirectDep {
-                                    name: pkg,
-                                    req: d.version.clone().unwrap_or_else(|| "*".to_string()),
-                                    source: config
-                                        .lock_source_for_registry(d.registry.as_deref())?,
-                                    features: d.features.clone().unwrap_or_default(),
-                                    default_features: d.default_features.unwrap_or(true),
-                                });
-                            }
+                            continue;
                         }
                     }
+                    let source = local.source_of(&d, &m_dir)?;
+                    let req = local_packages::requirement(&d, &source);
+                    let key = (source.clone(), name.clone());
+                    m_dep_list.push(DepSpec::Asked((key, req.clone())));
+                    asked.push((dep_name, remote_deps.len()));
+                    remote_deps.push(ManifestDirectDep {
+                        name,
+                        req,
+                        source,
+                        features: d.features.clone().unwrap_or_default(),
+                        default_features: d.default_features.unwrap_or(true),
+                    });
                 }
-                // A member resolves with every feature on: `dep/feat` entries in its
-                // `[features]` request `feat` on that dependency.
-                for value in m_toml.features.values().flatten() {
+                // `dep/feat` entries in its `[features]` request `feat` on that dependency.
+                let own = m_toml.features.values().flatten();
+                for value in own.chain(&self.extra_features) {
                     let Some((dep, feat)) = value.split_once('/') else {
                         continue;
                     };
                     let dep = dep.trim_end_matches('?');
-                    for r in remote_deps.iter_mut().filter(|r| r.name == dep) {
-                        if !r.features.iter().any(|f| f == feat) {
-                            r.features.push(feat.to_string());
+                    for (_, at) in asked.iter().filter(|(key, _)| *key == dep) {
+                        let features = &mut remote_deps[*at].features;
+                        if !features.iter().any(|f| f == feat) {
+                            features.push(feat.to_string());
                         }
                     }
                 }
                 if let Some(p) = &m_toml.package {
-                    m_dep_list.sort();
-                    m_dep_list.dedup();
+                    if let Some(library) = &p.links {
+                        let here = TomlDetailedDep {
+                            path: Some(".".to_string()),
+                            ..Default::default()
+                        };
+                        let member = (local.source_of(&here, &m_dir)?, p.name.clone());
+                        if let Some((_, other)) = linked.insert(library.clone(), member) {
+                            let one = &p.name;
+                            bail!("`{other}` and `{one}` both link the native library `{library}`: only one package can");
+                        }
+                    }
                     let ver = p.version.clone().unwrap_or_else(|| "0.0.0".to_string());
                     member_deps.insert(format!("{} {}", p.name, ver), m_dep_list);
                 }
+                left.extend(depends_on.into_iter().rev());
             }
         } else {
             bail!("Failed to parse manifest at {:?}", manifest_path);
         }
 
-        let direct_remote_names: Vec<String> = remote_deps.iter().map(|d| d.name.clone()).collect();
-        remote_deps.append(&mut git_out.registry_deps);
-        let mut lock = self.resolve_dependencies(&remote_deps, offline)?;
+        *self.local_packages.lock().unwrap() = Some(local);
+        let links: Vec<_> = linked.into_iter().collect();
+        let Graph { mut lock, answers } = self.resolve_graph(&remote_deps, &links, offline)?;
         // A new lockfile is written in version 4, as Cargo writes it, unless a workspace
         // member's `rust-version` predates 1.78 (which cannot read it): then version 3.
         if let Ok(toml) = CargoToml::from_file(manifest_path) {
@@ -540,114 +523,32 @@ impl NativeResolver {
                 .any(|(major, minor, _)| (major, minor) < (1, 78));
             lock.version = if old_toolchain { 3 } else { 4 };
         }
-        lock.packages.append(&mut git_out.packages);
         path_deps.sort();
         path_deps.dedup();
         // A `[patch]` that points at a workspace member put it into the graph already.
         path_packages::drop_listed_twice(&mut lock.packages, &path_deps);
-        // Dependency lists are attached once every package is known: a name shared by
-        // several packages is written as "name version", as Cargo does.
-        let mut pending_specs: Vec<(usize, DepSpecs)> = Vec::new();
-        for (p_name, p_ver) in &path_deps {
-            let specs = member_deps
-                .remove(&format!("{p_name} {p_ver}"))
-                .unwrap_or_default();
-            pending_specs.push((lock.packages.len(), specs));
-            lock.packages.push(CargoLockPackage {
-                name: p_name.clone(),
-                version: p_ver.clone(),
-                source: None,
-                checksum: None,
-                dependencies: Vec::new(),
-            });
-        }
         // Inherited fields are filled in; a package without a version is 0.0.0, as in Cargo.
         let root_package = CargoToml::from_file(manifest_path)
             .ok()
             .and_then(|toml| toml.package)
             .map(|p| (p.name, p.version.unwrap_or_else(|| "0.0.0".to_string())));
-        if let Some((root_name, root_version)) = root_package {
-            if !path_deps
-                .iter()
-                .any(|(n, v)| n == &root_name && v == &root_version)
-            {
-                let root_specs: DepSpecs =
-                    match member_deps.remove(&format!("{root_name} {root_version}")) {
-                        Some(listed) => listed,
-                        None => direct_remote_names
-                            .iter()
-                            .map(|n| DepSpec::bare(n.clone()))
-                            .chain(
-                                path_deps
-                                    .iter()
-                                    .map(|(n, v)| DepSpec::path(n.clone(), v.clone())),
-                            )
-                            .collect(),
-                    };
-                pending_specs.push((lock.packages.len(), root_specs));
-                lock.packages.push(CargoLockPackage {
-                    name: root_name,
-                    version: root_version,
-                    source: None,
-                    checksum: None,
-                    dependencies: Vec::new(),
-                });
-            }
+        path_deps.extend(root_package.filter(|root| !path_deps.contains(root)));
+        for (name, version) in path_deps {
+            let specs = member_deps.remove(&format!("{name} {version}"));
+            let entries = specs.iter().flatten().filter_map(|spec| match spec {
+                DepSpec::Path((name, version)) => Some(entries::full(name, version, None)),
+                DepSpec::Asked(asked) => answers.get(asked).cloned(),
+            });
+            lock.packages.push(CargoLockPackage {
+                dependencies: entries.collect(),
+                name,
+                version,
+                source: None,
+                checksum: None,
+            });
         }
-        let mut name_counts: HashMap<&str, usize> = HashMap::new();
-        for pkg in &lock.packages {
-            *name_counts.entry(pkg.name.as_str()).or_default() += 1;
-        }
-        let qualified: Vec<(usize, Vec<String>)> = pending_specs
-            .into_iter()
-            .map(|(idx, specs)| {
-                let mut list: Vec<String> = specs
-                    .iter()
-                    .map(|spec| {
-                        let count = name_counts.get(spec.name.as_str()).copied().unwrap_or(0);
-                        spec.lock_entry(&lock.packages, count)
-                    })
-                    .collect();
-                list.sort();
-                list.dedup();
-                (idx, list)
-            })
-            .collect();
-        // Git packages: their bare name lists, qualified the same way now.
-        let git_lists: Vec<(usize, Vec<String>)> = lock
-            .packages
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, p)| {
-                let key = (p.name.clone(), p.version.clone(), p.source.clone()?);
-                let specs = git_out.dep_specs.get(&key)?;
-                let mut list: Vec<String> = specs
-                    .iter()
-                    .map(|spec| {
-                        let count = name_counts.get(spec.name.as_str()).copied().unwrap_or(0);
-                        spec.lock_entry(&lock.packages, count)
-                    })
-                    .collect();
-                list.sort();
-                list.dedup();
-                Some((idx, list))
-            })
-            .collect();
-        let mut listed = vec![false; lock.packages.len()];
-        for (idx, list) in qualified.into_iter().chain(git_lists) {
-            lock.packages[idx].dependencies = list;
-            listed[idx] = true;
-        }
-        // Registry packages: their entries were written before the path packages joined.
-        for idx in (0..lock.packages.len()).filter(|&i| !listed[i]) {
-            let list: Vec<String> = lock.packages[idx]
-                .dependencies
-                .iter()
-                .map(|entry| member_deps::qualify_remote_entry(entry, &lock.packages))
-                .collect();
-            lock.packages[idx].dependencies = list;
-        }
-        lock.packages.sort_by(|a, b| a.name.cmp(&b.name));
+        entries::shorten(&mut lock.packages);
+        lock.packages.sort_by(entries::compare);
         Ok(lock)
     }
 
@@ -657,7 +558,9 @@ impl NativeResolver {
         root_deps: &[ManifestDirectDep],
         offline: bool,
     ) -> Result<CargoLock> {
-        self.resolve_graph(root_deps, offline)
+        let mut lock = self.resolve_graph(root_deps, &[], offline)?.lock;
+        entries::shorten(&mut lock.packages);
+        Ok(lock)
     }
 }
 

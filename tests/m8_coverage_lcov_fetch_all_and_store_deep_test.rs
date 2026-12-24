@@ -163,6 +163,7 @@ fn test_m8_fetcher_fetch_all_multi_package_parallel() {
                 dependencies: Vec::new(),
             },
         ],
+        unused_patches: Vec::new(),
     };
 
     let opt = FetchOptions {

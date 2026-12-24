@@ -25,6 +25,15 @@ mod state;
 pub use options::compute_options_hash;
 use state::{fast_lock_enabled, phase_times, record_state_and_trace};
 
+/// When it is dropped, the stores of the target directory are clean.
+struct Cleaned(std::path::PathBuf);
+
+impl Drop for Cleaned {
+    fn drop(&mut self) {
+        super::member_store::finish_pruning(&self.0);
+    }
+}
+
 /// Executes the build purely natively with parallel rustc DAG compilation and CAS caching.
 pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
     crate::core::jobs::limit()?;
@@ -73,6 +82,7 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
     let clean_lock_path = target_dir.join(".mitts-clean.lock");
     let _clean_guard = crate::core::lock::FileLock::acquire_shared(&clean_lock_path).ok();
     let _gc_lease = crate::core::gc::CacheLease::acquire(opt.cache_dir.as_deref());
+    let _digests = crate::core::watched::remember_in(&target_dir);
     let log_path = target_dir.join("build.log");
     let mut logger = BuildLogger::new(Some(log_path));
 
@@ -292,10 +302,14 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
         );
     }
 
-    let (plan, result) =
-        logger.measure("compile", "native parallel rustc DAG execution", || {
-            super::dag_runner::run_native_dag_build(opt, &explanation, &key_deriver)
-        })?;
+    let built = logger.measure("compile", "native parallel rustc DAG execution", || {
+        super::dag_runner::run_native_dag_build(opt, &explanation, &key_deriver)
+    });
+    // The executables of `mitts test` run first (`target_versions::TestRun`).
+    let runs_next = opt.mode == super::types::BuildMode::Test
+        && built.as_ref().is_ok_and(|(_, result)| result.success);
+    let _cleaned = (!runs_next).then(|| Cleaned(target_dir.clone()));
+    let (plan, result) = built?;
     crate::core::build_report::set_phases(phase_times(&logger));
 
     record_state_and_trace(

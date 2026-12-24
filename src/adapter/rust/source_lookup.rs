@@ -276,6 +276,7 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
                 &CargoLock {
                     version: lockfile_version,
                     packages: missing,
+                    unused_patches: Vec::new(),
                 },
                 &FetchOptions::default(),
             )?;

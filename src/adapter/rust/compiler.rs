@@ -19,6 +19,16 @@ pub use super::compiler_resolve::*;
 #[cfg(any(windows, test))]
 mod response;
 
+/// What a build adds to an invocation.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Setup<'a> {
+    pub native_linker: Option<&'a super::native_linker::NativeLinker>,
+    /// The outputs stay in this target directory: no other project uses them.
+    pub stays: bool,
+    /// Debug info names the root of the project (`debug_map`).
+    pub names_root: bool,
+}
+
 /// Direct `rustc` or `clippy-driver` command invocation builder.
 pub struct RustcInvocation<'a> {
     pub unit: &'a PlannedCompilationUnit,
@@ -45,19 +55,19 @@ impl<'a> RustcInvocation<'a> {
     where
         F: FnOnce(&Path),
     {
-        self.execute_pipelined_with_linker(None, on_metadata)
+        self.execute_pipelined_with(Setup::default(), on_metadata)
     }
 
-    pub(super) fn execute_pipelined_with_linker<F>(
+    pub(super) fn execute_pipelined_with<F>(
         self,
-        native_linker: Option<&super::native_linker::NativeLinker>,
+        setup: Setup<'_>,
         on_metadata: F,
     ) -> Result<RustcOutput>
     where
         F: FnOnce(&Path),
     {
         let (mut cmd, executable, is_pipelined_lib) =
-            super::compiler_args::build_compiler_command_with_linker(&self, native_linker)?;
+            super::compiler_args::build_compiler_command_with(&self, setup)?;
 
         let working_dir = cmd.get_current_dir().map(Path::to_path_buf);
         let verbosity = crate::core::verbosity::level();

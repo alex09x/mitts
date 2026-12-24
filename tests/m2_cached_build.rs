@@ -10,6 +10,9 @@
 
 #[path = "support/cache_namespace.rs"]
 mod cache_ns;
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use cache_ns::rust_cache;
 use mitts::adapter::{RustAdapter, RustBuildOptions};
 use mitts::core::action_cache::ActionCache;
@@ -23,10 +26,7 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 fn fixture_manifest() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join("hello-rust")
-        .join("Cargo.toml")
+    fixture::dir("hello-rust").join("Cargo.toml")
 }
 
 #[test]
@@ -795,11 +795,13 @@ fn test_cargo_manifest_dir_isolates_different_worktrees() {
     let opt1 = RustBuildOptions {
         cache_dir: Some(isolated_cache.path().to_path_buf()),
         manifest_path: Some(temp_ws1.path().join("Cargo.toml")),
+        share_workspace_crates: true,
         ..Default::default()
     };
     let opt2 = RustBuildOptions {
         cache_dir: Some(isolated_cache.path().to_path_buf()),
         manifest_path: Some(temp_ws2.path().join("Cargo.toml")),
+        share_workspace_crates: true,
         ..Default::default()
     };
 

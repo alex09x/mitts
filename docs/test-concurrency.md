@@ -36,7 +36,7 @@ report merges all of them, so the report has the same form as for a serial run. 
 repository, whole-project coverage took 159 s serial and 43 s with `-c` on the same host. The
 line coverage differed by 14 of 61 625 lines (94.42% and 94.40%), most likely lines that depend on
 the order or timing of the tests; compare the two on your project before relying on exact
-numbers. This repository's CI runs its coverage and its isolation probe with `-c`.
+numbers. This repository's CI runs its whole suite with `-c`.
 
 ## Dangers: tests that were never meant to run together
 

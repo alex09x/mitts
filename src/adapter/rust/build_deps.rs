@@ -20,70 +20,23 @@
 use super::types::PlannedCompilationUnit;
 use crate::core::cas::ContentAddressedStore;
 use crate::core::hash::Sha256;
-use crate::core::lock::FileLock;
-use anyhow::{bail, Context, Result};
+#[cfg(target_os = "macos")]
+use anyhow::Context;
+use anyhow::{bail, Result};
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
-const DEPS_PREFIX: &str = "deps-";
+mod lasting;
+mod session;
+pub(crate) use lasting::dirs as lasting_dirs;
+pub(crate) use session::{sweep_dead_in, SessionDir};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
-static HELD_DEPS_LOCKS: Mutex<Vec<FileLock>> = Mutex::new(Vec::new());
 
 thread_local! {
     static ACTIVE_BUILD_DEPS: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-}
-
-/// Creates a hermetic dependency staging directory for this DAG execution inside `cas_root`.
-/// For `--no-cache` (`is_ephemeral_cas`), `cas_root` is already a process-locked private store, so
-/// a subdirectory inside `cas_root` avoids creating extra top-level `cas-ephemeral-*` entries.
-/// For cached builds, the directory lives under `<cas_root>/tmp/deps-...` locked until process exit
-/// (so post-build doctests can still read `BuildPlan.artifacts`) and swept once the process exits.
-pub(crate) fn create_session_dir(cas_root: &Path, is_ephemeral_cas: bool) -> Result<PathBuf> {
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    if is_ephemeral_cas {
-        let dir = cas_root.join(format!("{DEPS_PREFIX}{seq}"));
-        fs::create_dir_all(&dir)
-            .with_context(|| format!("Failed to create build-deps dir {}", dir.display()))?;
-        return Ok(dir);
-    }
-    let tmp_root = cas_root.join("tmp");
-    // Beside the build: the last one left a file for each dependency. What is not removed when
-    // this process ends is left for the next one.
-    let swept = tmp_root.clone();
-    std::thread::spawn(move || sweep_dead_in(&swept));
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id();
-    let (dir, lock) = crate::core::owned_dir::create_locked(
-        &tmp_root,
-        &format!("{DEPS_PREFIX}{pid}-{seq}-{nanos:x}"),
-    )
-    .context("Failed to create the build-deps dir")?;
-    HELD_DEPS_LOCKS.lock().unwrap().push(lock);
-    Ok(dir)
-}
-
-/// Removes `deps-*` directories in `tmp_root` whose owner process has exited.
-pub(crate) fn sweep_dead_in(tmp_root: &Path) {
-    let Ok(entries) = fs::read_dir(tmp_root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if !entry.file_name().to_string_lossy().starts_with(DEPS_PREFIX) {
-            continue;
-        }
-        // Not what a link leads to.
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            crate::core::owned_dir::remove_owned(&entry.path());
-        }
-    }
-    crate::core::owned_dir::sweep_abandoned_staging(tmp_root, DEPS_PREFIX);
 }
 
 pub(crate) struct BuildDepsScope {
@@ -133,7 +86,7 @@ pub(crate) fn unit_metadata_short_key(action_key: &str) -> String {
 }
 
 /// Materializes `content_hash` from `cas` into `dir/<file_name>` atomically and returns its path.
-pub(crate) fn materialize_in_dir(
+fn materialize_in_dir(
     cas: &ContentAddressedStore,
     dir: &Path,
     file_name: &Path,
@@ -177,7 +130,8 @@ pub(crate) fn materialize_in_dir(
     Ok(dest)
 }
 
-/// Puts a library output of `unit` into the per-build directory `dir`, for its dependents.
+/// Puts a library output of `unit` into the build's directory `dir`, for its dependents. In a
+/// directory that stays ([`lasting`]) it may be there already.
 ///
 /// A proc macro on macOS is a symbolic link to its store object. The system scans a library file
 /// the first time it is loaded, about 150 ms each, and remembers the result for that file: a copy
@@ -185,17 +139,20 @@ pub(crate) fn materialize_in_dir(
 /// spent 3 s on scans. rustc loads a proc macro by its canonical path, which here never changes.
 /// The caller has checked the object, and the build's cache lease keeps it.
 pub(crate) fn place_library(
-    cas: &ContentAddressedStore,
+    ctx: &super::dag_cache::ExecutionContext<'_>,
     dir: &Path,
     unit: &PlannedCompilationUnit,
     file_name: &Path,
     content_hash: &str,
 ) -> Result<PathBuf> {
+    let cas = ctx.cas;
+    let name = file_name.file_name().unwrap_or_default();
+    let is_lasting = lasting::uses(dir, &name.to_string_lossy());
     #[cfg(target_os = "macos")]
     if unit.kind.split(',').any(|k| k.trim() == "proc-macro")
         && file_name.extension().is_some_and(|ext| ext == "dylib")
     {
-        let dest = dir.join(file_name.file_name().unwrap_or_default());
+        let dest = dir.join(name);
         let object = std::path::absolute(cas.object_path(content_hash))?;
         if fs::read_link(&dest).is_ok_and(|target| target == object) {
             return Ok(dest);
@@ -210,6 +167,11 @@ pub(crate) fn place_library(
     }
     #[cfg(not(target_os = "macos"))]
     let _ = unit;
+    if is_lasting {
+        let dest = dir.join(name);
+        super::split_debuginfo::Placed::of(ctx).put(cas, content_hash, &dest)?;
+        return Ok(dest);
+    }
     materialize_in_dir(cas, dir, file_name, content_hash)
 }
 
@@ -302,7 +264,7 @@ pub(crate) fn restore_importable_unit_outputs(
             };
             let extern_path = if let Some(ref bdeps) = active_bdeps {
                 let Ok(dep_path) =
-                    place_library(ctx.cas, bdeps, unit, &out.relative_path, &out.cas_hash)
+                    place_library(ctx, bdeps, unit, &out.relative_path, &out.cas_hash)
                 else {
                     return false;
                 };
@@ -324,25 +286,4 @@ pub(crate) fn restore_importable_unit_outputs(
             .insert(uid, extern_path);
     }
     true
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    /// The directory a link leads to is not a build's, whatever the link is called.
-    #[test]
-    fn only_directories_of_ended_builds_are_removed() {
-        let temp = tempfile::tempdir().unwrap();
-        let (root, other) = (temp.path().join("tmp"), temp.path().join("other"));
-        fs::create_dir_all(root.join("deps-1")).unwrap();
-        fs::write(root.join("deps-1/libx.rmeta"), "").unwrap();
-        fs::create_dir_all(&other).unwrap();
-        fs::write(other.join("keep"), "").unwrap();
-        std::os::unix::fs::symlink(&other, root.join("deps-2")).unwrap();
-        sweep_dead_in(&root);
-        assert!(!root.join("deps-1").exists());
-        assert!(other.join("keep").is_file());
-        assert_eq!(fs::read_dir(&other).unwrap().count(), 1);
-    }
 }

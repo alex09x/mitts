@@ -41,19 +41,23 @@ pub fn parse(text: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-/// `resolver.incompatible-rust-versions`: with `fallback`, a new lock entry prefers the
-/// highest version whose `rust-version` the project supports. The limit is the lowest
-/// `rust-version` of the workspace members, else the rustc in use. `None` means `allow`.
+/// A Rust version: major, minor and patch.
+pub type Release = (u64, u64, u64);
+
+/// `resolver.incompatible-rust-versions`: with `fallback`, a new lock entry gets the version
+/// that suits the `rust-version` of the most workspace members, and the highest of those (see
+/// [`suits`]). These are the versions of the members, lowest first, else the rustc in use.
+/// Empty means `allow`.
 ///
 /// The policy comes from the configuration key, else from the resolver: `fallback` for
 /// resolver "3" (the default of edition 2024), `allow` otherwise, as Cargo does.
-pub fn resolver_limit(
+pub fn resolver_versions(
     configured: Option<&str>,
     resolver: Option<&str>,
     edition: Option<&str>,
     member_rust_versions: &[&str],
     rustc: impl FnOnce() -> Option<String>,
-) -> anyhow::Result<Option<(u64, u64, u64)>> {
+) -> anyhow::Result<Vec<Release>> {
     let fallback = match configured {
         Some("fallback") => true,
         Some("allow") => false,
@@ -63,17 +67,23 @@ pub fn resolver_limit(
         None => resolver == Some("3") || (resolver.is_none() && edition == Some("2024")),
     };
     if !fallback {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let lowest = member_rust_versions.iter().filter_map(|v| parse(v)).min();
-    Ok(lowest.or_else(|| rustc().and_then(|v| parse(&v))))
+    let mut versions: Vec<Release> = member_rust_versions
+        .iter()
+        .filter_map(|v| parse(v))
+        .collect();
+    if versions.is_empty() {
+        versions.extend(rustc().and_then(|v| parse(&v)));
+    }
+    versions.sort_unstable();
+    Ok(versions)
 }
 
-/// Whether a version declaring `rust_version` is supported under `limit`.
-pub fn supported(rust_version: Option<&str>, limit: (u64, u64, u64)) -> bool {
-    rust_version
-        .and_then(parse)
-        .is_none_or(|need| need <= limit)
+/// How many of `versions` (lowest first) a package that declares `rust_version` works with.
+pub fn suits(rust_version: Option<&str>, versions: &[Release]) -> usize {
+    let needed = rust_version.and_then(parse);
+    versions.len() - needed.map_or(0, |needed| versions.partition_point(|v| *v < needed))
 }
 
 /// A package of the build and the `rust-version` it declares.

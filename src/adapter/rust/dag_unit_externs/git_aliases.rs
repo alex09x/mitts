@@ -6,34 +6,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use super::super::{
+    git_source::GitSource,
     manifest::{CargoToml, TomlDependency, TomlDetailedDep},
     patch_resolve::PatchSet,
     registry_config::RegistryConfig,
     types::PlannedCompilationUnit,
 };
 
+/// `source` is that of a package id, without `git+`.
 pub(super) fn matches_git(d: &TomlDetailedDep, source: &str) -> bool {
-    let Some(url) = d.git.as_deref() else {
-        return false;
-    };
-    let source = source.split('#').next().unwrap_or(source);
-    let (repo, query) = source.split_once('?').unwrap_or((source, ""));
-    if repo.trim_end_matches('/').trim_end_matches(".git")
-        != url.trim_end_matches('/').trim_end_matches(".git")
-    {
-        return false;
-    }
-    let wanted = match (&d.branch, &d.tag, &d.rev) {
-        (Some(b), _, _) => ("branch", b),
-        (_, Some(t), _) => ("tag", t),
-        (_, _, Some(r)) => ("rev", r),
-        _ => return query.is_empty(),
-    };
-    let mut pairs = url::form_urlencoded::parse(query.as_bytes());
-    pairs
-        .next()
-        .is_some_and(|(k, v)| k == wanted.0 && v == wanted.1.as_str())
-        && pairs.next().is_none()
+    let source = GitSource::parse_unpinned(&format!("git+{source}"));
+    let declared = GitSource::of_dependency(d);
+    declared.is_some_and(|git| source.is_some_and(|source| git.is_same_source(&source)))
 }
 
 fn patches(unit: &PlannedCompilationUnit) -> Option<(RegistryConfig, PatchSet)> {

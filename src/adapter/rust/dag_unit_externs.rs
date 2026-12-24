@@ -13,7 +13,7 @@ mod build_only;
 mod git_aliases;
 
 use super::types::PlannedCompilationUnit;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// Snapshot just the dependency paths before evaluating cfgs or reading manifests.
@@ -66,29 +66,7 @@ pub(super) fn build_script_externs(
     completed: &HashMap<String, PathBuf>,
     target: Option<&str>,
 ) -> Vec<(String, PathBuf)> {
-    let pkg_toml = CargoToml::from_file(&unit.manifest_path).unwrap_or_default();
-    let mut build_dep_names: HashSet<String> = HashSet::new();
-    let build_dep_tables = std::iter::once(&pkg_toml.build_dependencies).chain(
-        pkg_toml
-            .target
-            .values()
-            .map(|spec| &spec.build_dependencies),
-    );
-    for (dep_name, dep) in build_dep_tables.flatten() {
-        build_dep_names.insert(dep_name.replace('-', "_"));
-        if let TomlDependency::Detailed(d) = dep {
-            if let Some(real) = &d.package_name {
-                build_dep_names.insert(real.replace('-', "_"));
-            }
-        }
-    }
-    if build_dep_names.is_empty() {
-        return Vec::new();
-    }
     resolve_for_platform(unit, completed, true, target, true)
-        .into_iter()
-        .filter(|(name, _)| build_dep_names.contains(name))
-        .collect()
 }
 
 pub fn resolve_extern_crates_with_target(
@@ -134,6 +112,7 @@ pub(crate) fn resolve_for_platform(
     }
     let aliases = pkg_toml.dependency_aliases();
     let linked = build_only::linked_packages(&pkg_toml);
+    let for_script = build_only::script_packages(&pkg_toml);
 
     let mut extern_crates = Vec::new();
     // `-Z build-std`: the standard library's roots reach the project's units as
@@ -160,7 +139,8 @@ pub(crate) fn resolve_for_platform(
 
     for dep_id in &sorted_deps {
         if !unit.is_std && PlannedCompilationUnit::is_std_id(dep_id) {
-            if let Some(path) = completed.get(dep_id) {
+            // A build script runs on the host and keeps the compiler's own library.
+            if let Some(path) = completed.get(dep_id).filter(|_| !build_script) {
                 let name = dep_id.rsplit(':').next().unwrap_or_default();
                 std_externs.push((format!("noprelude:{name}"), path.clone()));
             }
@@ -204,6 +184,9 @@ pub(crate) fn resolve_for_platform(
                 || (unit.package_id.is_empty()
                     && pkg_name_only == unit.package_name
                     && dep_version.is_none_or(|v| v == unit.version));
+            if build_script && !for_script.contains(&norm_pkg) {
+                continue;
+            }
             if !is_own_lib
                 && build_only::is_build_script_only(
                     dep_id,
@@ -353,10 +336,9 @@ pub(crate) fn resolve_for_platform(
             };
 
             if is_own_lib || matched_aliases.is_empty() {
+                // The name of the library, also when the package has another: that one is
+                // nobody's (#425).
                 add_extern(dep_crate, &chosen_artifact);
-                if dep_crate != norm_pkg {
-                    add_extern(&norm_pkg, &chosen_artifact);
-                }
                 // Every unit that sees dev-dependencies (unit and integration tests, benches,
                 // examples) of a package that dev-depends on itself under another name
                 // (`me = { path = ".", package = "pkg" }`) imports the library as `me` too.
@@ -381,9 +363,6 @@ pub(crate) fn resolve_for_platform(
                     && pkg_toml.has_direct_dep_named(pkg_name_only, dep_version)
                 {
                     add_extern(dep_crate, &chosen_artifact);
-                    if dep_crate != norm_pkg {
-                        add_extern(&norm_pkg, &chosen_artifact);
-                    }
                 }
             }
         }

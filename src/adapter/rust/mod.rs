@@ -45,6 +45,7 @@ pub mod dag_unit_build_script;
 pub mod dag_unit_externs;
 pub mod dag_unit_publish;
 pub mod dag_worker;
+pub(crate) mod debug_map;
 pub mod dep_info;
 pub mod dependency_check;
 pub mod diagnostic_dedupe;
@@ -62,7 +63,6 @@ pub mod fetch_workers;
 pub mod fetcher;
 pub mod git_index;
 pub mod git_progress;
-pub mod git_resolve;
 pub mod git_source;
 pub mod http_client;
 pub mod http_routing;
@@ -72,6 +72,7 @@ pub mod key_flags;
 pub mod library_example;
 pub mod link_choice;
 pub mod link_timing;
+pub(crate) mod local_packages;
 pub mod lockfile;
 mod lockfile_path_packages;
 mod lto_plan;
@@ -79,6 +80,7 @@ pub mod manifest;
 pub mod manifest_digest;
 pub mod manifest_inherit;
 pub mod manifest_models;
+mod manifest_order;
 pub mod manifest_snapshot;
 pub mod manifest_tests;
 pub mod manifest_workspace;
@@ -93,7 +95,7 @@ pub mod pipelining;
 pub mod planner;
 pub mod planner_deps;
 mod planner_lock_gap;
-mod planner_paths;
+pub(crate) mod planner_paths;
 mod planner_roots;
 pub mod planner_units;
 pub mod profile;
@@ -283,7 +285,9 @@ impl RustAdapter {
     pub fn build_native(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
         let explanation = Self::explain_plan(opt)?;
         let deriver = key::derive_unit_action_key_context(opt, &explanation)?;
-        dag_runner::run_native_dag_build(opt, &explanation, &deriver)
+        let built = dag_runner::run_native_dag_build(opt, &explanation, &deriver);
+        member_store::finish_pruning(&explanation.target_directory);
+        built
     }
 
     /// Resolves or validates the project's Cargo.lock according to the two-phase contract.

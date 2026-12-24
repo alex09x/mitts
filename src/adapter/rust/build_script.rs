@@ -255,6 +255,7 @@ pub(crate) fn execute_build_script_with_key(
     let mut run_cmd = super::build_script_env::configure_build_script_run_cmd(
         &bin_path, pkg_dir, unit, &pkg_toml, &out_dir, &platform, release, features, extra_env,
     );
+    super::runtime_library_path::apply_to_script(&mut run_cmd, link_searches);
     // Like Cargo, the script gets the build's job pool, so make, ninja or cc-rs inside it
     // share the `-j` limit with the rest of the build instead of each assuming all of it.
     // Not part of the key: the pool's address is specific to this cache and process.

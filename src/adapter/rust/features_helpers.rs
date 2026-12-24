@@ -240,7 +240,7 @@ impl<'a> FeatureGraphIndex<'a> {
                         matches_toml_dep_hint(
                             &self.packages[i],
                             hint,
-                            self.patched.contains(&dep_name.replace('-', "_")),
+                            self.patched.contains(&clean),
                         )
                     })
                     .collect();
@@ -271,11 +271,7 @@ impl<'a> FeatureGraphIndex<'a> {
                 .iter()
                 .copied()
                 .filter(|&i| {
-                    matches_toml_dep_hint(
-                        &self.packages[i],
-                        hint,
-                        self.patched.contains(&dep_name.replace('-', "_")),
-                    )
+                    matches_toml_dep_hint(&self.packages[i], hint, self.patched.contains(&clean))
                 })
                 .collect();
             if hinted.len() == 1 {

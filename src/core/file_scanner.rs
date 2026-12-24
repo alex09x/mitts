@@ -10,6 +10,7 @@
 
 use super::build_lock::FileSnapshot;
 use super::hash::Sha256;
+use super::watched::digest_file;
 use anyhow::Result;
 use std::fs;
 use std::path::Path;
@@ -86,7 +87,7 @@ pub(crate) fn collect_project_files(
                 || fname_str == ".clippy.toml"
             {
                 let (s, n) = mtime_parts(&meta);
-                let hash = fs::read(&path).ok().map(|b| Sha256::digest(&b));
+                let hash = digest_file(&path).ok();
                 let rel = path.strip_prefix(root_dir).unwrap_or(&path).to_path_buf();
                 manifests.push(FileSnapshot {
                     relative_path: rel,
@@ -108,7 +109,7 @@ pub(crate) fn collect_project_files(
             } else {
                 let (s, n) = mtime_parts(&meta);
                 let hash = if meta.len() <= 1024 * 1024 {
-                    fs::read(&path).ok().map(|b| Sha256::digest(&b))
+                    digest_file(&path).ok()
                 } else {
                     None
                 };

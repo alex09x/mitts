@@ -22,6 +22,8 @@ use crate::core::lock::FileLock;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
 /// Touched by a reading of the whole store.
@@ -37,9 +39,38 @@ pub(super) struct Pruned {
     pub replaced: Vec<PathBuf>,
     /// Outputs of the entries that stay.
     pub kept: HashSet<PathBuf>,
+    /// The keys of those entries.
+    pub keys: HashSet<String>,
+}
+
+/// The cleaning of each store that goes on beside what the process does next, by the store's
+/// directory.
+static GOING_ON: Mutex<Vec<(PathBuf, JoinHandle<u64>)>> = Mutex::new(Vec::new());
+
+/// Waits until the stores of `target_dir` are cleaned. The list stays locked, so that whoever
+/// asks meanwhile waits too.
+pub fn finish(target_dir: &Path) {
+    let mut going_on = GOING_ON.lock().unwrap_or_else(|e| e.into_inner());
+    let (ours, others): (Vec<_>, Vec<_>) = std::mem::take(&mut *going_on)
+        .into_iter()
+        .partition(|(root, _)| root.starts_with(target_dir));
+    *going_on = others;
+    for (_, cleaning) in ours {
+        let _ = cleaning.join();
+    }
 }
 
 impl MemberStore {
+    /// [`Self::prune_after_build`] beside what comes next: the state of the project is written
+    /// down, or the tests run. A build of 100 test executables replaces as many, and removing
+    /// them takes 0.4 s. [`finish`] waits for it.
+    pub fn prune_beside(self, mode: &str) {
+        let (root, mode) = (self.root().to_path_buf(), mode.to_string());
+        let cleaning = std::thread::spawn(move || self.prune_after_build(&mode));
+        let mut going_on = GOING_ON.lock().unwrap_or_else(|e| e.into_inner());
+        going_on.push((root, cleaning));
+    }
+
     /// After a build in `mode` (build, test, check...): removes the versions this build
     /// replaced. What the last build of each other mode used stays: `mitts test` compiles
     /// the crates under other keys than `mitts build`, and switching between the two must
@@ -96,6 +127,9 @@ impl MemberStore {
             let _ = fs::write(&swept, "");
             let _ = fs::remove_file(&pending);
         }
+        if let Some(profile_dir) = self.root.parent() {
+            crate::adapter::rust::debug_map::objects::prune(profile_dir, &pruned.keys);
+        }
         pruned.freed + self.remove_replaced_outputs(&pruned)
     }
 
@@ -118,11 +152,18 @@ impl MemberStore {
             }
         };
         let kept: HashSet<PathBuf> = pruned.kept.iter().map(|rel| place(rel)).collect();
+        let dependencies = crate::adapter::rust::build_deps::lasting_dirs(profile_dir);
         let mut freed = 0;
         for rel in &pruned.replaced {
             let path = place(rel);
             if kept.contains(&path) {
                 continue;
+            }
+            for dir in dependencies
+                .iter()
+                .filter(|_| rel.components().count() == 1)
+            {
+                remove_file(&dir.join(rel));
             }
             let size = fs::metadata(&path).map_or(0, |m| m.len());
             if remove_file(&path) {
@@ -218,8 +259,10 @@ pub(super) fn prune(
     if stored.is_none() {
         remove_unused_records(cas, ac);
     }
+    let stays = entries.iter().zip(&removed).filter(|(_, gone)| !**gone);
     Pruned {
         freed,
+        keys: stays.map(|((_, e), _)| e.action_key.clone()).collect(),
         replaced: outputs(true).map(|o| o.relative_path.clone()).collect(),
         kept: outputs(false).map(|o| o.relative_path.clone()).collect(),
     }

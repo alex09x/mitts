@@ -327,6 +327,10 @@ pub fn compute_unit_flags_with_ws(
         format!("CARGO_CRATE_NAME={}", unit.target_name),
         format!("CRATE_KIND={}", unit.kind),
     ]);
+    if cfg!(target_os = "macos") && super::compiler_remap::names_itself(unit) {
+        // Before 0.6.10 the file had the path of a temporary directory in it.
+        u_flags.push("INSTALL_NAME=@rpath".to_string());
+    }
     let bin_name = super::crate_names::cargo_bin_name(unit);
     if let Some(name) = &bin_name {
         u_flags.push(format!("CARGO_BIN_NAME={name}"));
@@ -334,10 +338,16 @@ pub fn compute_unit_flags_with_ws(
     if let Some(name) = super::crate_names::corrected_name(unit) {
         u_flags.push(format!("UNIT_TEST_CRATE={name}"));
     }
-    u_flags.push(format!(
-        "CARGO_PRIMARY_PACKAGE={}",
-        if unit.is_primary { "1" } else { "0" }
-    ));
+    // Whether the package was selected makes no difference to rustc, only to a crate that asks:
+    // with it in every key `mitts build` and `mitts build --workspace` compiled the members anew
+    // in turn. Clippy lints only what was selected, and the mode says that. (The text is that of
+    // a dependency, so what is stored of those stays good.)
+    let asks = unit
+        .env_vars
+        .iter()
+        .any(|var| var == "CARGO_PRIMARY_PACKAGE");
+    let is_selected = u8::from(asks && unit.is_primary);
+    u_flags.push(format!("CARGO_PRIMARY_PACKAGE={is_selected}"));
 
     let pkg_toml = super::manifest::CargoToml::from_file(&unit.manifest_path).ok();
     let pkg_package = pkg_toml.as_ref().and_then(|t| t.package.as_ref());

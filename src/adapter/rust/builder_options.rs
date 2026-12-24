@@ -67,8 +67,12 @@ pub fn compute_options_hash(
     if super::super::remote::enabled() {
         payload.push_str("|s3_source_remap_v2");
     }
+    // Another version of Mitts may build a project differently, so its record is not taken: the
+    // build is planned again, and only what has another key now is compiled.
     payload.push_str(&format!(
-        "|artifact_layout=v2|build_script_protocol={}",
+        "|mitts={}+{}|artifact_layout=v2|build_script_protocol={}",
+        env!("CARGO_PKG_VERSION"),
+        env!("MITTS_GIT_SHA"),
         super::super::build_script_keys::PROTOCOL
     ));
     // A build that skipped the rust-version check must not answer for one that does not.

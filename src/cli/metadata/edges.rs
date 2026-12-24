@@ -13,6 +13,7 @@
 
 use super::super::metadata_deps::platform;
 use super::super::metadata_inherit::Patches;
+use crate::adapter::rust::git_source::GitSource;
 use crate::adapter::rust::manifest::{CargoToml, TomlDependency};
 use crate::adapter::rust::registry_config::RegistryConfig;
 use serde_json::json;
@@ -29,25 +30,11 @@ fn same_source(dep: &TomlDependency, source: Option<&str>, registries: &Registry
         TomlDependency::Simple(_) => None,
         TomlDependency::Detailed(d) => Some(d),
     };
-    let trim = |url: &str| {
-        url.trim_end_matches('/')
-            .trim_end_matches(".git")
-            .to_string()
-    };
     match (detail, source) {
         (Some(d), Some(s)) if d.git.is_some() => {
-            let Some(rest) = s.strip_prefix("git+") else {
-                return false;
-            };
-            let rest = rest.split('#').next().unwrap_or(rest);
-            let (base, query) = rest.split_once('?').unwrap_or((rest, ""));
-            let wanted = match (&d.branch, &d.tag, &d.rev) {
-                (Some(b), _, _) => format!("branch={b}"),
-                (_, Some(t), _) => format!("tag={t}"),
-                (_, _, Some(r)) => format!("rev={r}"),
-                _ => String::new(),
-            };
-            trim(base) == trim(d.git.as_deref().unwrap_or_default()) && query == wanted
+            let declared = GitSource::of_dependency(d);
+            let source = GitSource::parse_unpinned(s);
+            declared.is_some_and(|git| source.is_some_and(|source| git.is_same_source(&source)))
         }
         (_, Some(s)) => {
             let registry = detail.and_then(|d| d.registry.as_deref());

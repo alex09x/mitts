@@ -72,7 +72,8 @@ before 0.5.19 the old ones stayed for good.
 After each build Mitts now removes every other version of the files that build used: two
 names are versions of one file when only the key differs (`librand-<a>.rlib`,
 `librand-<b>.d`). A unit whose sources and options did not change keeps its key, so its file
-stays and nothing is compiled; when they change, the new version replaces the old one. A
+stays and nothing is compiled; when they change, the new version replaces the old one. A check
+makes no libraries (`.rlib`) and leaves those of the last build. A
 version another command needs again comes back from the cache (`.mitts-store` for your own
 crates, the shared cache for dependencies) as a link, without compiling. The rustc sessions in
 `target/<profile>/mitts-incremental` follow the same rule: one per crate and command (`check`,
@@ -86,6 +87,20 @@ bench` and `mitts coverage`, without a break until its test executables have run
 build cannot remove one of them meanwhile. It cleans when it lets go, and only when no other
 Mitts process holds the directory; if one does, the next build removes the old versions. A
 `deps` or `mitts-incremental` directory that is a link into some other place is left alone.
+
+Two directories are there on macOS only, both in `target/<profile>`:
+
+- `.mitts-deps` has the libraries of the dependencies for `check`, `clippy` and `test`. They are
+  clones of files in the cache and take no space of their own, though `du` counts them. They
+  stay from one build to the next, because the system reads every new clone from the disk. A
+  build that runs beside another one uses `.mitts-deps-1`, and so on. A file that no build has
+  used for a week is removed.
+- `.mitts-objects` has the object files of your own programs and tests, which a backtrace and a
+  debugger read. A compile that succeeds replaces those of the one before. Without incremental
+  compilation, as with `--release`, their names are the same each time, so the next compile
+  goes into another directory, such as `.mitts-objects-1`, and a later one takes the place of
+  the oldest. So do two commands that compile the same program at the same time. There are at
+  most four, and one whose program is no longer in the cache is cleared.
 
 ## Uncached builds do not use the shared store
 

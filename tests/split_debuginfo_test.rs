@@ -233,42 +233,42 @@ fn unpacked_split_debuginfo_matches_cargo_and_survives_a_cache_hit() {
     if !supported().iter().any(|v| v == "unpacked") {
         return;
     }
-    // Linux keeps `.dwo` objects, macOS the object files the debug map points at.
-    let ext = if cfg!(target_os = "macos") {
-        "o"
-    } else {
-        "dwo"
-    };
+    let ext = "dwo";
     let (_temp, cold, warm, log) = build_twice(Some("unpacked"), ext);
     assert!(log.contains("split-debuginfo=unpacked"), "{log}");
+    // On macOS a program names the objects where they were linked (`macos_debug_map_test`):
+    // copies in `deps` are of no use to anybody.
+    if cfg!(target_os = "macos") {
+        for built in [&cold, &warm] {
+            assert!(files_with_ext(&built.dir.join("debug/deps"), "o").is_empty());
+        }
+        return;
+    }
     assert!(!cold.files.is_empty(), "no .{ext} files in {:?}", cold.dir);
     assert_eq!(
         cold.files, warm.files,
         "a cache hit restores the same debug-info files"
     );
-    if !cfg!(target_os = "macos") {
-        // The objects name their `.dwo` files in the shared cache, which no target owns
-        // (#321); the files are in `deps` too, where Cargo has them.
-        let dwarf =
-            std::path::absolute(cold.dir.parent().unwrap().join("cache/split-dwarf")).unwrap();
-        for built in [&cold, &warm] {
-            assert!(
-                contains(&built.binary, dwarf.to_string_lossy().as_bytes()),
-                "the executable names the .dwo files under {dwarf:?}"
-            );
-            assert!(!contains(
-                &built.binary,
-                cold.dir.join("debug/deps").to_string_lossy().as_bytes()
-            ));
-            assert!(!contains(&built.binary, b"/mitts/out/app/app."));
-        }
-        let in_cache: usize = fs::read_dir(&dwarf)
-            .unwrap()
-            .flatten()
-            .map(|unit| files_with_ext(&unit.path(), "dwo").len())
-            .sum();
-        assert_eq!(in_cache, cold.files.len());
+    // The objects name their `.dwo` files in the shared cache, which no target owns
+    // (#321); the files are in `deps` too, where Cargo has them.
+    let dwarf = std::path::absolute(cold.dir.parent().unwrap().join("cache/split-dwarf")).unwrap();
+    for built in [&cold, &warm] {
+        assert!(
+            contains(&built.binary, dwarf.to_string_lossy().as_bytes()),
+            "the executable names the .dwo files under {dwarf:?}"
+        );
+        assert!(!contains(
+            &built.binary,
+            cold.dir.join("debug/deps").to_string_lossy().as_bytes()
+        ));
+        assert!(!contains(&built.binary, b"/mitts/out/app/app."));
     }
+    let in_cache: usize = fs::read_dir(&dwarf)
+        .unwrap()
+        .flatten()
+        .map(|unit| files_with_ext(&unit.path(), "dwo").len())
+        .sum();
+    assert_eq!(in_cache, cold.files.len());
 }
 
 /// Two worktrees of one project on one cache (#321): the second reuses every unit, and a

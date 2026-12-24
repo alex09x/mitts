@@ -16,8 +16,8 @@
 //! `rustc --print split-debuginfo`, and before RUSTFLAGS, so a flag there wins.
 //!
 //! Split debug info lives outside the rlib or executable: `.dwo` objects (Linux, unpacked),
-//! a `.dwp` package (Linux, packed), object files `.o` (macOS, unpacked) or a `.dSYM`
-//! bundle (macOS, packed). Whatever of them rustc left in the staging directory is stored
+//! a `.dwp` package (Linux, packed), object files (macOS, unpacked: see `debug_map`) or a
+//! `.dSYM` bundle (macOS, packed). Whatever of them rustc left in the staging directory is stored
 //! with the unit under [`PREFIX`] and placed where Cargo has it: `.dwo` / `.o` in
 //! `<profile>/deps`, an executable's `.dwp` / `.dSYM` beside the executable (a library's in
 //! `deps`). A cache hit restores them the same way; an entry whose files are missing from
@@ -176,6 +176,24 @@ fn is_build_script_debuginfo(name: &str) -> bool {
     stem == "build_script_build" || stem.starts_with("build_script_build-")
 }
 
+/// The object files rustc leaves on macOS. No debugger looks for them in `deps`: a library has
+/// them inside, and a program names the directory it was linked in (`debug_map`). With
+/// `-C save-temps` they are what was asked for, on any system.
+fn is_left_out(name: &str) -> bool {
+    cfg!(target_os = "macos")
+        && super::debug_map::objects::is_object(name)
+        && !std::env::args().any(|arg| arg.contains("save-temps"))
+}
+
+/// An object among the files of the staging directory that are left out.
+pub(crate) fn left_out_object(staging: &Path) -> Option<String> {
+    let mut names = fs::read_dir(staging)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok());
+    names.find(|name| is_left_out(name))
+}
+
 /// Files of the staging directory's top level that hold split debug info, with their
 /// paths relative to it (a `.dSYM` bundle contributes every file inside it).
 fn staged_files(staging: &Path) -> Result<Vec<PathBuf>> {
@@ -183,7 +201,7 @@ fn staged_files(staging: &Path) -> Result<Vec<PathBuf>> {
     for entry in fs::read_dir(staging).with_context(|| format!("reading {}", staging.display()))? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
-        if is_build_script_debuginfo(&name) {
+        if is_build_script_debuginfo(&name) || is_left_out(&name) {
             continue;
         }
         let kind = entry.file_type()?;
@@ -299,8 +317,14 @@ fn by_name(files: &[CachedOutput]) -> Vec<(PathBuf, CachedOutput)> {
 
 /// Splits an entry's outputs into the rest and the split debug-info files.
 pub(crate) fn split(outputs: &[CachedOutput]) -> (Vec<CachedOutput>, Vec<CachedOutput>) {
+    let is_object = |o: &CachedOutput| {
+        let name = o.relative_path.file_name().and_then(|name| name.to_str());
+        name.is_some_and(is_left_out)
+    };
     outputs
         .iter()
+        // Mitts 0.6.9 and older stored them.
+        .filter(|o| !(o.relative_path.starts_with(PREFIX) && is_object(o)))
         .cloned()
         .partition(|o| !o.relative_path.starts_with(PREFIX))
 }

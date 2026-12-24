@@ -101,6 +101,45 @@ fn append_prefix(cmd: &mut Command, path: &Path, replacement: &str) {
     }
 }
 
+/// The name that a proc macro has for itself on macOS. The linker writes the path of its output
+/// there, which is a directory with a random name: the bytes were others in each cache, and so
+/// were the names of all crates that use the macro (#423). rustc loads it by its path.
+///
+/// `-Wl,` is for a compiler that starts the linker; a linker named by itself does not know it.
+pub(crate) fn append_install_name(inv: &RustcInvocation<'_>, cmd: &mut Command) {
+    if !names_itself(inv.unit) || !cfg!(target_os = "macos") {
+        return;
+    }
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let codegen = |name: &str| {
+        let direct = args
+            .iter()
+            .filter_map(|arg| arg.strip_prefix("-C")?.strip_prefix(name));
+        direct
+            .chain(args.iter().filter_map(|arg| arg.strip_prefix(name)))
+            .next_back()
+    };
+    let linker = codegen("linker=").and_then(|linker| Path::new(linker).file_stem()?.to_str());
+    if linker.is_some_and(|linker| linker.starts_with("ld") || linker.contains("lld")) {
+        return;
+    }
+    let suffix = codegen("extra-filename=").unwrap_or_default();
+    let name = super::crate_names::crate_name(inv.unit);
+    let arg = format!("link-arg=-Wl,-install_name,@rpath/lib{name}{suffix}.dylib");
+    cmd.args(["-C", &arg]);
+}
+
+/// Whether the unit is linked with a name for itself on macOS; its key says so.
+pub(crate) fn names_itself(unit: &super::types::PlannedCompilationUnit) -> bool {
+    unit.kind.split(',').any(|kind| kind.trim() == "proc-macro")
+}
+
+/// For what goes to the shared cache; a program that stays in its target directory names its
+/// objects by their whole paths (`debug_map`).
+///
 /// The Darwin linker records every object file's absolute path in the output's N_OSO
 /// stabs (that is how lldb finds unpacked debug info); `--remap-path-prefix` does not
 /// reach them, so every binary linked in a checkout embedded the checkout's path and
@@ -163,6 +202,7 @@ pub(crate) fn append_path_remaps(
     clean_crate: &str,
     cmd: &mut Command,
     pkg_dir: &Path,
+    setup: super::compiler::Setup<'_>,
 ) {
     if let Some(root) = super::remote::stable_source(inv.unit)
         .filter(|_| inv.unit.for_host || !is_coverage_build(inv.extra_compiler_args))
@@ -171,14 +211,20 @@ pub(crate) fn append_path_remaps(
     } else if !super::inputs::is_immutable_package_dir(pkg_dir, inv.unit.is_workspace) {
         if is_coverage_build(inv.extra_compiler_args) {
             append_coverage_source_remap(inv, cmd, pkg_dir);
-        } else {
+        } else if !(setup.stays && super::compiler_args::source_path::is_elsewhere(inv.unit)) {
             let ws_root = find_workspace_root(&inv.unit.manifest_path);
             if pkg_dir.starts_with(&ws_root) {
-                append_aliases(cmd, &ws_root, "");
+                let root = match setup.names_root {
+                    true => super::debug_map::ROOT,
+                    false => "",
+                };
+                append_aliases(cmd, &ws_root, root);
             }
         }
     }
-    append_darwin_oso_prefix(inv, cmd);
+    if !setup.names_root {
+        append_darwin_oso_prefix(inv, cmd);
+    }
 
     // More specific output mappings follow the workspace mapping: rustc gives
     // the last matching rule precedence when the cache is inside the workspace.

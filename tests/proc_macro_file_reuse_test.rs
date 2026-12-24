@@ -27,7 +27,7 @@ fn write(root: &Path, rel: &str, body: &str) {
     fs::write(path, body).unwrap();
 }
 
-/// The files of the per-build dependency directories named `lib<name>-*.dylib`.
+/// The files of the dependency directories named `lib<name>-*.dylib`.
 fn dylibs(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
@@ -38,7 +38,7 @@ fn dylibs(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
             && file.ends_with(".dylib")
             && dir
                 .file_name()
-                .is_some_and(|d| d.to_string_lossy().starts_with("deps-"))
+                .is_some_and(|d| d.to_string_lossy().starts_with(".mitts-deps"))
         {
             found.push(path);
         }

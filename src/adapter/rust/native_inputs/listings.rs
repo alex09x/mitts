@@ -80,11 +80,8 @@ mod tests {
         assert!(!has("libfoo.a"));
         // As soon as nothing has been written there for a while, it is listed once.
         assert!(listings.0.lock().unwrap().is_empty());
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-        let times = std::fs::FileTimes::new().set_modified(old);
+        std::thread::sleep(2 * super::super::records::SETTLED_AFTER);
         if cfg!(unix) {
-            let opened = std::fs::File::open(&dir).unwrap();
-            opened.set_times(times).unwrap();
             assert!(has("libbar.a"));
             assert_eq!(listings.0.lock().unwrap().len(), 1);
             std::fs::remove_file(dir.join("libbar.a")).unwrap();

@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use mitts::adapter::{CAdapter, CBuildOptions, RustAdapter, RustBuildOptions};
 use mitts::core::{cache_namespace, hash::Sha256, GcOptions};
 use std::fs;
@@ -15,17 +18,11 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn c_fixture_manifest() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join("hello-c")
-        .join("Mitts.toml")
+    fixture::dir("hello-c").join("Mitts.toml")
 }
 
 fn rust_fixture_manifest() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join("hello-rust")
-        .join("Cargo.toml")
+    fixture::dir("hello-rust").join("Cargo.toml")
 }
 
 #[test]

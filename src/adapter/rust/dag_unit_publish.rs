@@ -86,6 +86,8 @@ pub(crate) struct Published {
     pub outputs: Vec<CachedOutput>,
     /// The part of the names in the store that stands for this build of the unit.
     pub artifact_key: String,
+    /// The key of the entry, if they were stored.
+    pub stored_key: Option<String>,
 }
 
 pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published> {
@@ -216,9 +218,10 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
                     "rmeta",
                 )?;
                 let extern_meta = if let Some(ref bdeps) = super::build_deps::active_dir() {
-                    super::build_deps::materialize_in_dir(
-                        ctx.cas,
+                    super::build_deps::place_library(
+                        ctx,
                         bdeps,
+                        unit,
                         Path::new(file_name),
                         &meta_hash,
                     )?
@@ -258,10 +261,14 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
     }
 
     super::target_versions::note(ctx.target_dir, ctx.opt.release, &cached_outputs);
-    let published = Published {
+    if let Some(name) = super::split_debuginfo::left_out_object(args.staging_dir) {
+        super::target_versions::note_object(ctx.target_dir, ctx.opt.release, &name);
+    }
+    let mut published = Published {
         paths: action_outputs,
         outputs: cached_outputs.clone(),
         artifact_key,
+        stored_key: None,
     };
     // Dependents key on the bytes they compile against, not on the result key alone.
     if let Some(rk_map) = ctx.resolved_keys {
@@ -364,6 +371,7 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
         };
         if check_entry::publish(ctx.ac, &entry) {
             super::remote::upload(ctx, unit, &entry);
+            published.stored_key = Some(entry.action_key);
         }
 
         // 8. Record in ActionManifest for mutable units

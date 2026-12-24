@@ -29,6 +29,24 @@ pub const OWNER_LOCK: &str = ".owner.lock";
 /// A staging directory older than this was left by a process that died while creating it.
 const STALE_STAGING: Duration = Duration::from_secs(600);
 
+/// Whether `dir` is a directory itself: what a link leads to is somebody else's.
+pub(crate) fn is_directory(dir: &Path) -> bool {
+    fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir())
+}
+
+/// Whether `path` is a file itself and no link to one.
+pub(crate) fn is_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+/// `name`, `name-1`, `name-2`...: where builds at the same time each need a directory.
+pub(crate) fn numbered(name: &str, n: usize) -> String {
+    match n {
+        0 => name.to_string(),
+        n => format!("{name}-{n}"),
+    }
+}
+
 #[cfg(not(windows))]
 fn staging_name(name: &str) -> String {
     format!(".{name}.staging")

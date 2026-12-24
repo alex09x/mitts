@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 mod prune;
+pub(crate) use prune::finish as finish_pruning;
 
 /// Set to `1` to keep the project's own crates in the shared cache.
 pub const SHARE_VAR: &str = "MITTS_SHARE_WORKSPACE_CRATES";
@@ -44,6 +45,11 @@ const UNUSED_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 /// Whether the project's own crates go to the shared cache (`MITTS_SHARE_WORKSPACE_CRATES`).
 pub fn shares_workspace_crates() -> bool {
     std::env::var(SHARE_VAR).is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
+}
+
+/// [`shares_workspace_crates`], or `opt` asks for it.
+pub(crate) fn is_shared(opt: &super::types::RustBuildOptions) -> bool {
+    opt.share_workspace_crates || shares_workspace_crates()
 }
 
 /// Whether `path` lies in a project's store (inside its target directory).
@@ -67,6 +73,7 @@ pub struct MemberStore {
 
 impl MemberStore {
     pub fn open(target_dir: &Path, profile: &str) -> Result<Self> {
+        finish_pruning(target_dir);
         let root = target_dir.join(profile).join(DIR);
         let cas = ContentAddressedStore::new(root.join("cas"))?;
         let ac = ActionCache::new(root.join("ac"))?;
@@ -103,11 +110,12 @@ fn without_version(name: &str) -> String {
 /// What an entry produces: its output paths without their version suffix. A check
 /// (`.rmeta`) and a build (`.rlib`, `.rmeta`) of one library, or a binary
 /// (`debug/app`) and its unit tests (`debug/deps/app-<hash>`), are different targets of
-/// one unit and both stay.
+/// one unit and both stay. Debug info beside them does not make another target.
 fn shape(entry: &ActionCacheEntry) -> BTreeSet<String> {
     entry
         .outputs
         .iter()
+        .filter(|o| !o.relative_path.starts_with(super::split_debuginfo::PREFIX))
         .map(|o| {
             // Every component: `deps/app-<hash>.dSYM/Contents/Resources/DWARF/app-<hash>`.
             o.relative_path

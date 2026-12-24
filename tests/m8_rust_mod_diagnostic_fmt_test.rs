@@ -8,10 +8,12 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use mitts::adapter::{RustAdapter, RustBuildOptions};
 use mitts::cli::fmt::{handle_fmt, FmtArgs};
 use std::fs;
-use std::path::PathBuf;
 
 #[test]
 fn test_m8_rust_adapter_manifest_resolution_and_defaults() {
@@ -93,10 +95,7 @@ edition = "2021"
     assert_eq!(handle_fmt(&fmt_empty), 0);
 
     // 4. Running fmt --check on hello-rust fixture
-    let fixture_manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join("hello-rust")
-        .join("Cargo.toml");
+    let fixture_manifest = fixture::dir("hello-rust").join("Cargo.toml");
     let fmt_fixture = FmtArgs {
         manifest_path: Some(fixture_manifest),
         check: true,

@@ -200,6 +200,7 @@ fn test_ambiguous_dep_spec_fails_closed_across_selection_features_and_deps() {
     let lockfile = CargoLock {
         version: 3,
         packages: vec![pkg_app.clone(), pkg_foo_reg.clone(), pkg_foo_git.clone()],
+        unused_patches: Vec::new(),
     };
     let app_toml = CargoToml::parse(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nfoo = \"1.0.0\"\n",

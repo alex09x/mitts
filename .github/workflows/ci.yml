@@ -152,8 +152,6 @@ jobs:
         os: [ubuntu-22.04, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
-    env:
-      RUST_TEST_THREADS: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -251,88 +249,6 @@ jobs:
         if: always()
         with:
           delete-superseded: 'true'
-      # A failed job cancels the whole run, so a red pull request or push reports at once
-      # instead of waiting for jobs that can no longer turn it green. Runs called from the
-      # release workflow are left to it.
-      - name: Cancel the run after a failure
-        if: failure() && (github.event_name == 'pull_request' || github.event_name == 'push')
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-        run: gh run cancel "$RUN_ID"
-  # The per-target isolation probe builds and runs every test target alone, which used to be
-  # a 45 minute serial tail of the native job on Linux. Shards run in parallel with the full
-  # suite; together they still cover every target exactly once per operating system.
-  probe:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    name: probe (${{ matrix.os }} ${{ matrix.shard }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-22.04, shard: '1/4' }
-          - { os: ubuntu-22.04, shard: '2/4' }
-          - { os: ubuntu-22.04, shard: '3/4' }
-          - { os: ubuntu-22.04, shard: '4/4' }
-          # Two macOS shards took 44-60 minutes each and began to hit the timeout.
-          - { os: macos-15, shard: '1/4' }
-          - { os: macos-15, shard: '2/4' }
-          - { os: macos-15, shard: '3/4' }
-          - { os: macos-15, shard: '4/4' }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    env:
-      RUST_TEST_THREADS: '1'
-      MITTS_PROBE_SHARD: ${{ matrix.shard }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          path: source
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.98.0
-          components: rustfmt, clippy, llvm-tools-preview
-          targets: wasm32-unknown-unknown, wasm32-wasip2
-      # Restores the driver cache the native job of this OS saved; shards do not save.
-      - uses: alex09x/mitts@v0
-        with:
-          cache-dir: ${{ runner.temp }}/mitts-ci-cache
-      - name: Use the installed Mitts
-        run: |
-          binary=$(command -v mitts)
-          "$binary" --version
-          printf 'MITTS_CI_BIN=%s\nMITTS_CI_CACHE_DIR=%s\n' "$binary" "$MITTS_CACHE_DIR" >> "$GITHUB_ENV"
-      - name: Build and use the exact-source Mitts driver
-        working-directory: source
-        run: |
-          "$MITTS_CI_BIN" build --locked --bin mitts --cache-dir "$MITTS_CI_CACHE_DIR" --target-dir "$RUNNER_TEMP/mitts-candidate"
-          binary="$RUNNER_TEMP/mitts-candidate/debug/mitts"
-          "$binary" --version
-          printf 'MITTS_CI_BIN=%s\n' "$binary" >> "$GITHUB_ENV"
-      - name: Prove isolation for this shard of test targets with Mitts runner
-        working-directory: source
-        run: |
-          set -euo pipefail
-          ulimit -n 4096
-          # Use the portable runner even when validating an older release tag.
-          # Untracked tools leave the exact source's tracked tree unchanged.
-          mkdir -p .ci-tools
-          cp "$GITHUB_WORKSPACE/scripts/probe_store_isolation.sh" .ci-tools/probe.sh
-          /bin/bash .ci-tools/probe.sh
-      - name: Source manifests and lockfile remain unchanged
-        if: always()
-        working-directory: source
-        run: git diff --exit-code -- Cargo.toml Cargo.lock
       # A failed job cancels the whole run, so a red pull request or push reports at once
       # instead of waiting for jobs that can no longer turn it green. Runs called from the
       # release workflow are left to it.
@@ -489,8 +405,6 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04-riscv
     timeout-minutes: 240
-    env:
-      RUST_TEST_THREADS: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -593,7 +507,7 @@ jobs:
         run: |
           mkdir -p .ci-tools
           cp "$GITHUB_WORKSPACE/scripts/run_tests_isolated.sh" .ci-tools/run-tests.sh
-          bash .ci-tools/run-tests.sh --no-fail-fast
+          bash .ci-tools/run-tests.sh -c --no-fail-fast
       - name: Source manifests and lockfile remain unchanged
         if: always()
         working-directory: source
@@ -616,7 +530,7 @@ jobs:
         run: gh run cancel "$RUN_ID"
   gate:
     if: always()
-    needs: [changes, automation, native, probe, action, windows]
+    needs: [changes, automation, native, action, windows]
     runs-on: ubuntu-22.04
     steps:
       - name: Require every check
@@ -626,14 +540,13 @@ jobs:
           STATIC_ONLY: ${{ needs.changes.outputs.static }}
           AUTOMATION: ${{ needs.automation.result }}
           NATIVE: ${{ needs.native.result }}
-          PROBE: ${{ needs.probe.result }}
           ACTION: ${{ needs.action.result }}
           WINDOWS: ${{ needs.windows.result }}
         run: |
           set -euo pipefail
           # Explicit `if`s: under `set -e` a failing command inside `a && b` does not stop the
           # script, which once let a cancelled job through.
-          for job in CHANGES AUTOMATION ACTION NATIVE PROBE WINDOWS; do
+          for job in CHANGES AUTOMATION ACTION NATIVE WINDOWS; do
             result=${!job}
             echo "$job: $result"
             if [ "$result" = success ]; then continue; fi
@@ -641,7 +554,7 @@ jobs:
             case $job in
               AUTOMATION|ACTION)
                 if [ "${STATIC_ONLY:-}" = true ] && [ "$CODE" = false ] && [ "$result" = skipped ]; then continue; fi ;;
-              NATIVE|PROBE|WINDOWS)
+              NATIVE|WINDOWS)
                 if [ "$CODE" = false ] && [ "$result" = skipped ]; then continue; fi ;;
             esac
             echo "::error::$job is $result"

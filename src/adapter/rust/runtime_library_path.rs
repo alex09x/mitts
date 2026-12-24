@@ -9,7 +9,7 @@
  */
 
 //! The dynamic-library search path of a program Mitts starts: a test binary, `mitts run`,
-//! and the doctest programs rustdoc builds and runs. As Cargo does for each of them, the
+//! the doctest programs rustdoc builds and runs, and build scripts. As Cargo does for each of them, the
 //! profile and deps directories, every build script's `rustc-link-search` directory and
 //! the toolchain's `lib` go in front of `LD_LIBRARY_PATH` and `DYLD_FALLBACK_LIBRARY_PATH`
 //! (`PATH` on Windows). A library a build script found or built then loads even when the
@@ -99,8 +99,24 @@ fn library_dirs(plan: &BuildPlan, release: bool) -> Vec<PathBuf> {
 
 /// Puts the library directories of `plan` in front of the search path variables of `cmd`.
 pub fn apply(cmd: &mut Command, plan: &BuildPlan, release: bool) {
-    let lib_dirs = library_dirs(plan, release);
+    put_in_front(cmd, library_dirs(plan, release));
+}
 
+/// The same for a build script: `-C prefer-dynamic` links it to the toolchain's libstd (#422),
+/// and `link_searches` are the directories in which the scripts of its build dependencies have
+/// found libraries.
+pub(crate) fn apply_to_script(cmd: &mut Command, link_searches: &[String]) {
+    let kinds = ["native=", "dependency=", "all=", "framework="];
+    let plain = |dir: &String| {
+        let kind = kinds.iter().find_map(|kind| dir.strip_prefix(kind));
+        PathBuf::from(kind.unwrap_or(dir))
+    };
+    let mut dirs: Vec<PathBuf> = link_searches.iter().map(plain).collect();
+    dirs.extend_from_slice(toolchain_dirs());
+    put_in_front(cmd, dirs);
+}
+
+fn put_in_front(cmd: &mut Command, lib_dirs: Vec<PathBuf>) {
     // Windows finds a program's DLLs through PATH: the library directories go in front of
     // it, as Cargo puts them.
     if cfg!(windows) {
