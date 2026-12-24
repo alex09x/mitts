@@ -16,19 +16,19 @@ use std::collections::HashMap;
 use super::manifest::CargoToml;
 use super::manifest_models::TomlDependency;
 
-pub(crate) struct Declared<'a> {
+pub(super) struct Declared<'a> {
     /// The key in the table.
-    pub(crate) name: &'a String,
-    pub(crate) dep: &'a TomlDependency,
+    pub(super) name: &'a String,
+    pub(super) dep: &'a TomlDependency,
     /// `None`, `build` or `dev`, as in a registry index.
-    pub(crate) kind: Option<&'static str>,
-    pub(crate) target: Option<&'a String>,
+    pub(super) kind: Option<&'static str>,
+    pub(super) target: Option<&'a String>,
 }
 
 type Table = HashMap<String, TomlDependency>;
 
 /// Normal, development and build dependencies, then those of each platform.
-pub(crate) fn dependencies(toml: &CargoToml) -> Vec<Declared<'_>> {
+pub(super) fn dependencies(toml: &CargoToml) -> Vec<Declared<'_>> {
     let mut tables: Vec<(&Table, Option<&'static str>, Option<&String>)> = vec![
         (&toml.dependencies, None, None),
         (&toml.dev_dependencies, Some("dev"), None),

@@ -34,6 +34,9 @@ mod requirement;
 mod search;
 mod state;
 
+pub(crate) use package::features_of;
+
+/// Where a package comes from, and its name.
 type Key = (String, String);
 
 /// A source, a package name and a requirement.
@@ -61,11 +64,11 @@ impl std::fmt::Display for NotInIndex {
 impl std::error::Error for NotInIndex {}
 
 impl NativeResolver {
-    /// `links`: the native libraries that the members link.
+    /// `links`: the native libraries that members link, and the member.
     pub(crate) fn resolve_graph(
         &self,
         roots: &[ManifestDirectDep],
-        links: &[String],
+        links: &[(String, Key)],
         offline: bool,
     ) -> Result<Graph> {
         let mut local = self.local_packages.lock().unwrap();

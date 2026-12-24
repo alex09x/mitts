@@ -170,6 +170,31 @@ fn a_native_library_of_a_member_is_linked_by_no_dependency() {
     assert!(said.contains("both link the native library `z`"), "{said}");
 }
 
+/// `[patch]` can name a member. It is the one that links the library, and still the only one.
+#[test]
+fn a_patch_may_be_the_member_that_links_a_library() {
+    let other = Published {
+        manifest_extra: "links = \"z\"",
+        ..version("other", "1.0.0")
+    };
+    let project = Project::new(serve(vec![other]));
+    let root = "[workspace]\nmembers = [\"one\", \"sys\"]\nresolver = \"2\"\n\
+                [patch.crates-io]\nsys = { path = \"sys\" }\n";
+    project.write("app/Cargo.toml", root);
+    project.package("app/one", "one", "0.1.0", "[dependencies]\nsys = \"1\"\n");
+    project.package("app/sys", "sys", "1.0.0", "links = \"z\"\n");
+    project.write("app/sys/build.rs", "fn main() {}\n");
+    project.succeeds(&["generate-lockfile"]);
+    assert_eq!(project.locked(), ["one 0.1.0: sys", "sys 1.0.0: "]);
+
+    let both = "[dependencies]\nother = \"1\"\nsys = \"1\"\n";
+    project.package("app/one", "one", "0.1.0", both);
+    let output = project.mitts(&["generate-lockfile"]);
+    let said = lock_project::text(&output);
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("both link the native library `z`"), "{said}");
+}
+
 /// `user` 1.1.0 turns on a feature of `base` that nothing can answer. `base` is there before `user`
 /// is, so its age does not tell that another `user` will do.
 #[test]

@@ -29,6 +29,74 @@ const NONE: Published<'_> = Published {
     members: &[],
 };
 
+/// `base` has a feature that nothing can answer, and only the newer `user` turns it on. Cargo's
+/// way does not find the graph with the older one.
+#[test]
+fn the_second_search_says_when_it_has_not_finished() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = SparseIndexClient::for_cache_dir(Some(temp.path()));
+    let resolver = NativeResolver::with_client(client.unwrap());
+    let config = RegistryConfig::default();
+    let mut local = LocalPackages::new(Some(temp.path()), config, HashMap::new());
+    let roots = ["base", "user"].map(|name| ManifestDirectDep::crates_io(name, "1"));
+    let entry = |text: &str| -> SparseIndexEntry { serde_json::from_str(text).unwrap() };
+    let mut find = |second_limit| {
+        let mut packages = Packages::new(&resolver, &mut local, &roots, true);
+        for (name, entries) in [
+            (
+                "base",
+                vec![entry(
+                    r#"{"name":"base","vers":"1.0.0","cksum":"","features":{"x":["dep:more"]},
+                    "deps":[{"name":"more","req":"2","optional":true}]}"#,
+                )],
+            ),
+            (
+                "user",
+                vec![
+                    entry(
+                        r#"{"name":"user","vers":"1.0.0","cksum":"",
+                        "deps":[{"name":"base","req":"1"}]}"#,
+                    ),
+                    entry(
+                        r#"{"name":"user","vers":"1.1.0","cksum":"",
+                        "deps":[{"name":"base","req":"1","features":["x"]}]}"#,
+                    ),
+                ],
+            ),
+            ("more", vec![SparseIndexEntry::unpublished("more", "1.0.0")]),
+        ] {
+            let key = (CRATES_IO_LOCK_SOURCE.to_string(), name.to_string());
+            let shared = Rc::new(key.clone());
+            let ids = entries.into_iter();
+            let ids = ids.map(|entry| packages.list(&shared, entry, None));
+            let ids = ids.collect();
+            packages.published.insert(key, Ok(ids));
+        }
+        let found = super::super::search::find_within(&mut packages, &[], 100, second_limit);
+        found.map(|graph| {
+            let all = graph.all().into_iter().filter(|id| *id != ROOT);
+            let name = |id| {
+                format!(
+                    "{} {}",
+                    packages.get(id).entry.name,
+                    packages.get(id).version
+                )
+            };
+            all.map(name).collect::<Vec<String>>()
+        })
+    };
+    assert_eq!(find(100).unwrap(), ["base 1.0.0", "user 1.0.0"]);
+    let why = find(1).unwrap_err().to_string();
+    assert!(
+        why.contains("resolving more 2 (required by base 1.0.0)"),
+        "{why}"
+    );
+    assert!(
+        why.contains("a second search did not finish within 1 decisions"),
+        "{why}"
+    );
+}
+
 /// The versions of `kit` that answer `req`, in order.
 fn order(published: Published<'_>, req: &str) -> Vec<String> {
     let temp = tempfile::tempdir().unwrap();

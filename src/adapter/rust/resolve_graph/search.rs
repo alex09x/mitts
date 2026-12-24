@@ -26,6 +26,7 @@ use std::rc::Rc;
 
 use super::packages::{Brought, Id, Packages, Want, ROOT};
 use super::state::{Mark, State};
+use super::Key;
 
 /// Decisions that the search may make. Graphs of 2,000 packages take some 10,000.
 const DECISIONS: usize = 5_000_000;
@@ -125,27 +126,41 @@ enum Taken {
 }
 
 enum End {
-    Found(State),
+    Found(Box<State>),
     /// There is no graph, and this is the first thing that had no answer.
     Nothing(String),
     Unfinished,
 }
 
-/// `links`: the native libraries that the members link.
-pub(super) fn find(packages: &mut Packages<'_>, links: &[String]) -> Result<State> {
-    let why = match Search::new(packages, false).run(links, DECISIONS)? {
-        End::Found(graph) => return Ok(graph),
+/// `links`: the native libraries that members link, and the member.
+pub(super) fn find(packages: &mut Packages<'_>, links: &[(String, Key)]) -> Result<State> {
+    find_within(packages, links, DECISIONS, MORE_DECISIONS)
+}
+
+pub(super) fn find_within(
+    packages: &mut Packages<'_>,
+    links: &[(String, Key)],
+    limit: usize,
+    second_limit: usize,
+) -> Result<State> {
+    let why = match Search::new(packages, false).run(links, limit)? {
+        End::Found(graph) => return Ok(*graph),
         End::Nothing(why) => why,
         End::Unfinished => bail!(
-            "dependency resolution did not finish within {DECISIONS} decisions; the graph may \
-             still have a solution"
+            "dependency resolution did not finish within {limit} decisions; the graph may still \
+             have a solution"
         ),
     };
-    if let End::Found(graph) = Search::new(packages, true).run(links, MORE_DECISIONS)? {
-        return Ok(graph);
-    }
+    let more = match Search::new(packages, true).run(links, second_limit)? {
+        End::Found(graph) => return Ok(*graph),
+        End::Nothing(_) => None,
+        End::Unfinished => Some(format!(
+            "a second search did not finish within {second_limit} decisions; the graph may still \
+             have a solution"
+        )),
+    };
     let unread = packages.unread.iter().cloned();
-    let all: Vec<String> = std::iter::once(why).chain(unread).collect();
+    let all: Vec<String> = std::iter::once(why).chain(unread).chain(more).collect();
     bail!(all.join("; "))
 }
 
@@ -169,11 +184,11 @@ impl<'p, 'r> Search<'p, 'r> {
         }
     }
 
-    fn run(mut self, links: &[String], limit: usize) -> Result<End> {
+    fn run(mut self, links: &[(String, Key)], limit: usize) -> Result<End> {
         let slot = self.packages.get(ROOT).slot;
         self.state.take(slot, ROOT);
-        for library in links {
-            self.state.link(library, ROOT);
+        for (library, member) in links {
+            self.state.link_member(library, member);
         }
         let brought = self.packages.brought((ROOT, Rc::default(), false))?;
         let brought = brought.map_err(|feature| anyhow!("no feature {feature}"))?;
@@ -251,7 +266,7 @@ impl<'p, 'r> Search<'p, 'r> {
                 break;
             }
         }
-        Ok(End::Found(self.state))
+        Ok(End::Found(Box::new(self.state)))
     }
 
     fn take(&mut self, choice: &Choice, id: Id) -> Result<Taken> {

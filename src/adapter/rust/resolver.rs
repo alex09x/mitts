@@ -11,6 +11,7 @@
 use super::local_packages::{self, LocalPackages};
 use super::lockfile::{CargoLock, CargoLockPackage};
 use super::manifest::{CargoToml, TomlDependency};
+use super::manifest_models::TomlDetailedDep;
 use super::registry_config::{EffectiveSource, RegistryConfig, CRATES_IO_LOCK_SOURCE};
 use super::resolve_graph::{entries, Graph};
 use super::rust_version::Release;
@@ -373,7 +374,7 @@ impl NativeResolver {
         let mut path_deps = Vec::new();
         let mut remote_deps = Vec::new();
         // The native libraries that members link, and the member.
-        let mut linked: BTreeMap<String, String> = BTreeMap::new();
+        let mut linked: BTreeMap<String, (String, String)> = BTreeMap::new();
         // Keyed by "name version": two path packages may share a name (rand_core 0.3 is a
         // shim over rand_core 0.4). A dependency entry carries the path package's version
         // so an ambiguous name can be qualified like Cargo writes it.
@@ -491,9 +492,14 @@ impl NativeResolver {
                 }
                 if let Some(p) = &m_toml.package {
                     if let Some(library) = &p.links {
-                        if let Some(other) = linked.insert(library.clone(), p.name.clone()) {
-                            let (one, two) = (other, &p.name);
-                            bail!("`{one}` and `{two}` both link the native library `{library}`: only one package can");
+                        let here = TomlDetailedDep {
+                            path: Some(".".to_string()),
+                            ..Default::default()
+                        };
+                        let member = (local.source_of(&here, &m_dir)?, p.name.clone());
+                        if let Some((_, other)) = linked.insert(library.clone(), member) {
+                            let one = &p.name;
+                            bail!("`{other}` and `{one}` both link the native library `{library}`: only one package can");
                         }
                     }
                     let ver = p.version.clone().unwrap_or_else(|| "0.0.0".to_string());
@@ -506,7 +512,7 @@ impl NativeResolver {
         }
 
         *self.local_packages.lock().unwrap() = Some(local);
-        let links: Vec<String> = linked.into_keys().collect();
+        let links: Vec<_> = linked.into_iter().collect();
         let Graph { mut lock, answers } = self.resolve_graph(&remote_deps, &links, offline)?;
         // A new lockfile is written in version 4, as Cargo writes it, unless a workspace
         // member's `rust-version` predates 1.78 (which cannot read it): then version 3.

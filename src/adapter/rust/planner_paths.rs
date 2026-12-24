@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 /// Removes `.` and resolves `..` against the preceding component without touching the
 /// filesystem (symbolic links are kept as written), as Cargo does for path dependencies.
-pub(super) fn normalize_lexically(path: &Path) -> PathBuf {
+pub(crate) fn normalize_lexically(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
     for component in path.components() {

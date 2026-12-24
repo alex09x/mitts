@@ -43,7 +43,7 @@ pub(super) struct Needs<D> {
 
 /// The features of an entry, with those that optional dependencies have without a `dep:` reference
 /// to them.
-pub(super) fn features_of(entry: &SparseIndexEntry) -> HashMap<String, Vec<String>> {
+pub(crate) fn features_of(entry: &SparseIndexEntry) -> HashMap<String, Vec<String>> {
     // crates.io publishes them in two parts: `features2` holds the ones that use `dep:` or `?/`,
     // which older versions of Cargo could not read.
     let mut features = entry.features.clone();

@@ -16,7 +16,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use super::package::Dep;
-use super::packages::{Brought, Id, Packages, Want};
+use super::packages::{Brought, Id, Packages, Want, ROOT};
+use super::Key;
 
 /// The dependencies that one package has brought.
 struct Frame {
@@ -67,6 +68,8 @@ pub(super) struct State {
     taken: Vec<Option<(Id, usize)>>,
     /// The package that links each native library (`links`).
     links: HashMap<String, Id>,
+    /// The members among them. One can be asked for as well, through a patch.
+    members: HashMap<String, Key>,
     features: HashMap<Id, BTreeSet<String>>,
     /// Which version a dependency of a package got.
     pub(super) edges: Vec<(Id, Rc<Dep>, Id)>,
@@ -131,9 +134,18 @@ impl State {
         self.changes.push(Change::Taken(slot));
     }
 
+    /// Notes the package that links `library`, unless there is one: `against` has seen to it that
+    /// it is the same.
     pub(super) fn link(&mut self, library: &str, id: Id) {
-        self.links.insert(library.to_string(), id);
-        self.changes.push(Change::Linked(library.to_string()));
+        if !self.links.contains_key(library) {
+            self.links.insert(library.to_string(), id);
+            self.changes.push(Change::Linked(library.to_string()));
+        }
+    }
+
+    pub(super) fn link_member(&mut self, library: &str, member: &Key) {
+        self.link(library, ROOT);
+        self.members.insert(library.to_string(), member.clone());
     }
 
     /// What rules `id` out: another version in its slot, or another package that links the same
@@ -141,6 +153,7 @@ impl State {
     pub(super) fn against(&self, id: Id, packages: &Packages<'_>) -> Option<Id> {
         let listed = packages.get(id);
         let links = listed.entry.links.as_ref();
+        let links = links.filter(|library| self.members.get(*library) != Some(&*listed.key));
         let linked = links.and_then(|library| self.links.get(library).copied());
         let in_slot = self.at(listed.slot).filter(|other| *other != id);
         in_slot.or(linked.filter(|other| *other != id))

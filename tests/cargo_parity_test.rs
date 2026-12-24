@@ -1233,6 +1233,58 @@ fn tree_plans_the_selected_member_of_a_virtual_workspace() {
     assert!(!out.contains("one v0.1.0"), "{out}");
 }
 
+/// The path starts at the current directory, and the manifest gets the one from its own place.
+#[test]
+fn add_path_starts_where_the_command_does() {
+    let env = Env::new();
+    let registry = serve(Vec::new());
+    let app = env.app(&registry, "[dependencies]\n");
+    let package = |dir: &Path, rest: &str| {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        let manifest = "[package]\nname = \"dep\"\nversion = \"1.0.0\"\nedition = \"2021\"\n";
+        fs::write(dir.join("Cargo.toml"), format!("{manifest}{rest}")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+    };
+    let hidden = "[features]\nuse-more = [\"dep:more\"]\n\
+                  [dependencies]\nmore = { path = \"../more\", optional = true }\n";
+    let outside = app.parent().unwrap();
+    package(&outside.join("dep"), hidden);
+    package(&outside.join("more"), "");
+    package(&app.join("dep"), "[features]\ninner = []\n");
+    package(&app.join("src/dep"), "");
+    let before = read(app.join("Cargo.toml"));
+    let manifest = app.join("Cargo.toml");
+    let manifest = ["--manifest-path", manifest.to_str().unwrap()];
+
+    for (from, path, feature, entry) in [
+        (outside.to_path_buf(), "dep", "use-more", "\"../dep\""),
+        (app.join("src"), "dep", "default", "\"src/dep\""),
+        (app.join("src"), "../dep", "inner", "\"dep\""),
+    ] {
+        let add = ["add", "--path", path, "-F", feature];
+        let add: Vec<&str> = add.into_iter().chain(manifest).collect();
+        let args = if feature == "default" {
+            [&add[..3], &manifest[..]].concat()
+        } else {
+            add
+        };
+        env.ok(&from, &args);
+        let text = read(app.join("Cargo.toml"));
+        assert!(text.contains(&format!("path = {entry}")), "{path}: {text}");
+        fs::write(app.join("Cargo.toml"), &before).unwrap();
+    }
+    // `more` is optional, and `dep:more` hides the feature that it would have.
+    for feature in ["inner", "more"] {
+        let add = ["add", "--path", "dep", "-F", feature];
+        let output = env.run(outside, &[&add[..], &manifest[..]].concat());
+        assert!(!output.status.success(), "{feature}");
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        let why = format!("unrecognized feature for crate dep: {feature}");
+        assert!(said.contains(&why), "{said}");
+        assert_eq!(read(app.join("Cargo.toml")), before);
+    }
+}
+
 #[test]
 fn add_keeps_expanded_tables_and_switches_sources_cleanly() {
     let env = Env::new();

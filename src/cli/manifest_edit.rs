@@ -11,10 +11,13 @@
 //! `mitts add` and `mitts remove`: Cargo.toml edited in place (comments and layout kept),
 //! then Cargo.lock brought up to date, as Cargo does.
 
+use crate::adapter::rust::local_packages::LocalPackages;
 use crate::adapter::rust::lockfile::CargoLock;
 use crate::adapter::rust::manifest::CargoToml;
-use crate::adapter::rust::manifest_models::TomlDependency;
-use crate::adapter::rust::manifest_order;
+use crate::adapter::rust::manifest_models::TomlDetailedDep;
+use crate::adapter::rust::planner_paths::normalize_lexically;
+use crate::adapter::rust::registry_config::RegistryConfig;
+use crate::adapter::rust::resolve_graph::features_of;
 use crate::adapter::rust::resolver::NativeResolver;
 use crate::adapter::rust::sparse_index::SparseIndexEntry;
 use anyhow::{bail, Context, Result};
@@ -279,17 +282,11 @@ fn run_add(args: &AddArgs) -> Result<()> {
             None => (c.clone(), None),
         })
         .collect();
-    if let Some(path) = &args.path {
-        let dep_manifest = project_dir.join(path).join("Cargo.toml");
-        let toml = crate::adapter::rust::manifest::CargoToml::from_file(&dep_manifest)
-            .with_context(|| format!("failed to read `{}`", dep_manifest.display()))?;
-        let name = toml
-            .package
-            .map(|p| p.name)
-            .context("the path has no package")?;
-        if specs.is_empty() {
-            specs.push((name, None));
-        }
+    let local = args.path.as_ref();
+    let local = local.map(|path| LocalDep::read(path, &project_dir, offline));
+    let local = local.transpose()?;
+    if let Some(local) = local.as_ref().filter(|_| specs.is_empty()) {
+        specs.push((local.entry.name.clone(), None));
     }
     if args.git.is_some() && specs.is_empty() {
         bail!("`--git` needs the package name: `mitts add NAME --git URL`");
@@ -333,7 +330,7 @@ fn run_add(args: &AddArgs) -> Result<()> {
         {
             entry = InlineTable::new();
             entry.insert("workspace", true.into());
-        } else if let Some(path) = &args.path {
+        } else if let Some(local) = &local {
             clear(
                 &mut entry,
                 &[
@@ -346,35 +343,14 @@ fn run_add(args: &AddArgs) -> Result<()> {
                     "workspace",
                 ],
             );
+            check_features(&name, &args.features, &entry, &local.entry)?;
             // As Cargo: the package's version beside its path, so the manifest stays
             // publishable; a dev-dependency is not published and gets none.
-            let dep_manifest = std::env::current_dir()
-                .unwrap_or_default()
-                .join(path)
-                .join("Cargo.toml");
-            if let Some(version) = (!args.dev)
-                .then(|| std::fs::read_to_string(&dep_manifest).ok())
-                .flatten()
-                .and_then(|t| t.parse::<toml::Table>().ok())
-                .and_then(|v| v.get("package")?.get("version")?.as_str().map(String::from))
-            {
-                entry.insert("version", version.as_str().into());
+            if !args.dev && local.has_version {
+                entry.insert("version", local.entry.vers.as_str().into());
             }
-            if let Ok(toml) = CargoToml::from_file(&dep_manifest) {
-                let declared = manifest_order::dependencies(&toml);
-                let optional = declared.iter().filter(|declared| {
-                    matches!(declared.dep, TomlDependency::Detailed(dep) if dep.optional == Some(true))
-                });
-                let optional = optional.map(|declared| declared.name);
-                check_features(
-                    &name,
-                    &args.features,
-                    &entry,
-                    toml.features.keys(),
-                    optional,
-                )?;
-            }
-            entry.insert("path", path.to_string_lossy().replace('\\', "/").into());
+            entry.insert("path", local.path.as_str().into());
+            available = Some(local.entry.clone());
         } else if let Some(git) = &args.git {
             clear(
                 &mut entry,
@@ -407,10 +383,7 @@ fn run_add(args: &AddArgs) -> Result<()> {
                     Some(r) => format!("could not find `{name}` in registry with version `{r}`"),
                     None => format!("could not find `{name}` in registry"),
                 })?;
-            let features = picked.features.keys().chain(picked.features2.keys());
-            let optional = picked.deps.iter().filter(|dep| dep.optional);
-            let optional = optional.map(|dep| &dep.name);
-            check_features(&name, &args.features, &entry, features, optional)?;
+            check_features(&name, &args.features, &entry, &picked)?;
             clear(
                 &mut entry,
                 &["path", "git", "branch", "tag", "rev", "workspace"],
@@ -495,21 +468,77 @@ fn run_add(args: &AddArgs) -> Result<()> {
     update_lock(&root, &args.common)
 }
 
+/// The package of `--path`.
+struct LocalDep {
+    entry: SparseIndexEntry,
+    has_version: bool,
+    /// From the manifest that is edited to the package.
+    path: String,
+}
+
+impl LocalDep {
+    /// `path` is one from the current directory, as with Cargo.
+    fn read(path: &Path, project_dir: &Path, offline: bool) -> Result<Self> {
+        let here = std::env::current_dir()?;
+        let dir = normalize_lexically(&here.join(path));
+        let manifest = dir.join("Cargo.toml");
+        let failed = || format!("failed to read `{}`", manifest.display());
+        let toml = CargoToml::from_file(&manifest).with_context(failed)?;
+        let package = toml.package.context("the path has no package")?;
+        let dep = TomlDetailedDep {
+            path: Some(dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let config = RegistryConfig::load(project_dir)?;
+        let mut packages = LocalPackages::new(None, config, Default::default());
+        let key = (packages.source_of(&dep, &here)?, package.name);
+        let entry = packages.get(&key, offline)?.entry.clone();
+        let path = way_to(&here.join(project_dir), &dir);
+        Ok(Self {
+            has_version: package.version.is_some() || entry.vers != "0.0.0",
+            entry,
+            path: path.to_string_lossy().replace('\\', "/"),
+        })
+    }
+}
+
+/// The path from the directory `from` to `to`, both absolute, or `to` itself when there is none, as
+/// between two drives of Windows.
+fn way_to(from: &Path, to: &Path) -> PathBuf {
+    // One may go through a link, as `/tmp` does on macOS. The package itself may be one, too: that
+    // name stays.
+    let place = to.parent().and_then(|dir| dir.canonicalize().ok());
+    let real = place.zip(to.file_name()).map(|(dir, name)| dir.join(name));
+    let real = from.canonicalize().ok().zip(real);
+    let (from, target) = real.unwrap_or_else(|| (normalize_lexically(from), to.to_path_buf()));
+    let shared = from.components().zip(target.components());
+    let shared = shared.take_while(|(a, b)| a == b).count();
+    if shared == 0 {
+        return to.to_path_buf();
+    }
+    let up = from.components().skip(shared);
+    let up = up.map(|_| std::path::Component::ParentDir);
+    let way: PathBuf = up.chain(target.components().skip(shared)).collect();
+    match way.as_os_str().is_empty() {
+        true => PathBuf::from("."),
+        false => way,
+    }
+}
+
 /// Whether the crate has the features that are asked for now and those that `entry` had before.
 /// As with Cargo, nothing is written if it does not.
-fn check_features<'a>(
+fn check_features(
     name: &str,
     asked: &[String],
     entry: &InlineTable,
-    features: impl Iterator<Item = &'a String>,
-    optional: impl Iterator<Item = &'a String>,
+    package: &SparseIndexEntry,
 ) -> Result<()> {
-    let features: BTreeSet<&str> = features.map(String::as_str).collect();
-    let optional: BTreeSet<&str> = optional.map(String::as_str).collect();
+    let features = features_of(package);
+    let features: BTreeSet<&str> = features.keys().map(String::as_str).collect();
     let before = entry.get("features").and_then(|f| f.as_array());
     let before = before.into_iter().flatten().filter_map(|f| f.as_str());
     let asked = asked.iter().flat_map(|f| f.split_whitespace());
-    let is_unknown = |f: &&str| !f.contains('/') && !features.contains(f) && !optional.contains(f);
+    let is_unknown = |f: &&str| !f.contains('/') && !features.contains(f);
     let unknown: BTreeSet<&str> = asked.chain(before).filter(is_unknown).collect();
     if unknown.is_empty() {
         return Ok(());
