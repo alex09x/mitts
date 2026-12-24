@@ -416,7 +416,7 @@ exécution distante — mais nécessitent leurs propres fichiers de build au lie
 Mitts est en version préliminaire. Sachez ceci avant de vous appuyer dessus :
 
 - S3 est désactivé par défaut. Réservez l’accès en écriture aux machines de compilation de confiance. Les compilations CMake peuvent envoyer des binaires et des diagnostics.
-- Mitts recompile les crates dont il ne peut pas suivre les lectures de `env!`. Consultez `mitts explain`. Pour partager les crates locales, activez `MITTS_SHARE_WORKSPACE_CRATES=1`.
+- Mitts ne met pas en cache les crates dont il ne peut pas suivre les lectures de `env!` et les recompile si leur dernière compilation n'est plus dans `target/`. Consultez `mitts explain`. Pour partager les crates locales, activez `MITTS_SHARE_WORKSPACE_CRATES=1`.
 - **Crates d'espace de travail entre checkouts.** Vos propres crates ne sont réutilisées entre
   worktrees que lorsque leur clé peut être rendue indépendante du chemin (pas de
   lecture de `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`, pas de script de build, pas de macro procédurale impure déclarée).
@@ -549,17 +549,17 @@ Décisions d'architecture : [docs/decisions](https://github.com/alex09x/mitts/bl
 
 ## Citation
 
-Pour citer Mitts, utilisez la version archivée. Le DOI de concept [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) pointe toujours vers la dernière version ; le DOI de la version 0.6.9 est [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614). La fonction « Cite this repository » de GitHub lit [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Pour citer Mitts, utilisez la version archivée. Le DOI de concept [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) pointe toujours vers la dernière version ; le DOI de la version 0.6.10 est [10.5281/zenodo.25598803](https://doi.org/10.5281/zenodo.25598803). La fonction « Cite this repository » de GitHub lit [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25527282,
+@software{panasenko_2026_25598803,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.9},
-  doi       = {10.5281/zenodo.25578614},
-  url       = {https://doi.org/10.5281/zenodo.25578614}
+  version   = {0.6.10},
+  doi       = {10.5281/zenodo.25598803},
+  url       = {https://doi.org/10.5281/zenodo.25598803}
 }
 ```
 

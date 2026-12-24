@@ -416,7 +416,7 @@ Remote-Ausführung –, erfordern jedoch eigene Build-Dateien anstelle von `Carg
 Mitts befindet sich im Pre-Release-Stadium. Beachten Sie Folgendes, bevor Sie darauf aufbauen:
 
 - S3 ist standardmäßig deaktiviert. Gib nur vertrauenswürdigen Build-Systemen Schreibzugriff. CMake-Builds können Binärdateien und Diagnosemeldungen hochladen.
-- Bei nicht nachvollziehbaren `env!`-Zugriffen baut Mitts die Crate neu. `mitts explain` zeigt den Grund. Für die gemeinsame Nutzung lokaler Crates setzen Sie `MITTS_SHARE_WORKSPACE_CRATES=1`.
+- Crates mit nicht nachvollziehbaren `env!`-Zugriffen speichert Mitts nicht im Cache und baut sie neu, wenn ihr letzter Build nicht mehr in `target/` liegt. `mitts explain` zeigt den Grund. Für die gemeinsame Nutzung lokaler Crates setzen Sie `MITTS_SHARE_WORKSPACE_CRATES=1`.
 - **Workspace-Crates über Checkouts hinweg.** Eigene Crates werden über
   Worktrees hinweg nur dann wiederverwendet, wenn ihr Schlüssel pfadunabhängig gestaltet werden kann (keine
   `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`-Lesevorgänge, kein Build-Skript, kein deklariertes unreines Proc-Makro).
@@ -549,17 +549,17 @@ Architektur-Entscheidungen: [docs/decisions](https://github.com/alex09x/mitts/bl
 
 ## Zitierung
 
-Zum Zitieren von Mitts verwenden Sie die archivierte Version. Der Konzept-DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) verweist immer auf die neueste Version; der Versions-DOI von 0.6.9 ist [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614). Die GitHub-Funktion „Cite this repository“ liest [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Zum Zitieren von Mitts verwenden Sie die archivierte Version. Der Konzept-DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) verweist immer auf die neueste Version; der Versions-DOI von 0.6.10 ist [10.5281/zenodo.25598803](https://doi.org/10.5281/zenodo.25598803). Die GitHub-Funktion „Cite this repository“ liest [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25527282,
+@software{panasenko_2026_25598803,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.9},
-  doi       = {10.5281/zenodo.25578614},
-  url       = {https://doi.org/10.5281/zenodo.25578614}
+  version   = {0.6.10},
+  doi       = {10.5281/zenodo.25598803},
+  url       = {https://doi.org/10.5281/zenodo.25598803}
 }
 ```
 

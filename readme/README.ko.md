@@ -323,7 +323,7 @@ Bazel과 Buck2는 더 큰 문제(원격 실행을 지원하는 밀폐형 다중 
 Mitts는 프리릴리스 단계입니다. 이에 의존하기 전에 다음 사항을 확인하십시오:
 
 - S3는 기본적으로 꺼져 있습니다. 신뢰할 수 있는 빌드 머신에만 쓰기 권한을 부여하세요. CMake 빌드에서는 바이너리와 진단 메시지가 업로드될 수 있습니다.
-- `env!` 읽기를 추적할 수 없으면 Mitts가 크레이트를 다시 빌드합니다. `mitts explain`으로 이유를 확인하세요. 로컬 크레이트를 공유하려면 `MITTS_SHARE_WORKSPACE_CRATES=1`을 설정하세요.
+- `env!` 읽기를 추적할 수 없는 크레이트는 캐시에 저장되지 않으며, 마지막 빌드가 `target/`에 없으면 다시 빌드됩니다. `mitts explain`으로 이유를 확인하세요. 로컬 크레이트를 공유하려면 `MITTS_SHARE_WORKSPACE_CRATES=1`을 설정하세요.
 - **체크아웃 간 워크스페이스 크레이트.** 자체 크레이트는 키를 경로 독립적으로 만들 수 있는 경우에만 워크트리 간에 재사용됩니다(`CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH` 읽기 없음, 빌드 스크립트 없음, 선언된 impure 절차적 매크로 없음). 그렇지 않으면 키에 절대 경로가 포함됩니다. macOS에서 `MITTS_SHARE_WORKSPACE_CRATES=1`을 설정하면 링커의 디버그 stab이 워크스페이스에 상대적으로 작성되므로(`-oso_prefix`), 링크된 바이너리도 공유됩니다. 이때 백트레이스에는 자체 크레이트의 함수 이름만 나오고 파일과 줄 번호는 나오지 않습니다.
 - **파일을 읽는 매크로는 직접 선언해야 함.** 프로젝트에서 목록에 명시하지 않는 한 절차적 매크로는 순수한 것으로 취급됩니다(위 내용 참조). 목록에 명시된 매크로의 종속 항목은 패키지의 모든 파일을 따릅니다. rustc에 등록하지 않고 파일을 읽는 목록 외 매크로는 Cargo와 마찬가지로 오래된 결과를 초래할 수 있습니다.
 - **빌드 스크립트는 샌드박스화되지 않음.** `rerun-if-*`로 선언하지 않은 파일이나 변수를 읽는 스크립트는 Cargo와 마찬가지로 오래된 결과를 초래할 수 있습니다.
@@ -429,17 +429,17 @@ Mitts는 Cargo와 동일한 기본 출력 경로를 사용합니다. 공유 아�
 
 ## 인용
 
-Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.6.9 버전의 DOI는 [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
+Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.6.10 버전의 DOI는 [10.5281/zenodo.25598803](https://doi.org/10.5281/zenodo.25598803)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
 
 ```bibtex
-@software{panasenko_2026_25527282,
+@software{panasenko_2026_25598803,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.9},
-  doi       = {10.5281/zenodo.25578614},
-  url       = {https://doi.org/10.5281/zenodo.25578614}
+  version   = {0.6.10},
+  doi       = {10.5281/zenodo.25598803},
+  url       = {https://doi.org/10.5281/zenodo.25598803}
 }
 ```
 

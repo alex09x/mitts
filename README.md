@@ -423,7 +423,7 @@ remote execution — but require their own build files instead of `Cargo.toml`.
 Mitts is pre-release. Know these before you rely on it:
 
 - S3 is off by default. Only grant write access to trusted builders. CMake builds can upload binaries and diagnostics.
-- Mitts rebuilds crates with untrackable `env!` reads. Check eligibility with `mitts explain`.
+- A crate whose `env!` reads Mitts cannot track is not cached, so it is compiled again when `target/` is gone. `mitts explain` shows which crates these are.
 - **Workspace crates across checkouts.** Your own crates stay in each
   checkout's `target/` unless `MITTS_SHARE_WORKSPACE_CRATES=1` is set. With it,
   they are reused across worktrees only when their key can be made path-independent (no
@@ -555,19 +555,19 @@ Architecture decisions: [docs/decisions](https://github.com/alex09x/mitts/blob/m
 
 To cite Mitts, use the archived release. The concept DOI
 [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) always resolves to the
-latest version; the version DOI of 0.6.9 is
-[10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614). GitHub's
+latest version; the version DOI of 0.6.10 is
+[10.5281/zenodo.25598803](https://doi.org/10.5281/zenodo.25598803). GitHub's
 "Cite this repository" reads [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25527282,
+@software{panasenko_2026_25598803,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.9},
-  doi       = {10.5281/zenodo.25578614},
-  url       = {https://doi.org/10.5281/zenodo.25578614}
+  version   = {0.6.10},
+  doi       = {10.5281/zenodo.25598803},
+  url       = {https://doi.org/10.5281/zenodo.25598803}
 }
 ```
 

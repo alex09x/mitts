@@ -331,7 +331,7 @@ Bazel y Buck2 resuelven un problema más amplio —compilaciones herméticas y m
 Mitts se encuentra en fase pre-release. Ten en cuenta lo siguiente antes de confiar en él:
 
 - S3 está desactivado por defecto. Concede permiso de escritura solo a equipos de compilación de confianza. Las compilaciones de CMake pueden subir binarios y diagnósticos.
-- Mitts recompila los crates si no puede rastrear las lecturas de `env!`. Consulta `mitts explain`. Para compartir crates locales, activa `MITTS_SHARE_WORKSPACE_CRATES=1`.
+- Mitts no guarda en la caché los crates cuyas lecturas de `env!` no puede rastrear y los recompila si su última compilación ya no está en `target/`. Consulta `mitts explain`. Para compartir crates locales, activa `MITTS_SHARE_WORKSPACE_CRATES=1`.
 - **Crates del espacio de trabajo entre copias de trabajo.** Tus propios crates se reutilizan entre worktrees únicamente cuando su clave puede independizarse de la ruta (sin lecturas de `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`, sin script de compilación, sin macros procedimentales impuras declaradas). De lo contrario, la clave incluye la ruta absoluta. En macOS, con `MITTS_SHARE_WORKSPACE_CRATES=1`, las entradas debug stabs del enlazador se escriben relativas al espacio de trabajo (`-oso_prefix`), por lo que los binarios enlazados también se comparten, y un backtrace muestra entonces las funciones de tus propios crates sin archivo ni línea.
 - **Las macros que leen tus archivos deben ser declaradas por ti.** Una macro procedimental se considera pura a menos que el proyecto la enumere (ver arriba). Los dependientes de una macro listada rastrean cada archivo de su paquete; una macro no listada que lea un archivo sin registrarlo ante rustc puede generar un resultado desactualizado, exactamente igual que con Cargo.
 - **Los scripts de compilación no están en un sandbox.** Un script que lea archivos o variables no declarados mediante `rerun-if-*` puede producir un resultado obsoleto, exactamente igual que con Cargo.
@@ -442,17 +442,17 @@ Decisiones de arquitectura: [docs/decisions](https://github.com/alex09x/mitts/bl
 <a id="citation"></a>
 ## Cómo citar
 
-Para citar Mitts, usa la versión archivada. El DOI de concepto [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) siempre apunta a la última versión; el DOI de la versión 0.6.9 es [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614). La opción «Cite this repository» de GitHub lee [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Para citar Mitts, usa la versión archivada. El DOI de concepto [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) siempre apunta a la última versión; el DOI de la versión 0.6.10 es [10.5281/zenodo.25598803](https://doi.org/10.5281/zenodo.25598803). La opción «Cite this repository» de GitHub lee [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25527282,
+@software{panasenko_2026_25598803,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.9},
-  doi       = {10.5281/zenodo.25578614},
-  url       = {https://doi.org/10.5281/zenodo.25578614}
+  version   = {0.6.10},
+  doi       = {10.5281/zenodo.25598803},
+  url       = {https://doi.org/10.5281/zenodo.25598803}
 }
 ```
 
