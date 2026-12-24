@@ -63,13 +63,7 @@ pub(crate) fn lasting_staging_dir(
 ) -> Option<PathBuf> {
     use crate::adapter::rust::debug_map::objects;
     let is_incremental = unit_applies(unit, release, mode);
-    let places = objects::places_for(dir, is_incremental);
-    let (dir, stage) = places.into_iter().find_map(|dir| {
-        objects::make_root(&dir).ok()?;
-        let stage = FileLock::try_acquire_exclusive(&dir.with_extension("lock")).ok()??;
-        objects::begin(&dir).ok()?;
-        Some((dir, stage))
-    })?;
+    let (dir, stage) = objects::take(dir, is_incremental)?;
     let session = is_incremental
         .then(|| lock_session(target_dir, unit, release, mode))
         .flatten();

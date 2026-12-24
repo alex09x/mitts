@@ -27,6 +27,8 @@ use std::path::{Path, PathBuf};
 pub(crate) const DIR: &str = ".mitts-objects";
 /// Processes that compile one unit at the same time, beyond this many, leave no objects.
 const MOST: usize = 4;
+/// So often a compile chooses again because others have published programs in the meantime.
+const MOST_LOOKS: usize = 8;
 /// The key of the stored program and the digests of what was compiled with it, a line for each
 /// of its objects with its [`stamp`], and [`END`].
 const LIST: &str = ".mitts-list";
@@ -202,11 +204,46 @@ pub(crate) fn has_objects_to_lose(dir: &Path, is_incremental: bool) -> bool {
     })
 }
 
+/// Takes the first of the [`places_for`] this compile that is free and readies it. It belongs to
+/// this process as long as the lock is held.
+pub(crate) fn take(dir: &Path, is_incremental: bool) -> Option<(PathBuf, FileLock)> {
+    take_after(dir, is_incremental, || {})
+}
+
+/// [`take`], with a call of `looked` between the choice and the lock.
+fn take_after(
+    dir: &Path,
+    is_incremental: bool,
+    mut looked: impl FnMut(),
+) -> Option<(PathBuf, FileLock)> {
+    let mut looks = 0;
+    'look: loop {
+        let places = places_for(dir, is_incremental);
+        looks += 1;
+        looked();
+        for place in &places {
+            if make_root(place).is_err() {
+                continue;
+            }
+            let lock = FileLock::try_acquire_exclusive(&place.with_extension("lock"));
+            let Ok(Some(lock)) = lock else { continue };
+            // Another process may have published a program here until now.
+            if looks < MOST_LOOKS && places_for(dir, is_incremental) != places {
+                continue 'look;
+            }
+            if begin(place).is_ok() {
+                return Some((place.clone(), lock));
+            }
+        }
+        return None;
+    }
+}
+
 /// The [`places`] of `dir`, the one that a compile takes first if it is free at the front. An
 /// incremental compile goes to the same one each time, because its session is only good there.
 /// Another one leaves the objects of the last program alone. Those of an older one that is not
 /// stored are of no use any more, and [`prune`] sees to the others.
-pub(crate) fn places_for(dir: &Path, is_incremental: bool) -> Vec<PathBuf> {
+fn places_for(dir: &Path, is_incremental: bool) -> Vec<PathBuf> {
     let mut places = places(dir);
     if is_incremental {
         return places;

@@ -231,12 +231,9 @@ fn nothing_behind_a_link_is_touched() {
     let temp = tempfile::tempdir().unwrap();
     let (ours, theirs) = (temp.path().join("ours"), temp.path().join("theirs"));
     let compile = |profile_dir: &Path, key: Option<&str>| {
-        let places = places_for(&profile_dir.join(DIR).join(UNIT), false);
-        let mut places = places.iter().filter(|place| make_root(place).is_ok());
-        let place = places.next().unwrap();
-        begin(place).unwrap();
+        let (place, _lock) = take(&profile_dir.join(DIR).join(UNIT), false).unwrap();
         fs::write(place.join("app.app.0-cgu.0.rcgu.o"), "").unwrap();
-        settle(place, key, &program("h")).unwrap();
+        settle(&place, key, &program("h")).unwrap();
     };
     compile(&theirs, None);
     let unit = theirs.join(DIR).join(UNIT);
@@ -252,9 +249,49 @@ fn nothing_behind_a_link_is_touched() {
     assert!(unit.join("keep").is_file() && unit.join("app.app.0-cgu.0.rcgu.o").is_file());
     assert_eq!(
         fs::read_dir(theirs.join(DIR)).unwrap().count(),
-        1,
-        "no lock"
+        2,
+        "the unit and its lock"
     );
+}
+
+/// Another process publishes a program in the directory that a compile has just chosen.
+#[test]
+fn a_program_published_in_the_meantime_keeps_its_objects() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join(DIR).join(UNIT);
+    let places = places(&dir);
+    let publish = |key: Option<&str>, hash: &str| {
+        let (place, _lock) = take(&dir, false).unwrap();
+        begin_program(&place, false);
+        fs::write(place.join("app.app.0-cgu.0.rcgu.o"), "").unwrap();
+        settle(&place, key, &program(hash)).unwrap();
+        // The clock of the file system goes on.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    for key in [None, Some("k1")] {
+        let mut looks = 0;
+        let taken = take_after(&dir, false, || {
+            looks += 1;
+            if looks == 1 {
+                publish(key, "h1");
+            }
+        });
+        let (place, _lock) = taken.unwrap();
+        // This compile fails.
+        begin_program(&place, false);
+        assert!(are_there(&dir, &program("h1")));
+        assert_eq!(looks, 2);
+        fs::remove_dir_all(temp.path().join(DIR)).unwrap();
+        let _ = fs::remove_dir_all(places[1].parent().unwrap());
+    }
+    // It does not look for ever.
+    let mut looks = 0;
+    let taken = take_after(&dir, false, || {
+        looks += 1;
+        publish(None, "h2");
+    });
+    assert!(taken.is_some());
+    assert_eq!(looks, MOST_LOOKS);
 }
 
 /// Which directory each of several compiles takes that name their objects the same.
@@ -264,8 +301,7 @@ fn a_compile_goes_where_the_last_program_is_not() {
     let dir = temp.path().join(DIR).join(UNIT);
     let places = places(&dir);
     let compile = |key: Option<&str>| {
-        let place = places_for(&dir, false).remove(0);
-        begin(&place).unwrap();
+        let (place, _lock) = take(&dir, false).unwrap();
         begin_program(&place, false);
         fs::write(place.join("app.app.0-cgu.0.rcgu.o"), "").unwrap();
         settle(&place, key, &program("h")).unwrap();
