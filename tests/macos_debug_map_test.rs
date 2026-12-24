@@ -217,6 +217,46 @@ fn lines_stay_after_other_builds(project: &Project) {
     assert_eq!(of_app.count(), 2);
 }
 
+/// Each of these fails after the program was there, in its own way.
+#[test]
+fn a_failed_compile_of_another_kind_leaves_the_lines() {
+    let nowhere = "mod part;\nextern \"C\" { fn nowhere(); }\nfn main() { unsafe { nowhere() }; part::start(\"\") }\n";
+    // Its kind, that of the one that fails, the source of that one, and more arguments.
+    for (first, second, source, arguments) in [
+        // A build script is compiled in the same place just before.
+        ("0", "0", nowhere, &[][..]),
+        ("0", "1", "fn broken( {}\n", &[]),
+        ("1", "0", nowhere, &[]),
+        // The program is not stored.
+        ("0", "0", nowhere, &["--no-cache"]),
+        ("1", "1", nowhere, &["--no-cache"]),
+    ] {
+        let case = format!("{first} {second} {arguments:?}");
+        let build = [&["build"][..], arguments].concat();
+        let mut project = Project::new();
+        fs::write(project.ws.join("build.rs"), "fn main() {}\n").unwrap();
+        project.incremental = first;
+        for edit in ["// one\n", "// two\n"] {
+            project.edit("src/main.rs", edit);
+            assert!(project.mitts(&build).status.success(), "{case}");
+        }
+        assert_eq!(project.run(), project.expected(), "{case}");
+
+        project.incremental = second;
+        project.edit("build.rs", "// Edited.\n");
+        fs::write(project.ws.join("src/main.rs"), source).unwrap();
+        assert!(!project.mitts(&build).status.success(), "{case}");
+        // The files of its libraries are gone when they have been compiled the other way, and those
+        // of an uncached build go with it.
+        let has_libraries = first == second && arguments.is_empty();
+        let own = if has_libraries { 0 } else { 2 };
+        assert!(
+            project.run().ends_with(&project.expected()[own..]),
+            "{case}"
+        );
+    }
+}
+
 /// The directory for the objects of a program is taken while another process compiles it.
 #[test]
 fn builds_at_the_same_time_each_keep_their_objects() {

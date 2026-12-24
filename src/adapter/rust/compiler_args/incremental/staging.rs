@@ -52,14 +52,13 @@ pub(crate) fn stable_staging_dir(
 /// A staging directory of a unit whose objects stay in it, with the unit's session when it is
 /// incremental: the first free one of those for `dir` (`debug_map::objects`).
 ///
-/// A compile whose objects have the names of the last ones goes into the next directory, so the
-/// last program keeps its objects if this one fails. An incremental one does not: its session is
+/// A compile that would write over the objects of the last program goes into the next directory,
+/// so that program keeps them if this compile fails. An incremental one does not: its session is
 /// only good in the same place.
 pub(crate) fn lasting_staging_dir(
     dir: &Path,
     target_dir: &Path,
     unit: &PlannedCompilationUnit,
-    is_script: bool,
     release: bool,
     mode: BuildMode,
 ) -> Option<PathBuf> {
@@ -68,15 +67,14 @@ pub(crate) fn lasting_staging_dir(
     let take = |dir: &PathBuf, may_lose: bool| {
         objects::make_root(dir).ok()?;
         let stage = FileLock::try_acquire_exclusive(&dir.with_extension("lock")).ok()??;
-        if !may_lose && objects::has_objects_to_lose(dir) {
+        if !may_lose && objects::has_objects_to_lose(dir, is_incremental) {
             return None;
         }
-        objects::begin(dir, is_script).ok()?;
+        objects::begin(dir).ok()?;
         Some((dir.clone(), stage))
     };
     let places = objects::places(dir);
-    let may_lose = is_incremental || is_script;
-    let taken = places.iter().find_map(|dir| take(dir, may_lose));
+    let taken = places.iter().find_map(|dir| take(dir, is_incremental));
     let taken = taken.or_else(|| places.iter().find_map(|dir| take(dir, true)));
     let (dir, stage) = taken?;
     let session = is_incremental

@@ -103,13 +103,6 @@ impl List {
         })
     }
 
-    /// Whether the next compile gives its objects the names of these. It does without incremental
-    /// compilation, and with an older rustc always.
-    fn is_overwritten(&self) -> bool {
-        let mut names = self.objects.keys();
-        !names.all(|name| crate::adapter::rust::target_versions::names_its_compile(name))
-    }
-
     fn write(dir: &Path, first: &str, objects: &HashMap<String, String>) -> Result<()> {
         let mut text = format!("{first}\n");
         for (name, stamp) in objects {
@@ -193,15 +186,33 @@ pub(crate) fn make_root(dir: &Path) -> Result<()> {
     }
 }
 
-/// Whether a compile in `dir` would write over the objects of a program that is stored.
-pub(crate) fn has_objects_to_lose(dir: &Path) -> bool {
-    List::read(dir)
-        .is_ok_and(|list| list.is_whole && list.key != NOT_STORED && list.is_overwritten())
+/// Whether another compile gives an object of it this name again. The names are
+/// `<crate>.<codegen unit>.<compile>` when it is incremental, without the compile from an older
+/// rustc, and `<crate>.<crate>.<hash>-cgu.<n>` when it is not.
+fn comes_again(name: &str, is_incremental: bool) -> bool {
+    !crate::adapter::rust::target_versions::names_its_compile(name)
+        && name.contains("-cgu.") != is_incremental
 }
 
-/// Readies `dir` for a compile of the unit or of its build script: what stays in it are the
+/// Whether a compile of the program in `dir` would write over the objects of the last one.
+pub(crate) fn has_objects_to_lose(dir: &Path, is_incremental: bool) -> bool {
+    List::read(dir).is_ok_and(|list| {
+        let mut names = list.objects.keys();
+        list.is_whole && names.any(|name| comes_again(name, is_incremental))
+    })
+}
+
+/// The compile of the program in `dir` begins now. If it writes over the objects of the last one,
+/// that one has none any more.
+pub(crate) fn begin_program(dir: &Path, is_incremental: bool) {
+    if is_kept(dir) && has_objects_to_lose(dir, is_incremental) {
+        let _ = List::write(dir, NOT_STORED, &HashMap::new());
+    }
+}
+
+/// Readies `dir` for a compile of the program or of its build script: what stays in it are the
 /// objects of the last program. Fails when `dir` is not Mitts' own.
-pub(crate) fn begin(dir: &Path, is_script: bool) -> Result<()> {
+pub(crate) fn begin(dir: &Path) -> Result<()> {
     make_root(dir)?;
     match fs::create_dir(dir) {
         Err(error) if error.kind() != ErrorKind::AlreadyExists || !is_directory(dir) => {
@@ -210,9 +221,7 @@ pub(crate) fn begin(dir: &Path, is_script: bool) -> Result<()> {
         _ => {}
     }
     let is_new = || fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
-    // The objects of a build script have names of their own.
-    let is_lost = |list: List| !list.is_whole || !is_script && list.is_overwritten();
-    if is_new() || is_lost(List::read(dir)?) {
+    if is_new() || !List::read(dir)?.is_whole {
         List::write(dir, NOT_STORED, &HashMap::new())?;
     }
     clear(dir)
@@ -239,7 +248,19 @@ pub(crate) fn settle(dir: &Path, key: Option<&str>, outputs: &[CachedOutput]) ->
         first += &output.cas_hash;
     }
     List::write(dir, &first, &new)?;
-    clear(dir)
+    clear(dir)?;
+    // One that is not stored is there as long as it is the last one. `prune` sees to the others.
+    for other in places(dir).iter().filter(|other| *other != dir) {
+        let is_over = |list: List| list.key == NOT_STORED && !list.objects.is_empty();
+        if !is_directory(other) || !List::read(other).is_ok_and(is_over) {
+            continue;
+        }
+        if let Ok(Some(_alone)) = FileLock::try_acquire_exclusive(&other.with_extension("lock")) {
+            List::write(other, NOT_STORED, &HashMap::new())?;
+            clear(other)?;
+        }
+    }
+    Ok(())
 }
 
 /// Removes everything but the objects of the last program from `dir`.
@@ -307,7 +328,8 @@ mod tests {
 
         /// What a compile leaves before its outputs are published.
         fn compile(&self, object: &str) {
-            begin(&self.1, false).unwrap();
+            begin(&self.1).unwrap();
+            begin_program(&self.1, true);
             fs::create_dir_all(self.1.join("out/generated")).unwrap();
             for name in [object, "app", "build_script_build.0.1.rcgu.o"] {
                 fs::write(self.1.join(name), "object").unwrap();
@@ -388,12 +410,12 @@ mod tests {
     fn an_object_written_again_stays_beside_a_new_one() {
         let unit = Unit::new(UNIT);
         let dir = &unit.1;
-        begin(dir, false).unwrap();
+        begin(dir).unwrap();
         for name in ["app.0.a.rcgu.o", "app.0.b.rcgu.o"] {
             fs::write(dir.join(name), "1").unwrap();
         }
         settle(dir, Some("k1"), &program("h1")).unwrap();
-        begin(dir, false).unwrap();
+        begin(dir).unwrap();
         for name in ["app.0.a.rcgu.o", "app.0.c.rcgu.o"] {
             fs::write(dir.join(name), "of the second").unwrap();
         }
@@ -464,7 +486,7 @@ mod tests {
         fs::write(unit.join(LIST), "k1").unwrap();
         fs::create_dir_all(&target).unwrap();
         symlink(&other, target.join(DIR)).unwrap();
-        assert!(begin(&target.join(DIR).join(UNIT), false).is_err());
+        assert!(begin(&target.join(DIR).join(UNIT)).is_err());
         assert!(all_in(&target).is_empty());
         prune(&target, &HashSet::new());
 
@@ -474,7 +496,7 @@ mod tests {
         fs::create_dir(second.join("mine")).unwrap();
         fs::write(second.join("mine/keep"), "").unwrap();
         for name in [UNIT, "mine"] {
-            assert!(begin(&second.join(name), false).is_err());
+            assert!(begin(&second.join(name)).is_err());
         }
         assert!(all_in(&target).is_empty());
         prune(&target, &HashSet::new());
@@ -487,44 +509,51 @@ mod tests {
         let first = temp.path().join(DIR).join(UNIT);
         let places = places(&first);
         assert_eq!(places.len(), MOST);
-        for (n, key) in [Some("k0"), Some("k1"), None, Some("k3")]
-            .iter()
-            .enumerate()
-        {
-            begin(&places[n], false).unwrap();
+        let compile = |n: usize, key: Option<&str>| {
+            begin(&places[n]).unwrap();
             fs::write(places[n].join("app.0.a.rcgu.o"), "").unwrap();
-            settle(&places[n], *key, &program(&format!("h{n}"))).unwrap();
+            settle(&places[n], key, &program(&format!("h{n}"))).unwrap();
             assert!(are_there(&first, &program(&format!("h{n}"))));
+        };
+        for (n, key) in ["k0", "k1", "k2"].iter().enumerate() {
+            compile(n, Some(key));
         }
         // The first one stays while no other program of the unit is stored.
         prune(temp.path(), &HashSet::new());
-        let (with_key, without) = (places[0].clone(), places[2].clone());
-        assert_eq!(all_in(temp.path()), [with_key, without.clone()]);
-        begin(&places[1], false).unwrap();
-        fs::write(places[1].join("app.0.a.rcgu.o"), "").unwrap();
-        settle(&places[1], Some("k1"), &program("h1")).unwrap();
+        assert_eq!(all_in(temp.path()), places[..1]);
+        compile(1, Some("k1"));
         prune(temp.path(), &HashSet::from(["k1".to_string()]));
-        assert_eq!(all_in(temp.path()), [places[1].clone(), without]);
+        assert_eq!(all_in(temp.path()), places[1..2]);
+
+        // One that is not stored has its objects until there is another program.
+        compile(2, None);
+        prune(temp.path(), &HashSet::from(["k1".to_string()]));
+        assert!(are_there(&first, &program("h2")) && are_there(&first, &program("h1")));
+        compile(3, None);
+        assert!(!are_there(&first, &program("h2")) && are_there(&first, &program("h1")));
     }
 
-    /// Without incremental compilation `app.app.<hash>-cgu.0.rcgu.o` is the name in every compile.
     #[test]
-    fn a_program_whose_objects_would_be_written_over_is_known() {
-        for (object, would_be) in [
-            ("app.app.35abddedf93c1c4d-cgu.0.rcgu.o", true),
-            ("app.0ji2ddo31eb2hu65o1a9j0f78.1oust6y.rcgu.o", false),
+    fn a_compile_that_uses_the_names_again_is_known() {
+        for (object, to_incremental, to_other) in [
+            ("app.app.35abddedf93c1c4d-cgu.0.rcgu.o", false, true),
+            ("app.0ji2ddo31eb2hu65o1a9j0f78.rcgu.o", true, false),
+            ("app.0ji2ddo31eb2hu65o1a9j0f78.1oust6y.rcgu.o", false, false),
         ] {
-            let unit = Unit::new(UNIT);
-            let dir = &unit.1;
-            unit.compile(object);
-            assert!(!has_objects_to_lose(dir), "nothing is there yet");
-            settle(dir, Some("k1"), &program("h1")).unwrap();
-            assert_eq!(has_objects_to_lose(dir), would_be);
-            // The build script is compiled in the same place.
-            begin(dir, true).unwrap();
-            assert!(are_there(dir, &program("h1")));
-            begin(dir, false).unwrap();
-            assert_eq!(are_there(dir, &program("h1")), !would_be);
+            for key in [Some("k1"), None] {
+                let unit = Unit::new(UNIT);
+                let dir = &unit.1;
+                unit.compile(object);
+                assert!(!has_objects_to_lose(dir, true), "nothing is there yet");
+                settle(dir, key, &program("h1")).unwrap();
+                assert_eq!(has_objects_to_lose(dir, true), to_incremental, "{object}");
+                assert_eq!(has_objects_to_lose(dir, false), to_other, "{object}");
+                // The build script is compiled in the same place, and the program may not be.
+                begin(dir).unwrap();
+                assert!(are_there(dir, &program("h1")));
+                begin_program(dir, true);
+                assert_eq!(are_there(dir, &program("h1")), !to_incremental);
+            }
         }
     }
 }

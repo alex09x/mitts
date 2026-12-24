@@ -87,16 +87,15 @@ pub(crate) fn execute_unit(
     let (staging_dir, _staging_release) = match staging_dir_holder {
         Some(s) => (s, None),
         None => {
-            let dir = super::dag_unit_build_script::create_unit_staging_dir(
-                ctx,
-                unit,
-                &clean_crate,
-                false,
-            )?;
+            let dir =
+                super::dag_unit_build_script::create_unit_staging_dir(ctx, unit, &clean_crate)?;
             let guard = super::compiler_args::incremental::StableStageRelease(dir.clone());
             (dir, Some(guard))
         }
     };
+    let (release, mode) = (ctx.opt.release, ctx.opt.mode);
+    let is_incremental = super::compiler_args::incremental::unit_applies(unit, release, mode);
+    objects::begin_program(&staging_dir, is_incremental);
 
     // Gather dependencies' CAS artifact paths for --extern, resolving any Cargo package rename aliases
     let explicit_target = super::key_flags::resolve_explicit_target(ctx.opt);

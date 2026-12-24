@@ -36,14 +36,11 @@ pub(crate) fn create_unit_staging_dir(
     ctx: &ExecutionContext,
     unit: &PlannedCompilationUnit,
     clean_crate: &str,
-    is_script: bool,
 ) -> Result<PathBuf> {
     use super::compiler_args::incremental;
     if let super::debug_map::DebugMap::Kept(dir) = super::debug_map::of(ctx, unit) {
         let (release, mode) = (ctx.opt.release, ctx.opt.mode);
-        let target_dir = ctx.target_dir;
-        let lasting =
-            incremental::lasting_staging_dir(&dir, target_dir, unit, is_script, release, mode);
+        let lasting = incremental::lasting_staging_dir(&dir, ctx.target_dir, unit, release, mode);
         // `None` when several other processes compile the unit: this one's objects do not stay.
         if let Some(dir) = lasting {
             return Ok(dir);
@@ -220,7 +217,7 @@ pub(crate) fn run_build_script_if_needed<'a>(
             (d, None, None)
         } else {
             let job_reservation = super::dag_unit::acquire_unit_job_token(ctx)?;
-            let staging_dir = create_unit_staging_dir(ctx, unit, clean_crate, true)?;
+            let staging_dir = create_unit_staging_dir(ctx, unit, clean_crate)?;
             stage_guard = Some(super::compiler_args::incremental::StableStageRelease(
                 staging_dir.clone(),
             ));
