@@ -93,6 +93,23 @@ pub(crate) fn forwarded_extra_args(
     out
 }
 
+/// Whether `unit` belongs to a registry or git package, whose lints Cargo caps: for the crate
+/// and for its build script. A hand-edited registry copy is one too (it is tracked like a path
+/// dependency but still is not the user's code).
+pub(crate) fn is_somebody_elses(
+    unit: &crate::adapter::rust::types::PlannedCompilationUnit,
+    pkg_dir: &Path,
+) -> bool {
+    let source = crate::adapter::rust::features::parse_package_id_source(&unit.package_id);
+    let is_published = source.is_some_and(|source| {
+        let kinds = ["registry+", "sparse+", "git+"];
+        kinds.iter().any(|kind| source.starts_with(kind))
+    });
+    (is_published && !unit.is_workspace)
+        || crate::adapter::rust::inputs::is_immutable_package_dir(pkg_dir, unit.is_workspace)
+        || (!unit.is_workspace && !unit.manifest_path.is_file())
+}
+
 pub(crate) fn append_extra_and_diagnostic_args(
     cmd: &mut Command,
     inv: &RustcInvocation,
@@ -102,17 +119,7 @@ pub(crate) fn append_extra_and_diagnostic_args(
 ) -> bool {
     cmd.args(forwarded_extra_args(inv, is_host, is_primary_target));
 
-    // Cargo caps lints for every registry and git package, a hand-edited registry copy
-    // included (it is tracked like a path dependency but still is not the user's code).
-    let from_registry_or_git = !inv.unit.is_workspace
-        && crate::adapter::rust::features::parse_package_id_source(&inv.unit.package_id)
-            .is_some_and(|s| {
-                s.starts_with("registry+") || s.starts_with("sparse+") || s.starts_with("git+")
-            });
-    if from_registry_or_git
-        || crate::adapter::rust::inputs::is_immutable_package_dir(pkg_dir, inv.unit.is_workspace)
-        || (!inv.unit.is_workspace && !inv.unit.manifest_path.is_file())
-    {
+    if is_somebody_elses(inv.unit, pkg_dir) {
         cmd.args(["--cap-lints", "allow"]);
     }
 

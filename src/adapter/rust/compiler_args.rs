@@ -532,6 +532,7 @@ pub(super) fn build_compiler_command_with(
     if let Some(target) = explicit_target.as_ref().filter(|_| !is_host && !has_cli_t) {
         cmd.args(["--target", target]);
     }
+    super::compiler_remap::append_install_name(inv, &mut cmd);
     let is_pipelined_lib = diagnostics::append_extra_and_diagnostic_args(
         &mut cmd,
         inv,

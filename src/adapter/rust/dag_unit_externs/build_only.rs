@@ -6,27 +6,31 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use super::super::manifest::{CargoToml, TomlDependency};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The packages (normalized names) a unit's own crate may name: its normal and dev
 /// dependencies, in every target table left after the platform filter.
 pub(super) fn linked_packages(toml: &CargoToml) -> HashSet<String> {
-    let tables = std::iter::once(&toml.dependencies)
-        .chain(std::iter::once(&toml.dev_dependencies))
-        .chain(
-            toml.target
-                .values()
-                .flat_map(|t| [&t.dependencies, &t.dev_dependencies]),
-        );
-    let mut names = HashSet::new();
-    for (alias, dep) in tables.flatten() {
-        let real = match dep {
-            TomlDependency::Detailed(d) => d.package_name.as_deref().unwrap_or(alias),
-            _ => alias,
-        };
-        names.insert(real.replace('-', "_"));
-    }
-    names
+    let targets = toml.target.values();
+    let targets = targets.flat_map(|t| [&t.dependencies, &t.dev_dependencies]);
+    let own = [&toml.dependencies, &toml.dev_dependencies].into_iter();
+    packages(own.chain(targets))
+}
+
+/// The packages (normalized names) that the build script may name.
+pub(super) fn script_packages(toml: &CargoToml) -> HashSet<String> {
+    let targets = toml.target.values().map(|t| &t.build_dependencies);
+    packages(std::iter::once(&toml.build_dependencies).chain(targets))
+}
+
+fn packages<'t>(
+    tables: impl Iterator<Item = &'t HashMap<String, TomlDependency>>,
+) -> HashSet<String> {
+    let names = tables.flatten().map(|(alias, dep)| match dep {
+        TomlDependency::Detailed(d) => d.package_name.as_deref().unwrap_or(alias),
+        _ => alias,
+    });
+    names.map(|name| name.replace('-', "_")).collect()
 }
 
 /// A dependency a non-host crate gets no `--extern` for: a package built for the host

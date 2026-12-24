@@ -327,6 +327,10 @@ pub fn compute_unit_flags_with_ws(
         format!("CARGO_CRATE_NAME={}", unit.target_name),
         format!("CRATE_KIND={}", unit.kind),
     ]);
+    if cfg!(target_os = "macos") && super::compiler_remap::names_itself(unit) {
+        // Before 0.6.10 the file had the path of a temporary directory in it.
+        u_flags.push("INSTALL_NAME=@rpath".to_string());
+    }
     let bin_name = super::crate_names::cargo_bin_name(unit);
     if let Some(name) = &bin_name {
         u_flags.push(format!("CARGO_BIN_NAME={name}"));
