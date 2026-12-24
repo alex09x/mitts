@@ -16,8 +16,11 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const THIN: &[u8] = b"!<thin>\n";
-/// A linker script is a few lines long.
-const SCRIPT_SIZE: u64 = 64 * 1024;
+const ARCHIVE: &[u8] = b"!<arch>\n";
+/// The stub of a library in an Apple SDK. It is text, but not a linker script.
+const STUB: &[u8] = b"--- !tapi";
+/// Object files and libraries have a zero byte in so many at the start.
+const START: u64 = 512;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Leads {
@@ -26,28 +29,22 @@ pub(super) struct Leads {
     pub(super) arguments: Vec<String>,
 }
 
-/// Of most files only the first bytes are read.
+/// Of most files only the first bytes are read. A linker takes every file that it does not know
+/// for a script, so whatever is text is one here, however long it is.
 pub(super) fn of(library: &Path) -> Leads {
     let mut leads = Leads::default();
     let mut start = Vec::new();
     let Ok(mut file) = File::open(library) else {
         return leads;
     };
-    let _ = file
-        .by_ref()
-        .take(THIN.len() as u64)
-        .read_to_end(&mut start);
-    if start == THIN {
+    let _ = file.by_ref().take(START).read_to_end(&mut start);
+    let is_binary = start.starts_with(ARCHIVE) || start.contains(&0);
+    if start.starts_with(THIN) {
         let _ = file.read_to_end(&mut start);
         let dir = library.parent().unwrap_or(Path::new("."));
         let members = thin_members(&start[THIN.len()..]).into_iter();
         leads.members = members.map(|member| dir.join(member)).collect();
-    } else if start
-        .iter()
-        .all(|byte| byte.is_ascii() && !matches!(byte, 0 | 0x7f))
-        && start != b"!<arch>\n"
-        && file.metadata().is_ok_and(|meta| meta.len() <= SCRIPT_SIZE)
-    {
+    } else if !is_binary && !start.starts_with(STUB) {
         let _ = file.read_to_end(&mut start);
         leads.arguments = in_script(&String::from_utf8_lossy(&start));
     }
@@ -166,7 +163,13 @@ mod tests {
         std::fs::write(&library, archive).unwrap();
         let all = ["a.o", "sub/a longer name.o", "b.o"].map(|name| temp.path().join(name));
         assert_eq!(of(&library).members, all);
-        for other in ["!<arch>\nINPUT(a.a)", "", "\x7fELF", "!<thin>\nshort"] {
+        for other in [
+            "!<arch>\nINPUT(a.a)",
+            "",
+            "\x7fELF\x02\0INPUT(a.a)",
+            "!<thin>\nshort",
+            "--- !tapi-tbd\nINPUT(a.a)",
+        ] {
             std::fs::write(&library, other).unwrap();
             assert_eq!(of(&library), Leads::default(), "{other:?}");
         }
@@ -176,11 +179,17 @@ mod tests {
     fn a_linker_script_names_the_real_libraries() {
         let temp = tempfile::tempdir().unwrap();
         let library = temp.path().join("libfoo.so");
+        let long = format!(
+            "/* {} */\nINPUT(-llast)",
+            "a line of a licence\n".repeat(5000)
+        );
         for (script, arguments) in [
+            (long.as_str(), &["-llast"][..]),
+            ("/* скрипт */ INPUT(a.a)", &["a.a"]),
             (
                 "/* GNU ld script (c) */ OUTPUT_FORMAT(elf64-x86-64)\n\
                  GROUP ( /lib/libfoo.so.6 AS_NEEDED ( -lbar, \"/my libs/x.a\" ) y.a ) z.a",
-                &["/lib/libfoo.so.6", "-lbar", "/my libs/x.a", "y.a"][..],
+                &["/lib/libfoo.so.6", "-lbar", "/my libs/x.a", "y.a"],
             ),
             ("INPUT(-lfoo_real)", &["-lfoo_real"]),
             (

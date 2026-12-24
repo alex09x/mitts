@@ -124,6 +124,12 @@ fn stamp(path: &Path) -> String {
     format!("{size}:{}:{file:?}", time.map_or(0, |time| time.as_nanos())).replace(' ', "")
 }
 
+/// The size of the object with this [`stamp`]. A target directory that was copied, by a CI cache
+/// for one, has the objects of the program with other times and as other files.
+fn size(stamp: &str) -> &str {
+    stamp.split(':').next().unwrap_or_default()
+}
+
 /// An object file rustc has made.
 pub(crate) fn is_object(name: &str) -> bool {
     name.ends_with(".rcgu.o")
@@ -156,8 +162,11 @@ pub(crate) fn are_there(dir: &Path, outputs: &[CachedOutput]) -> bool {
     places(dir).iter().any(|dir| {
         List::read(dir).is_ok_and(|list| {
             let has_all = |made: HashMap<String, String>| {
-                let mut names = list.objects.keys();
-                names.all(|name| made.contains_key(name))
+                let mut objects = list.objects.iter();
+                objects.all(|(name, stamp)| {
+                    let now = made.get(name);
+                    now.is_some_and(|now| size(now) == size(stamp))
+                })
             };
             list.is_whole
                 && !list.outputs.is_empty()
@@ -286,7 +295,7 @@ mod tests {
             begin(&self.1).unwrap();
             fs::create_dir_all(self.1.join("out/generated")).unwrap();
             for name in [object, "app", "build_script_build.0.1.rcgu.o"] {
-                fs::write(self.1.join(name), "").unwrap();
+                fs::write(self.1.join(name), "object").unwrap();
             }
         }
 
@@ -389,7 +398,10 @@ mod tests {
         fs::create_dir(&object).unwrap();
         assert!(!are_there(dir, &program("h1")));
         fs::remove_dir(&object).unwrap();
+        // One that was cut short does not do, a copy of the whole one does.
         fs::write(&object, "").unwrap();
+        assert!(!are_there(dir, &program("h1")));
+        fs::write(&object, "object").unwrap();
         assert!(are_there(dir, &program("h1")));
 
         let list = fs::read_to_string(dir.join(LIST)).unwrap();
