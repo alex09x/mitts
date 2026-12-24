@@ -15,7 +15,7 @@
 #[path = "support/nightly.rs"]
 mod nightly;
 
-use nightly::nightly;
+use nightly::{nightly, Nightly};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -44,7 +44,7 @@ fn project(root: &Path, profile: &str, config: Option<&str>) -> std::path::PathB
     dir
 }
 
-fn mitts(root: &Path, dir: &Path, toolchain: Option<&str>, args: &[&str]) -> Output {
+fn mitts(root: &Path, dir: &Path, nightly: Option<&Nightly>, args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mitts"));
     cmd.args(args)
         .current_dir(dir)
@@ -52,8 +52,9 @@ fn mitts(root: &Path, dir: &Path, toolchain: Option<&str>, args: &[&str]) -> Out
         .env_remove("RUSTFLAGS")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER");
-    if let Some(t) = toolchain {
-        cmd.env("RUSTUP_TOOLCHAIN", t);
+    if let Some(nightly) = nightly {
+        cmd.env("RUSTUP_TOOLCHAIN", &nightly.toolchain)
+            .env("PATH", nightly.path());
     }
     let out = cmd.output().unwrap();
     assert!(
@@ -117,7 +118,7 @@ fn immediate_abort_codegen_backend_and_trim_paths_reach_rustc_on_nightly() {
     let out = mitts(
         root,
         &dir,
-        Some(&nightly.toolchain),
+        Some(&nightly),
         &[
             "run",
             "--release",

@@ -142,7 +142,7 @@ if [ "$MATRIX_MODE" = smoke ]; then
   # shellcheck disable=SC2086
   scripts/run_tests_isolated.sh $MATRIX_SMOKE
 else
-  scripts/run_tests_isolated.sh --no-fail-fast
+  scripts/run_tests_isolated.sh -c --no-fail-fast
 fi
 INNER
 

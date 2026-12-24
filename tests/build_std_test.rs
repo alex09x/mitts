@@ -17,7 +17,7 @@
 #[path = "support/nightly.rs"]
 mod nightly;
 
-use nightly::nightly;
+use nightly::{nightly, Nightly};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -38,11 +38,12 @@ fn project(root: &Path, name: &str) -> PathBuf {
     dir
 }
 
-fn mitts(root: &Path, toolchain: &str, dir: &Path, args: &[&str]) -> Output {
+fn mitts(root: &Path, nightly: &Nightly, dir: &Path, args: &[&str]) -> Output {
     let out = Command::new(env!("CARGO_BIN_EXE_mitts"))
         .args(args)
         .current_dir(dir)
-        .env("RUSTUP_TOOLCHAIN", toolchain)
+        .env("RUSTUP_TOOLCHAIN", &nightly.toolchain)
+        .env("PATH", nightly.path())
         .env("MITTS_CACHE_DIR", root.join("cache"))
         .env("CARGO_HOME", root.join("cargo-home"))
         .env_remove("RUSTC_WRAPPER")
@@ -89,10 +90,10 @@ fn the_standard_library_is_built_from_source_and_shared_through_the_cache() {
     let Some(nightly) = nightly("-Z") else {
         return;
     };
-    let host = nightly.host;
+    let host = nightly.host.clone();
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let mitts = |dir: &Path, args: &[&str]| mitts(root, &nightly.toolchain, dir, args);
+    let mitts = |dir: &Path, args: &[&str]| mitts(root, &nightly, dir, args);
     let exe = std::env::consts::EXE_SUFFIX;
 
     // `-Z build-std` on the command line, with a relative target directory.
@@ -191,7 +192,8 @@ fn metadata_leaves_the_standard_library_out() {
         .args(["metadata", "--format-version", "1"])
         .current_dir(&a)
         .env("CARGO_UNSTABLE_BUILD_STD", "std")
-        .env("RUSTUP_TOOLCHAIN", nightly.toolchain)
+        .env("RUSTUP_TOOLCHAIN", &nightly.toolchain)
+        .env("PATH", nightly.path())
         .env("MITTS_CACHE_DIR", root.join("cache"))
         .env("CARGO_HOME", root.join("cargo-home"))
         .output()

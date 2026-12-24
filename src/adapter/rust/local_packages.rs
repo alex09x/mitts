@@ -280,6 +280,7 @@ mod tests {
         let of = |dep: &SparseIndexDep| {
             let from = dep.registry.clone().unwrap();
             let from = from.replace(&temp.path().display().to_string(), "<T>");
+            let from = from.replace('\\', "/");
             (dep.name.clone(), dep.req.clone(), from)
         };
         let named = |name: &str, req: &str, from: &str| (name.into(), req.into(), from.into());

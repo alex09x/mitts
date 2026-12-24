@@ -10,12 +10,26 @@
 
 //! The nightly toolchain with `rust-src` that tests of unstable features need.
 
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub struct Nightly {
     pub toolchain: String,
     pub host: String,
+    bin: PathBuf,
+}
+
+impl Nightly {
+    /// `PATH` with the programs of the toolchain in front. A test runs with those of the toolchain
+    /// that compiled it, and on Windows they come before the ones of rustup, which would heed
+    /// `RUSTUP_TOOLCHAIN`.
+    pub fn path(&self) -> OsString {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::env::split_paths(&path);
+        let dirs = std::iter::once(self.bin.clone()).chain(dirs);
+        std::env::join_paths(dirs).unwrap()
+    }
 }
 
 /// `BUILD_STD_TEST_TOOLCHAIN` (no `MITTS_` prefix: `scripts/run_tests_isolated.sh` drops those
@@ -24,8 +38,12 @@ pub struct Nightly {
 pub fn nightly(option: &str) -> Option<Nightly> {
     let named = std::env::var("BUILD_STD_TEST_TOOLCHAIN").ok();
     let toolchain = named.clone().unwrap_or_else(|| "nightly".to_string());
-    match host_of(&toolchain, option) {
-        Ok(host) => Some(Nightly { toolchain, host }),
+    match find(&toolchain, option) {
+        Ok((host, bin)) => Some(Nightly {
+            toolchain,
+            host,
+            bin,
+        }),
         Err(missing) => {
             assert!(named.is_none(), "{toolchain}: {missing}");
             eprintln!("skipped: {toolchain}: {missing}");
@@ -34,18 +52,20 @@ pub fn nightly(option: &str) -> Option<Nightly> {
     }
 }
 
-fn host_of(toolchain: &str, option: &str) -> Result<String, String> {
-    let rustc = |args: &[&str]| {
-        let out = Command::new("rustc")
-            .env("RUSTUP_TOOLCHAIN", toolchain)
-            .args(args)
-            .output()
-            .map_err(|e| e.to_string())?;
+fn find(toolchain: &str, option: &str) -> Result<(String, PathBuf), String> {
+    let run = |program: &Path, args: &[&str]| {
+        let out = Command::new(program).args(args).output();
+        let out = out.map_err(|e| format!("{}: {e}", program.display()))?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).into_owned());
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };
+    let which = ["which", "rustc", "--toolchain", toolchain];
+    let compiler = run(Path::new("rustup"), &which)?;
+    let compiler = PathBuf::from(compiler.trim());
+    let bin = compiler.parent().unwrap_or(Path::new("")).to_path_buf();
+    let rustc = |args: &[&str]| run(&compiler, args);
     let version = rustc(&["-vV"])?;
     if !version.contains("-nightly") && !version.contains("-dev") {
         return Err("not a nightly".into());
@@ -59,6 +79,6 @@ fn host_of(toolchain: &str, option: &str) -> Result<String, String> {
         return Err(format!("rustc has no {option}"));
     }
     let host = version.lines().find_map(|l| l.strip_prefix("host: "));
-    host.map(str::to_string)
-        .ok_or_else(|| "rustc names no host".into())
+    let host = host.ok_or("rustc names no host")?;
+    Ok((host.to_string(), bin))
 }

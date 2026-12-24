@@ -16,7 +16,7 @@
 #[path = "support/nightly.rs"]
 mod nightly;
 
-use nightly::nightly;
+use nightly::{nightly, Nightly};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -52,7 +52,7 @@ fn fixture(root: &Path) -> std::path::PathBuf {
     demo
 }
 
-fn mitts(root: &Path, dir: &Path, toolchain: Option<&str>, args: &[&str]) -> Output {
+fn mitts(root: &Path, dir: &Path, nightly: Option<&Nightly>, args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mitts"));
     cmd.args(args)
         .current_dir(dir)
@@ -60,8 +60,9 @@ fn mitts(root: &Path, dir: &Path, toolchain: Option<&str>, args: &[&str]) -> Out
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
         .env_remove("CARGO_BUILD_TARGET");
-    if let Some(t) = toolchain {
-        cmd.env("RUSTUP_TOOLCHAIN", t);
+    if let Some(nightly) = nightly {
+        cmd.env("RUSTUP_TOOLCHAIN", &nightly.toolchain)
+            .env("PATH", nightly.path());
     }
     let out = cmd.output().unwrap();
     assert!(
@@ -114,7 +115,7 @@ fn a_doc_link_to_a_build_dependency_builds_with_std_from_source() {
     mitts(
         tmp.path(),
         &demo,
-        Some(&nightly.toolchain),
+        Some(&nightly),
         &[&build[..], &[nightly.host.as_str()]].concat(),
     );
 }
