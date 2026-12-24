@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use mitts::cli::coverage::{handle_coverage, CoverageArgs};
 use mitts::cli::test::{handle_test, TestArgs};
 use std::fs;
@@ -49,10 +52,7 @@ fn test_m8_coverage_cli_manifest_and_empty_targets() {
     assert_eq!(handle_test(&test_args_invalid), 1);
 
     // 4. handle_coverage on package with no test binaries (hello-rust has only main.rs)
-    let hello_manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join("hello-rust")
-        .join("Cargo.toml");
+    let hello_manifest = fixture::dir("hello-rust").join("Cargo.toml");
     let args_no_tests = CoverageArgs {
         cache_dir: Some(isolated_cache.path().to_path_buf()),
         manifest_path: Some(hello_manifest.clone()),

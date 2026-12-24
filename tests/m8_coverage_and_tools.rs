@@ -8,15 +8,15 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use mitts::cli::coverage::{handle_coverage, resolve_llvm_tool, CoverageArgs};
 use mitts::cli::{handle_test, TestArgs};
 use std::path::PathBuf;
 
 fn fixture_manifest() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join("hello-rust")
-        .join("Cargo.toml")
+    fixture::dir("hello-rust").join("Cargo.toml")
 }
 
 #[test]

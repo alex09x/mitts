@@ -11,44 +11,16 @@
 //! Issue 325: `-Z build-std` builds the standard library from the toolchain's `rust-src`,
 //! as Cargo does; the shared cache keeps it for other projects.
 //!
-//! Needs a nightly toolchain with `rust-src` (`MITTS_BUILD_STD_TOOLCHAIN`, default `nightly`)
-//! and the network for the library's crates.io dependencies; skipped without them (the CI's
-//! build-std job provides both).
+//! Needs a nightly toolchain with `rust-src` (`support/nightly.rs`) and the network for the
+//! library's crates.io dependencies.
 
+#[path = "support/nightly.rs"]
+mod nightly;
+
+use nightly::nightly;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn toolchain() -> String {
-    std::env::var("MITTS_BUILD_STD_TOOLCHAIN").unwrap_or_else(|_| "nightly".to_string())
-}
-
-/// The host triple of the nightly toolchain, or `None` when it or its `rust-src` is missing.
-fn nightly_host() -> Option<String> {
-    let out = Command::new("rustc")
-        .env("RUSTUP_TOOLCHAIN", toolchain())
-        .args(["--print", "sysroot"])
-        .output()
-        .ok()?;
-    let sysroot = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
-    if !sysroot
-        .join("lib/rustlib/src/rust/library/Cargo.lock")
-        .is_file()
-    {
-        return None;
-    }
-    let vv = Command::new("rustc")
-        .env("RUSTUP_TOOLCHAIN", toolchain())
-        .arg("-vV")
-        .output()
-        .ok()?;
-    let vv = String::from_utf8(vv.stdout).ok()?;
-    if !vv.contains("-nightly") && !vv.contains("-dev") {
-        return None;
-    }
-    vv.lines()
-        .find_map(|l| l.strip_prefix("host: ").map(str::to_string))
-}
 
 fn project(root: &Path, name: &str) -> PathBuf {
     let dir = root.join(name);
@@ -66,11 +38,11 @@ fn project(root: &Path, name: &str) -> PathBuf {
     dir
 }
 
-fn mitts(root: &Path, dir: &Path, args: &[&str]) -> Output {
+fn mitts(root: &Path, toolchain: &str, dir: &Path, args: &[&str]) -> Output {
     let out = Command::new(env!("CARGO_BIN_EXE_mitts"))
         .args(args)
         .current_dir(dir)
-        .env("RUSTUP_TOOLCHAIN", toolchain())
+        .env("RUSTUP_TOOLCHAIN", toolchain)
         .env("MITTS_CACHE_DIR", root.join("cache"))
         .env("CARGO_HOME", root.join("cargo-home"))
         .env_remove("RUSTC_WRAPPER")
@@ -114,18 +86,18 @@ fn libs(deps: &Path) -> Vec<String> {
 
 #[test]
 fn the_standard_library_is_built_from_source_and_shared_through_the_cache() {
-    let Some(host) = nightly_host() else {
-        eprintln!("skipped: needs a nightly toolchain with rust-src");
+    let Some(nightly) = nightly("-Z") else {
         return;
     };
+    let host = nightly.host;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
+    let mitts = |dir: &Path, args: &[&str]| mitts(root, &nightly.toolchain, dir, args);
     let exe = std::env::consts::EXE_SUFFIX;
 
     // `-Z build-std` on the command line, with a relative target directory.
     let a = project(root, "a");
     let first = mitts(
-        root,
         &a,
         &[
             "build",
@@ -161,7 +133,7 @@ fn the_standard_library_is_built_from_source_and_shared_through_the_cache() {
 
     // Another project with the same cache: only its own crate compiles.
     let b = project(root, "b");
-    let other = mitts(root, &b, &["build", "-Z", "build-std", "--target", &host]);
+    let other = mitts(&b, &["build", "-Z", "build-std", "--target", &host]);
     assert_eq!(
         compiled(&other),
         1,
@@ -177,7 +149,7 @@ fn the_standard_library_is_built_from_source_and_shared_through_the_cache() {
         "[unstable]\nbuild-std = [\"core\", \"alloc\", \"std\"]\n",
     )
     .unwrap();
-    let configured = mitts(root, &c, &["build", "--target", &host]);
+    let configured = mitts(&c, &["build", "--target", &host]);
     assert_eq!(compiled(&configured), 1);
     assert!(libs(&c.join("target").join(&host).join("debug/deps"))
         .iter()
@@ -197,7 +169,6 @@ fn the_standard_library_is_built_from_source_and_shared_through_the_cache() {
     )
     .unwrap();
     mitts(
-        root,
         &n,
         &["build", "-Z", "build-std=core,alloc", "--target", &host],
     );
@@ -210,10 +181,9 @@ fn the_standard_library_is_built_from_source_and_shared_through_the_cache() {
 /// `alloc` that no declaration names. Cargo leaves the standard library out of the metadata.
 #[test]
 fn metadata_leaves_the_standard_library_out() {
-    if nightly_host().is_none() {
-        eprintln!("skipped: needs a nightly toolchain with rust-src");
+    let Some(nightly) = nightly("-Z") else {
         return;
-    }
+    };
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let a = project(root, "a");
@@ -221,7 +191,7 @@ fn metadata_leaves_the_standard_library_out() {
         .args(["metadata", "--format-version", "1"])
         .current_dir(&a)
         .env("CARGO_UNSTABLE_BUILD_STD", "std")
-        .env("RUSTUP_TOOLCHAIN", toolchain())
+        .env("RUSTUP_TOOLCHAIN", nightly.toolchain)
         .env("MITTS_CACHE_DIR", root.join("cache"))
         .env("CARGO_HOME", root.join("cargo-home"))
         .output()

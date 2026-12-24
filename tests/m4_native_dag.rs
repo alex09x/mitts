@@ -10,6 +10,9 @@
 
 #[path = "support/cache_namespace.rs"]
 mod cache_ns;
+#[path = "support/fixture.rs"]
+mod fixture;
+
 use cache_ns::rust_cache;
 use mitts::adapter::{CompilationDag, RustAdapter, RustBuildOptions};
 use std::fs;
@@ -17,10 +20,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn fixture_manifest() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures")
-        .join("hello-rust")
-        .join("Cargo.toml")
+    fixture::dir("hello-rust").join("Cargo.toml")
 }
 
 #[test]

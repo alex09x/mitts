@@ -26,16 +26,17 @@ Changes to installer scripts, JavaScript or Rust code still run the full suite.
 `Release` reuses CI for its exact source commit or runs the full checks itself.
 CI checks automation/installer controls, workflow syntax, Rust formatting,
 Clippy and the existing full suite on Linux x86-64 and macOS ARM64. Tests run
-through `run_tests_isolated.sh`; the per-target `probe_store_isolation.sh` is
-mandatory too. Rust1.98.0 includes clippy, rustfmt and llvm-tools-preview. Network
+through `run_tests_isolated.sh -c`, every test in a process and a home of its own.
+Rust 1.98.0 includes clippy, rustfmt and llvm-tools-preview. Network
 access is required for existing registry fixtures. The stable aggregate check
-is `gate`; every native and probe job must succeed. No benchmark is part of CI.
+is `gate`; every job must succeed. No benchmark is part of CI.
 
-The probe runs in its own `probe` jobs beside `native`, not after it. It is split
-with `MITTS_PROBE_SHARD=INDEX/COUNT`: the sorted test targets are dealt round-robin
-(Linux 4 shards, macOS 2) and shard 1 also runs the library and binary unit tests,
-so every target runs exactly once per operating system. A newer push to a pull
-request cancels its older CI run; `main` and release runs are never cancelled.
+A test that uses the default store reads what other tests, or the user, have left there.
+So the script starts each test process through a runner that gives it an empty home, looks
+into that home afterwards, and names the tests that left a store in it. Until 0.6.10 eight
+`probe` jobs built and ran each test executable alone for this, 40 minutes each. A newer
+push to a pull request cancels its older CI run; `main` and release runs are never
+cancelled.
 
 Test executables dominate CI cost, not test code: each `tests/*.rs` links the whole
 library, 228 executables in all. `[profile.dev] debug = false` keeps them near
@@ -48,12 +49,6 @@ waits instead of starting duplicate native tests. Failed/cancelled CI blocks
 release. Without a matching proof, the reusable CI runs for the exact source;
 an explicit fan-in gate requires one valid success path before packaging.
 
-The isolation probe keeps Cargo's compilation HOME stable and gives each actual
-test executable its own fresh HOME/XDG through a native Cargo runner. It still
-runs every target and rejects every default-store writer. This avoids rebuilding
-tests solely because the per-target HOME changed. A tiny real-Cargo fixture
-checks compile-once behavior, distinct runtime homes and preserved Cargo runtime
-environment on Linux and macOS; the probe needs Python3 as well as Cargo/Bash.
 Mitts' own build metadata also watches the provenance inputs that actually
 exist in Git checkouts or packaged sources. Git status is read-only, and current
 branch/worktree metadata is tracked. Focused Cargo fixtures prove unchanged

@@ -228,7 +228,7 @@ class PruneFingerprintTests(unittest.TestCase):
 class GateTests(unittest.TestCase):
     """The one required check: it passes only when every job did, or was skipped on purpose."""
 
-    JOBS = ("CHANGES", "AUTOMATION", "ACTION", "NATIVE", "PROBE", "WINDOWS")
+    JOBS = ("CHANGES", "AUTOMATION", "ACTION", "NATIVE", "WINDOWS")
 
     def gate(self, code="true", static="false", **results):
         text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
@@ -246,7 +246,7 @@ class GateTests(unittest.TestCase):
                 self.assertNotEqual(self.gate(**{job: result}), 0, f"{job} {result}")
 
     def test_only_the_suite_may_be_skipped_and_only_without_code_changes(self):
-        suite = {job: "skipped" for job in ("NATIVE", "PROBE", "WINDOWS")}
+        suite = {job: "skipped" for job in ("NATIVE", "WINDOWS")}
         self.assertEqual(self.gate(code="false", **suite), 0)
         self.assertNotEqual(self.gate(code="", **suite), 0)
         self.assertNotEqual(self.gate(code="false", NATIVE="cancelled"), 0)

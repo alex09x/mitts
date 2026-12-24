@@ -20,7 +20,11 @@
 # keeps the real Cargo and rustup homes so no sources are re-downloaded, reports
 # which stores (if any) still appeared under the throwaway home, and fails if
 # anything in the real default store changed during the run.
-# scripts/probe_store_isolation.sh finds the offending target when one does.
+#
+# Every test process gets an empty home of its own as well, through Cargo's `runner` setting
+# (not on Windows). One that leaves something in the default store of that home fails and is
+# named at the end: it would read what another test, or the user, has there. With `-c` a
+# process is one test, otherwise it is a whole test executable.
 #
 # Usage:
 #   scripts/run_tests_isolated.sh [mitts test arguments...]
@@ -54,6 +58,34 @@ if [ "${MITTS_TEST_DRIVER:-mitts}" != mitts ]; then
   echo 'run_tests_isolated: only the Mitts test driver is supported' >&2
   exit 2
 fi
+isolated=()
+if ! command -v cygpath >/dev/null 2>&1; then
+  mkdir -p "$sandbox/homes"
+  cat > "$sandbox/guard/alone" <<'EOF'
+#!/bin/bash
+# What the test starts is its own business: a `mitts run` in it has no runner.
+unset "$ISOLATED_RUNNER"
+home=$(mktemp -d "$ISOLATED_HOMES/XXXXXXXX") || exit 99
+HOME=$home XDG_CACHE_HOME=$home/xdg "$@"
+status=$?
+for store in "$home/.cache/mitts" "$home/xdg/mitts"; do
+  if [ -e "$store" ]; then
+    echo "the default store was used by: $*" | tee -a "$ISOLATED_HOMES/writers" >&2
+    [ "$status" -ne 0 ] || status=98
+  fi
+done
+# Directories of a store may be read-only. Its files can be hard links, so they stay as they are.
+rm -rf "$home" 2>/dev/null || {
+  find "$home" -type d -exec chmod u+w {} +
+  rm -rf "$home"
+}
+exit "$status"
+EOF
+  chmod 755 "$sandbox/guard/alone"
+  host=$("${RUSTC:-rustc}" -vV | sed -n 's/^host: //p')
+  runner=CARGO_TARGET_$(printf '%s' "$host" | tr 'a-z.-' 'A-Z__')_RUNNER
+  isolated=("$runner=$sandbox/guard/alone" "ISOLATED_RUNNER=$runner" "ISOLATED_HOMES=$sandbox/homes")
+fi
 lock_before=$(python3 -c 'import hashlib; print(hashlib.sha256(open("Cargo.lock","rb").read()).hexdigest())')
 command=("${MITTS_CI_BIN:-mitts}" "${MITTS_TEST_COMMAND:-test}" --workspace --cache-dir "${MITTS_CI_CACHE_DIR:-$repo/target/mitts-ci-cache}")
 
@@ -81,6 +113,7 @@ env ${drop[@]+"${drop[@]}"} \
   CARGO_TERM_COLOR=always \
   RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= \
   CARGO_BUILD_RUSTC_WRAPPER= CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER= \
+  ${isolated[@]+"${isolated[@]}"} \
   "${command[@]}" "$@" || status=$?
 lock_after=$(python3 -c 'import hashlib; print(hashlib.sha256(open("Cargo.lock","rb").read()).hexdigest())')
 if [ "$lock_before" != "$lock_after" ]; then
@@ -88,8 +121,14 @@ if [ "$lock_before" != "$lock_after" ]; then
   status=1
 fi
 
-# Entries of the sandbox store tell which stores the suite still reaches by
-# default; they are informational, the sandbox is discarded on exit.
+if [ -s "$sandbox/homes/writers" ]; then
+  echo 'run_tests_isolated: FAIL: these used the default store instead of one of their own:' >&2
+  sort -u "$sandbox/homes/writers" | sed 's/^/  /' >&2
+  [ "$status" -ne 0 ] || status=1
+fi
+
+# Entries of the sandbox store are those of the driver; they are informational, the sandbox is
+# discarded on exit.
 used=()
 for d in "$sandbox/.cache/mitts" "$sandbox/xdg/mitts"; do
   [ -d "$d" ] || continue

@@ -58,7 +58,7 @@
   isolated cache sets `fast_lock: Some(true)`. Run the full suite through
   `scripts/run_tests_isolated.sh` (throwaway `HOME`/`XDG_CACHE_HOME`, inherited
   `MITTS_*` dropped; fails if the real `~/.cache/mitts` changed). The runner,
-  per-target store probe, coverage, and every nested compile must all use Mitts.
+  isolated homes of the tests, coverage, and every nested compile must all use Mitts.
 - State acceptance before implementation; cover correctness and cache invalidation.
   Distinguish cold builds, warm reuse, and changed-input builds in any approved study.
 - Never claim speedups, disk savings, compatibility, or passing tests without evidence.
