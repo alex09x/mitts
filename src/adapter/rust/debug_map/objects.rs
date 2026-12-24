@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 pub(crate) const DIR: &str = ".mitts-objects";
 /// Processes that compile one unit at the same time, beyond this many, leave no objects.
 const MOST: usize = 4;
-/// So often a compile chooses again because others have published programs in the meantime.
+/// So often a compile chooses, if others publish programs in the meantime. Then it takes none.
 const MOST_LOOKS: usize = 8;
 /// The key of the stored program and the digests of what was compiled with it, a line for each
 /// of its objects with its [`stamp`], and [`END`].
@@ -216,10 +216,8 @@ fn take_after(
     is_incremental: bool,
     mut looked: impl FnMut(),
 ) -> Option<(PathBuf, FileLock)> {
-    let mut looks = 0;
-    'look: loop {
+    'look: for _ in 0..MOST_LOOKS {
         let places = places_for(dir, is_incremental);
-        looks += 1;
         looked();
         for place in &places {
             if make_root(place).is_err() {
@@ -228,7 +226,7 @@ fn take_after(
             let lock = FileLock::try_acquire_exclusive(&place.with_extension("lock"));
             let Ok(Some(lock)) = lock else { continue };
             // Another process may have published a program here until now.
-            if looks < MOST_LOOKS && places_for(dir, is_incremental) != places {
+            if places_for(dir, is_incremental) != places {
                 continue 'look;
             }
             if begin(place).is_ok() {
@@ -237,6 +235,7 @@ fn take_after(
         }
         return None;
     }
+    None
 }
 
 /// The [`places`] of `dir`, the one that a compile takes first if it is free at the front. An

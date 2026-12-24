@@ -284,13 +284,14 @@ fn a_program_published_in_the_meantime_keeps_its_objects() {
         fs::remove_dir_all(temp.path().join(DIR)).unwrap();
         let _ = fs::remove_dir_all(places[1].parent().unwrap());
     }
-    // It does not look for ever.
+    // It does not look for ever, and takes no directory rather than the one of the last program.
     let mut looks = 0;
     let taken = take_after(&dir, false, || {
         looks += 1;
-        publish(None, "h2");
+        publish(None, &format!("h2-{looks}"));
     });
-    assert!(taken.is_some());
+    assert!(taken.is_none());
+    assert!(are_there(&dir, &program(&format!("h2-{MOST_LOOKS}"))));
     assert_eq!(looks, MOST_LOOKS);
 }
 
