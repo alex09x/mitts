@@ -384,10 +384,14 @@ impl SparseIndexClient {
             let path = dir.join(&rel_path);
             return match fs::read_to_string(&path) {
                 Ok(content) => Self::parse_lines(&content),
-                Err(_) => Err(anyhow::Error::new(NotInIndex(format!(
-                    "Crate '{crate_name}' not found in the index ({})",
-                    self.base_url
-                )))),
+                // Only an index without the file says that there is no such crate.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    Err(anyhow::Error::new(NotInIndex(format!(
+                        "Crate '{crate_name}' not found in the index ({})",
+                        self.base_url
+                    ))))
+                }
+                Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
             };
         }
 
@@ -503,6 +507,20 @@ mod tests {
             SparseIndexClient::relative_path("serde_json"),
             "se/rd/serde_json"
         );
+    }
+
+    /// Only a missing file means that there is no such crate.
+    #[test]
+    fn a_crate_whose_entry_cannot_be_read_is_an_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let index = temp.path().join("index");
+        fs::create_dir_all(index.join("br/ok/broken")).unwrap();
+        let client = SparseIndexClient::for_local_registry(temp.path()).unwrap();
+        let missing = client.fetch_crate_versions("missing", true).unwrap_err();
+        assert!(missing.is::<NotInIndex>(), "{missing:#}");
+        let broken = client.fetch_crate_versions("broken", true).unwrap_err();
+        assert!(!broken.is::<NotInIndex>(), "{broken:#}");
+        assert!(format!("{broken:#}").contains("broken"), "{broken:#}");
     }
 
     #[test]

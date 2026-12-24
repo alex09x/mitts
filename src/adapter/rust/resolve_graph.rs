@@ -61,9 +61,11 @@ impl std::fmt::Display for NotInIndex {
 impl std::error::Error for NotInIndex {}
 
 impl NativeResolver {
+    /// `links`: the native libraries that the members link.
     pub(crate) fn resolve_graph(
         &self,
         roots: &[ManifestDirectDep],
+        links: &[String],
         offline: bool,
     ) -> Result<Graph> {
         let mut local = self.local_packages.lock().unwrap();
@@ -74,7 +76,7 @@ impl NativeResolver {
         });
         let mut packages = Packages::new(self, local, roots, offline);
         packages.read_ahead();
-        let state = search::Search::new(&mut packages).run()?;
+        let state = search::find(&mut packages, links)?;
         let patches = packages.all_patches()?;
 
         let entry = |id: Id| {

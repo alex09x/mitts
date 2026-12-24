@@ -49,6 +49,8 @@ pub(super) struct Listed {
 #[derive(Clone)]
 pub(super) struct Want {
     pub(super) dep: Rc<Dep>,
+    /// Two that ask for the same, features included, share a number.
+    pub(super) number: usize,
     pub(super) features: Rc<Vec<String>>,
     pub(super) candidates: Rc<Vec<Id>>,
 }
@@ -77,9 +79,11 @@ pub(super) struct Packages<'r> {
     single: HashMap<Key, Id>,
     slots: HashMap<Key, Vec<(Range, usize)>>,
     slot_count: usize,
-    numbers: HashMap<(Asked, Vec<String>, bool), usize>,
+    numbers: HashMap<(Asked, Rc<Vec<String>>, bool), usize>,
     candidates: HashMap<Asked, Rc<Vec<Id>>>,
     brought: HashMap<With, Rc<Brought>>,
+    /// Errors of indexes that a patch made up for. They matter if the search finds nothing.
+    pub(super) unread: BTreeSet<String>,
 }
 
 impl<'r> Packages<'r> {
@@ -104,16 +108,17 @@ impl<'r> Packages<'r> {
             numbers: HashMap::new(),
             candidates: HashMap::new(),
             brought: HashMap::new(),
+            unread: BTreeSet::new(),
         };
         let deps = roots.iter().map(|root| {
             let asked = ((root.source.clone(), root.name.clone()), root.req.clone());
-            packages.dep(
+            Rc::new(Dep {
                 asked,
-                &root.name,
-                false,
-                &root.features,
-                root.default_features,
-            )
+                name: root.name.clone(),
+                optional: false,
+                features: root.features.clone(),
+                default_features: root.default_features,
+            })
         });
         let package = Package {
             deps: deps.collect(),
@@ -165,58 +170,34 @@ impl<'r> Packages<'r> {
         self.all.len() - 1
     }
 
-    fn dep(
-        &mut self,
-        asked: Asked,
-        name: &str,
-        optional: bool,
-        features: &[String],
-        default_features: bool,
-    ) -> Rc<Dep> {
-        let mut features = features.to_vec();
-        features.sort();
-        let next = self.numbers.len();
-        let same = (asked.clone(), features.clone(), default_features);
-        Rc::new(Dep {
-            asked,
-            number: *self.numbers.entry(same).or_insert(next),
-            name: name.to_string(),
-            optional,
-            features,
-            default_features,
-        })
-    }
-
-    fn package(&mut self, id: Id) -> Rc<Package> {
-        if let Some(package) = self.all[id].package.get() {
-            return package.clone();
-        }
-        let listed = &self.all[id];
-        let from = listed.key.0.clone();
-        let is_local = is_local(&from);
-        let features = features_of(&listed.entry);
-        let deps = listed.entry.deps.iter();
-        let deps = deps.filter(|dep| dep.kind.as_deref() != Some("dev"));
-        let deps = deps.cloned().collect::<Vec<_>>().into_iter().map(|dep| {
-            let source = dep.registry.as_deref().map(named_source);
-            let name = dep.package.as_ref().unwrap_or(&dep.name).clone();
-            let key = (source.unwrap_or_else(|| from.clone()), name);
-            let asked = (key, dep.req);
-            self.dep(
-                asked,
-                &dep.name,
-                dep.optional,
-                &dep.features,
-                dep.default_features,
-            )
-        });
-        let package = Rc::new(Package {
-            deps: deps.collect(),
-            features,
-            is_local,
-        });
-        let _ = self.all[id].package.set(package.clone());
-        package
+    fn package(&self, id: Id) -> Rc<Package> {
+        let Listed {
+            key,
+            entry,
+            package,
+            ..
+        } = &self.all[id];
+        let make = || {
+            let deps = entry.deps.iter();
+            let deps = deps.filter(|dep| dep.kind.as_deref() != Some("dev"));
+            let deps = deps.map(|dep| {
+                let source = dep.registry.as_deref().map(named_source);
+                let name = dep.package.as_ref().unwrap_or(&dep.name).clone();
+                let from = (source.unwrap_or_else(|| key.0.clone()), name);
+                Rc::new(Dep {
+                    asked: (from, dep.req.clone()),
+                    name: dep.name.clone(),
+                    optional: dep.optional,
+                    features: dep.features.clone(),
+                    default_features: dep.default_features,
+                })
+            });
+            Rc::new(Package {
+                deps: deps.collect(),
+                features: features_of(entry),
+            })
+        };
+        package.get_or_init(make).clone()
     }
 
     /// Reads what the indexes have for `keys`, many at a time.
@@ -292,7 +273,11 @@ impl<'r> Packages<'r> {
             let published = match &self.published[key] {
                 Ok(ids) => ids.as_slice(),
                 // A patched crate may exist nowhere else.
-                Err(_) if patch.is_some() => &[],
+                Err(error) if patch.is_some() => {
+                    let unread = format!("the versions of `{}` were not read: {error:#}", key.1);
+                    self.unread.insert(unread);
+                    &[]
+                }
                 Err(_) => {
                     let failed = self.published.remove(key).unwrap().unwrap_err();
                     return Err(match self.patch(key)? {
@@ -365,9 +350,13 @@ impl<'r> Packages<'r> {
         };
         self.load(deps.iter().map(|(dep, _)| dep.asked.0.clone()));
         let wants = deps.into_iter().map(|(dep, features)| {
+            let features: Rc<Vec<String>> = Rc::new(features.into_iter().collect());
+            let next = self.numbers.len();
+            let same = (dep.asked.clone(), features.clone(), dep.default_features);
             Ok(Want {
+                number: *self.numbers.entry(same).or_insert(next),
                 candidates: self.candidates(&dep.asked)?,
-                features: Rc::new(features.into_iter().collect()),
+                features,
                 dep,
             })
         });

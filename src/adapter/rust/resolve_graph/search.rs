@@ -15,16 +15,22 @@
 //! of several that of the package that came first, and each takes the first candidate that goes
 //! with what is there. When there is none, the search goes back to the last choice made before
 //! the conflict was there, and takes the next candidate.
+//!
+//! Cargo takes the age of a package for that of all its dependencies. Those of a feature may have
+//! come later, so it can go back too far and miss a graph. When its way finds nothing, a second
+//! search goes back only as far as is sure.
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::packages::{Brought, Id, Packages, Want, ROOT};
 use super::state::{Mark, State};
 
-/// Decisions that one search may make. Graphs of 2,000 packages take some 10,000.
+/// Decisions that the search may make. Graphs of 2,000 packages take some 10,000.
 const DECISIONS: usize = 5_000_000;
+/// The same for the second search. Cargo does without it, so it is not to take long.
+const MORE_DECISIONS: usize = 500_000;
 
 /// A dependency, and which of its candidates are left.
 #[derive(Clone)]
@@ -36,8 +42,20 @@ struct Choice {
     peeked: Option<Id>,
     /// Why the others were left out: packages in the graph.
     conflicts: BTreeSet<Id>,
+    /// The decision that has brought the dependency, or a later one that is part of the cause and
+    /// is not the choice of a package: it has turned on a feature.
+    since: usize,
+    /// Whether nothing but `conflicts` is in the way: then it is so in other graphs as well.
+    is_general: bool,
     /// A feature that a candidate does not have.
     missing: Option<String>,
+}
+
+/// Why a candidate will not do.
+struct Cause {
+    packages: BTreeSet<Id>,
+    /// See [`Choice::since`].
+    since: Option<usize>,
 }
 
 impl Choice {
@@ -64,7 +82,7 @@ struct Point {
 /// Dependencies that have no answer while certain packages are in the graph.
 #[derive(Default)]
 struct Hopeless {
-    /// By the number of the dependency.
+    /// By [`Want::number`].
     while_there: HashMap<usize, Vec<BTreeSet<Id>>>,
     with: HashMap<Id, HashSet<usize>>,
 }
@@ -102,40 +120,75 @@ enum Taken {
     Known,
     /// Not together with this package.
     Against(Id),
+    /// It does not have this feature.
+    Without(String),
 }
 
-pub(super) struct Search<'p, 'r> {
+enum End {
+    Found(State),
+    /// There is no graph, and this is the first thing that had no answer.
+    Nothing(String),
+    Unfinished,
+}
+
+/// `links`: the native libraries that the members link.
+pub(super) fn find(packages: &mut Packages<'_>, links: &[String]) -> Result<State> {
+    let why = match Search::new(packages, false).run(links, DECISIONS)? {
+        End::Found(graph) => return Ok(graph),
+        End::Nothing(why) => why,
+        End::Unfinished => bail!(
+            "dependency resolution did not finish within {DECISIONS} decisions; the graph may \
+             still have a solution"
+        ),
+    };
+    if let End::Found(graph) = Search::new(packages, true).run(links, MORE_DECISIONS)? {
+        return Ok(graph);
+    }
+    let unread = packages.unread.iter().cloned();
+    let all: Vec<String> = std::iter::once(why).chain(unread).collect();
+    bail!(all.join("; "))
+}
+
+struct Search<'p, 'r> {
     packages: &'p mut Packages<'r>,
     state: State,
     points: Vec<Point>,
     hopeless: Hopeless,
+    /// Whether this is the second search.
+    is_careful: bool,
 }
 
 impl<'p, 'r> Search<'p, 'r> {
-    pub(super) fn new(packages: &'p mut Packages<'r>) -> Self {
+    fn new(packages: &'p mut Packages<'r>, is_careful: bool) -> Self {
         Self {
             packages,
             state: State::default(),
             points: Vec::new(),
             hopeless: Hopeless::default(),
+            is_careful,
         }
     }
 
-    pub(super) fn run(mut self) -> Result<State> {
+    fn run(mut self, links: &[String], limit: usize) -> Result<End> {
         let slot = self.packages.get(ROOT).slot;
         self.state.take(slot, ROOT);
+        for library in links {
+            self.state.link(library, ROOT);
+        }
         let brought = self.packages.brought((ROOT, Rc::default(), false))?;
         let brought = brought.map_err(|feature| anyhow!("no feature {feature}"))?;
         self.state.push(ROOT, brought);
         let mut first_failure = None;
         let mut decisions = 0;
-        while let Some((parent, want)) = self.state.pop() {
+        while let Some(waiting) = self.state.pop() {
             let mut choice = Choice {
-                parent,
-                want,
+                parent: waiting.parent,
+                want: waiting.want.clone(),
                 next: 0,
                 peeked: None,
                 conflicts: BTreeSet::new(),
+                since: waiting.since,
+                is_general: true,
                 missing: None,
             };
             let mut is_resumed = false;
@@ -148,12 +201,12 @@ impl<'p, 'r> Search<'p, 'r> {
                             first_failure = Some(self.why(&choice));
                         }
                         // What a resumed choice has met after its return is not all of the cause.
-                        if !is_resumed {
-                            let dep = choice.want.dep.number;
-                            self.hopeless.learn(dep, &choice.conflicts);
+                        if !is_resumed && choice.is_general {
+                            let number = choice.want.number;
+                            self.hopeless.learn(number, &choice.conflicts);
                         }
                         let Some(point) = self.point_before(&choice, is_resumed) else {
-                            return Err(anyhow!(first_failure.unwrap_or_default()));
+                            return Ok(End::Nothing(first_failure.unwrap_or_default()));
                         };
                         self.state.go_back(point.mark);
                         choice = point.choice;
@@ -163,27 +216,31 @@ impl<'p, 'r> Search<'p, 'r> {
                     }
                 };
                 decisions += 1;
-                if decisions > DECISIONS {
-                    return Err(anyhow!(
-                        "dependency resolution did not finish within {DECISIONS} decisions; the \
-                         graph may still have a solution"
-                    ));
+                if decisions > limit {
+                    return Ok(End::Unfinished);
                 }
                 let mark = self.state.mark();
                 let point = has_more.then(|| Point {
                     mark,
                     choice: choice.clone(),
                 });
-                match self.take(&mut choice, id)? {
+                match self.take(&choice, id)? {
                     Taken::Known => {}
                     Taken::Against(other) => {
                         choice.conflicts.insert(other);
                         self.state.go_back(mark);
                         continue;
                     }
+                    Taken::Without(feature) => {
+                        choice.missing = Some(feature);
+                        self.state.go_back(mark);
+                        continue;
+                    }
                     Taken::New(brought) => {
-                        if let Some(conflicts) = self.why_hopeless(id, &brought) {
-                            choice.conflicts.extend(conflicts);
+                        if let Some(cause) = self.why_hopeless(id, &brought) {
+                            choice.conflicts.extend(cause.packages);
+                            choice.is_general &= cause.since.is_none();
+                            choice.since = choice.since.max(cause.since.unwrap_or(0));
                             self.state.go_back(mark);
                             continue;
                         }
@@ -194,10 +251,10 @@ impl<'p, 'r> Search<'p, 'r> {
                 break;
             }
         }
-        Ok(self.state)
+        Ok(End::Found(self.state))
     }
 
-    fn take(&mut self, choice: &mut Choice, id: Id) -> Result<Taken> {
+    fn take(&mut self, choice: &Choice, id: Id) -> Result<Taken> {
         let (want, dep) = (&choice.want, &choice.want.dep);
         self.state.decide();
         self.state.edges.push((choice.parent, dep.clone(), id));
@@ -227,43 +284,51 @@ impl<'p, 'r> Search<'p, 'r> {
             }
         }
         let with = (id, want.features.clone(), dep.default_features);
-        match self.packages.brought(with)? {
+        Ok(match self.packages.brought(with)? {
             Ok(brought) => {
                 self.state.turn_on(id, &brought.features);
-                Ok(Taken::New(brought))
+                Taken::New(brought)
             }
-            Err(feature) => {
-                choice.missing = Some(feature);
-                Ok(Taken::Against(choice.parent))
-            }
-        }
-    }
-
-    /// The packages because of which a dependency will have no answer, now that `id` is there.
-    fn why_hopeless(&self, id: Id, brought: &Brought) -> Option<BTreeSet<Id>> {
-        let without =
-            |set: &BTreeSet<Id>| set.iter().copied().filter(|other| *other != id).collect();
-        let (state, packages) = (&self.state, &*self.packages);
-        let mut own = brought.wants.iter().map(|want| want.dep.number);
-        let own = own.find_map(|dep| self.hopeless.find(dep, None, state, packages));
-        if let Some(set) = own {
-            return Some(without(set));
-        }
-        let known = self.hopeless.with.get(&id)?;
-        let mut waiting = state.waiting();
-        waiting.find_map(|(parent, want)| {
-            let dep = known.get(&want.dep.number)?;
-            let set = self.hopeless.find(*dep, Some(id), state, packages)?;
-            let mut because: BTreeSet<Id> = without(set);
-            because.insert(parent);
-            Some(because)
+            Err(feature) => Taken::Without(feature),
         })
     }
 
-    /// The last point from before the conflicts of `choice` were there.
+    /// Why a dependency will have no answer, now that `id` is there.
+    fn why_hopeless(&self, id: Id, brought: &Brought) -> Option<Cause> {
+        let others =
+            |set: &BTreeSet<Id>| set.iter().copied().filter(|other| *other != id).collect();
+        let (state, packages) = (&self.state, &*self.packages);
+        let mut own = brought.wants.iter();
+        let own = own.find_map(|want| self.hopeless.find(want.number, None, state, packages));
+        if let Some(set) = own {
+            return Some(Cause {
+                packages: others(set),
+                since: None,
+            });
+        }
+        let known = self.hopeless.with.get(&id)?;
+        let mut waiting = state.waiting();
+        waiting.find_map(|waiting| {
+            let number = known.get(&waiting.want.number)?;
+            let set = self.hopeless.find(*number, Some(id), state, packages)?;
+            let mut packages: BTreeSet<Id> = others(set);
+            let since = self.is_careful.then_some(waiting.since);
+            if since.is_none() {
+                packages.insert(waiting.parent);
+            }
+            Some(Cause { packages, since })
+        })
+    }
+
+    /// The last point from before the dependency of `choice` and all that is in its way were
+    /// there. Without going back that far it has no answer.
     fn point_before(&mut self, choice: &Choice, is_resumed: bool) -> Option<Point> {
-        let involved = std::iter::once(&choice.parent).chain(&choice.conflicts);
-        let since = self.state.all_since(involved, self.packages);
+        let own = match self.is_careful {
+            true => Some(choice.since),
+            false => self.state.all_since([&choice.parent], self.packages),
+        };
+        let since = self.state.all_since(&choice.conflicts, self.packages);
+        let since = since.zip(own).map(|(since, own)| since.max(own));
         let since = since.filter(|_| !is_resumed);
         while let Some(point) = self.points.pop() {
             if since.is_none_or(|since| point.mark.age < since) {
@@ -294,7 +359,7 @@ impl<'p, 'r> Search<'p, 'r> {
         if let Some(feature) = &choice.missing {
             why.push(format!("it does not have the feature `{feature}`"));
         }
-        for id in choice.conflicts.iter().filter(|id| **id != choice.parent) {
+        for id in &choice.conflicts {
             let mut edges = self.state.edges.iter();
             let edge = edges.find(|(_, _, child)| child == id);
             let needs = edge.map(|(parent, dep, _)| {
@@ -302,14 +367,12 @@ impl<'p, 'r> Search<'p, 'r> {
                 format!(" ({} needs {req})", of(*parent, self.packages))
             });
             let (other, needs) = (of(*id, self.packages), needs.unwrap_or_default());
-            let library = self.packages.get(*id).entry.links.as_ref();
-            let mut candidates = choice.want.candidates.iter();
-            let is_shared = candidates.any(|candidate| {
-                let candidate = self.packages.get(*candidate);
-                let is_other = candidate.slot != self.packages.get(*id).slot;
-                is_other && library.is_some() && candidate.entry.links.as_ref() == library
-            });
-            why.push(match library.filter(|_| is_shared) {
+            let candidates = choice.want.candidates.iter();
+            let candidates = candidates.map(|candidate| self.packages.get(*candidate));
+            let others = candidates.filter(|c| c.slot != self.packages.get(*id).slot);
+            let mut linked = others.filter_map(|candidate| candidate.entry.links.as_deref());
+            let shared = linked.find(|library| self.state.linked_by(library) == Some(*id));
+            why.push(match shared {
                 Some(library) => {
                     format!("it and {other}{needs} both link the native library `{library}`")
                 }

@@ -1259,6 +1259,16 @@ fn add_keeps_expanded_tables_and_switches_sources_cleanly() {
     )
     .unwrap();
     fs::write(local.join("src/lib.rs"), "").unwrap();
+    // The entry asks for a feature that this one does not have: nothing is changed.
+    let before = read(app.join("Cargo.toml"));
+    let output = env.run(&app, &["add", "aa", "--path", "../aa-local"]);
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    let why = "unrecognized feature for crate aa: x\nno features available for crate aa";
+    assert!(said.contains(why), "{said}");
+    assert_eq!(read(app.join("Cargo.toml")), before);
+    let manifest = read(local.join("Cargo.toml")) + "[features]\nx = []\n";
+    fs::write(local.join("Cargo.toml"), manifest).unwrap();
     env.ok(&app, &["add", "aa", "--path", "../aa-local"]);
     let text = read(app.join("Cargo.toml"));
     assert!(

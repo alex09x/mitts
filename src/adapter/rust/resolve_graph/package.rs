@@ -18,8 +18,6 @@ use std::rc::Rc;
 
 pub(super) struct Dep {
     pub(super) asked: Asked,
-    /// Equal dependencies of all packages share a number.
-    pub(super) number: usize,
     /// The name it has in the manifest.
     pub(super) name: String,
     pub(super) optional: bool,
@@ -32,8 +30,6 @@ pub(super) struct Package {
     /// In the order of the index or the manifest, without those for development.
     pub(super) deps: Vec<Rc<Dep>>,
     pub(super) features: HashMap<String, Vec<String>>,
-    /// A git or path package: a feature that it does not have is ignored.
-    pub(super) is_local: bool,
 }
 
 /// What a package needs with a set of features.
@@ -82,9 +78,6 @@ impl Package {
         }
         while let Some(feature) = left.pop() {
             let Some(values) = self.features.get(feature) else {
-                if self.is_local {
-                    continue;
-                }
                 return Err(feature.to_string());
             };
             if !on.insert(feature.to_string()) {
@@ -137,7 +130,6 @@ mod tests {
         let dep = |(name, optional): &(&str, bool)| {
             Rc::new(Dep {
                 asked: ((String::new(), name.to_string()), "1".into()),
-                number: 0,
                 name: name.to_string(),
                 optional: *optional,
                 features: vec!["own".into()],
@@ -150,7 +142,6 @@ mod tests {
             features: features
                 .map(|(name, values)| (name.to_string(), strings(values)))
                 .collect(),
-            is_local: false,
         }
     }
 

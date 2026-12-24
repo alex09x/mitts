@@ -23,6 +23,17 @@ struct Frame {
     parent: Id,
     brought: Rc<Brought>,
     next: usize,
+    /// The decision that has brought them. The package itself may be older: more of its features
+    /// were asked for later.
+    age: usize,
+}
+
+/// A dependency to answer.
+pub(super) struct Waiting<'a> {
+    pub(super) parent: Id,
+    pub(super) want: &'a Want,
+    /// Since when it is there.
+    pub(super) since: usize,
 }
 
 impl Frame {
@@ -156,6 +167,7 @@ impl State {
             parent,
             brought,
             next: 0,
+            age: self.age,
         };
         if let Some(count) = frame.count() {
             self.queue.insert((count, self.frames.len()));
@@ -164,25 +176,31 @@ impl State {
         self.changes.push(Change::Pushed);
     }
 
-    /// The dependency to answer next, and who has it: one with the fewest candidates.
-    pub(super) fn pop(&mut self) -> Option<(Id, Want)> {
+    /// The dependency to answer next: one with the fewest candidates.
+    pub(super) fn pop(&mut self) -> Option<Waiting<'_>> {
         let (_, at) = self.queue.pop_first()?;
         let frame = &mut self.frames[at];
-        let want = frame.brought.wants[frame.next].clone();
         frame.next += 1;
         if let Some(count) = frame.count() {
             self.queue.insert((count, at));
         }
         self.changes.push(Change::Popped(at));
-        Some((frame.parent, want))
+        Some(Waiting {
+            parent: frame.parent,
+            want: &frame.brought.wants[frame.next - 1],
+            since: frame.age,
+        })
     }
 
-    /// The dependencies still to answer, and who has them.
-    pub(super) fn waiting(&self) -> impl Iterator<Item = (Id, &Want)> {
+    pub(super) fn waiting(&self) -> impl Iterator<Item = Waiting<'_>> {
         let frames = self.queue.iter().map(|(_, at)| &self.frames[*at]);
         frames.flat_map(|frame| {
             let left = &frame.brought.wants[frame.next..];
-            left.iter().map(|want| (frame.parent, want))
+            left.iter().map(|want| Waiting {
+                parent: frame.parent,
+                want,
+                since: frame.age,
+            })
         })
     }
 
@@ -202,6 +220,10 @@ impl State {
             since = since.max(self.age_of(*id, packages)?);
         }
         Some(since)
+    }
+
+    pub(super) fn linked_by(&self, library: &str) -> Option<Id> {
+        self.links.get(library).copied()
     }
 
     pub(super) fn all(&self) -> BTreeSet<Id> {

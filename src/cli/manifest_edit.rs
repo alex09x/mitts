@@ -12,10 +12,14 @@
 //! then Cargo.lock brought up to date, as Cargo does.
 
 use crate::adapter::rust::lockfile::CargoLock;
+use crate::adapter::rust::manifest::CargoToml;
+use crate::adapter::rust::manifest_models::TomlDependency;
+use crate::adapter::rust::manifest_order;
 use crate::adapter::rust::resolver::NativeResolver;
 use crate::adapter::rust::sparse_index::SparseIndexEntry;
 use anyhow::{bail, Context, Result};
 use clap::Args;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
@@ -356,6 +360,20 @@ fn run_add(args: &AddArgs) -> Result<()> {
             {
                 entry.insert("version", version.as_str().into());
             }
+            if let Ok(toml) = CargoToml::from_file(&dep_manifest) {
+                let declared = manifest_order::dependencies(&toml);
+                let optional = declared.iter().filter(|declared| {
+                    matches!(declared.dep, TomlDependency::Detailed(dep) if dep.optional == Some(true))
+                });
+                let optional = optional.map(|declared| declared.name);
+                check_features(
+                    &name,
+                    &args.features,
+                    &entry,
+                    toml.features.keys(),
+                    optional,
+                )?;
+            }
             entry.insert("path", path.to_string_lossy().replace('\\', "/").into());
         } else if let Some(git) = &args.git {
             clear(
@@ -389,42 +407,10 @@ fn run_add(args: &AddArgs) -> Result<()> {
                     Some(r) => format!("could not find `{name}` in registry with version `{r}`"),
                     None => format!("could not find `{name}` in registry"),
                 })?;
-            let known = |f: &str| {
-                picked.features.contains_key(f)
-                    || picked.features2.contains_key(f)
-                    || picked.deps.iter().any(|d| d.optional && d.name == f)
-            };
-            let unknown: Vec<&str> = args
-                .features
-                .iter()
-                .flat_map(|f| f.split_whitespace())
-                .filter(|f| !f.contains('/') && !known(f))
-                .collect();
-            if !unknown.is_empty() {
-                let mut all: Vec<&String> = picked
-                    .features
-                    .keys()
-                    .chain(picked.features2.keys())
-                    .filter(|f| f.as_str() != "default")
-                    .collect();
-                all.sort();
-                all.dedup();
-                let available = if all.is_empty() {
-                    format!("no features available for crate {name}")
-                } else {
-                    format!(
-                        "available features: {}",
-                        all.iter()
-                            .map(|s| s.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                };
-                bail!(
-                    "unrecognized feature for crate {name}: {}\n{available}",
-                    unknown.join(", ")
-                );
-            }
+            let features = picked.features.keys().chain(picked.features2.keys());
+            let optional = picked.deps.iter().filter(|dep| dep.optional);
+            let optional = optional.map(|dep| &dep.name);
+            check_features(&name, &args.features, &entry, features, optional)?;
             clear(
                 &mut entry,
                 &["path", "git", "branch", "tag", "rev", "workspace"],
@@ -507,6 +493,36 @@ fn run_add(args: &AddArgs) -> Result<()> {
     }
     std::fs::write(&manifest, doc.to_string())?;
     update_lock(&root, &args.common)
+}
+
+/// Whether the crate has the features that are asked for now and those that `entry` had before.
+/// As with Cargo, nothing is written if it does not.
+fn check_features<'a>(
+    name: &str,
+    asked: &[String],
+    entry: &InlineTable,
+    features: impl Iterator<Item = &'a String>,
+    optional: impl Iterator<Item = &'a String>,
+) -> Result<()> {
+    let features: BTreeSet<&str> = features.map(String::as_str).collect();
+    let optional: BTreeSet<&str> = optional.map(String::as_str).collect();
+    let before = entry.get("features").and_then(|f| f.as_array());
+    let before = before.into_iter().flatten().filter_map(|f| f.as_str());
+    let asked = asked.iter().flat_map(|f| f.split_whitespace());
+    let is_unknown = |f: &&str| !f.contains('/') && !features.contains(f) && !optional.contains(f);
+    let unknown: BTreeSet<&str> = asked.chain(before).filter(is_unknown).collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    let listed = |set: BTreeSet<&str>| set.into_iter().collect::<Vec<_>>().join(", ");
+    let mut all = features.clone();
+    all.remove("default");
+    let available = match all.is_empty() {
+        true => format!("no features available for crate {name}"),
+        false => format!("available features: {}", listed(all)),
+    };
+    let unknown = listed(unknown);
+    bail!("unrecognized feature for crate {name}: {unknown}\n{available}")
 }
 
 /// A plain `name = "req"` when the entry is only a version, as Cargo writes it.

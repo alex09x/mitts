@@ -146,6 +146,100 @@ fn a_native_library_is_linked_by_one_package() {
     assert!(said.contains("both link the native library `z`"), "{said}");
 }
 
+/// The members of the workspace count as well, and no two of them can link one library.
+#[test]
+fn a_native_library_of_a_member_is_linked_by_no_dependency() {
+    let newer = Published {
+        manifest_extra: "links = \"z\"",
+        ..version("sys", "1.1.0")
+    };
+    let project = Project::new(serve(vec![version("sys", "1.0.0"), newer]));
+    let rest = "links = \"z\"\n[dependencies]\nsys = \"1\"\n";
+    project.package("app", "app", "0.1.0", rest);
+    project.write("app/build.rs", "fn main() {}\n");
+    project.succeeds(&["generate-lockfile"]);
+    assert_eq!(project.locked(), ["app 0.1.0: sys", "sys 1.0.0: "]);
+
+    project.package("app/more", "more", "0.1.0", "links = \"z\"\n");
+    project.write("app/more/build.rs", "fn main() {}\n");
+    let both = format!("{rest}[workspace]\nmembers = [\"more\"]\n");
+    project.package("app", "app", "0.1.0", &both);
+    let output = project.mitts(&["generate-lockfile"]);
+    let said = lock_project::text(&output);
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("both link the native library `z`"), "{said}");
+}
+
+/// `user` 1.1.0 turns on a feature of `base` that nothing can answer. `base` is there before `user`
+/// is, so its age does not tell that another `user` will do.
+#[test]
+fn a_feature_that_leads_nowhere_is_the_fault_of_who_asks_for_it() {
+    let with_x = dep("base", "1").replace("\"features\":[]", "\"features\":[\"x\"]");
+    let user = |vers, base: &str| Published {
+        deps: vec![base.to_string()],
+        ..version("user", vers)
+    };
+    let users = || [user("1.0.0", &dep("base", "1")), user("1.1.0", &with_x)];
+
+    // The feature needs a version of a crate that does not exist.
+    let base = Published {
+        deps: vec![dep("more", "2").replace("\"optional\":false", "\"optional\":true")],
+        features: r#"{"x":["dep:more"]}"#,
+        ..version("base", "1.0.0")
+    };
+    let mut crates = vec![base, version("more", "1.0.0")];
+    crates.extend(users());
+    let project = Project::new(serve(crates));
+    let dependencies = "[dependencies]\nbase = \"1\"\nuser = \"1\"\n";
+    project.package("app", "app", "0.1.0", dependencies);
+    project.succeeds(&["generate-lockfile"]);
+    let all = ["app 0.1.0: base, user", "base 1.0.0: ", "user 1.0.0: base"];
+    assert_eq!(project.locked(), all);
+
+    // It needs a feature that the crate does not have, and without it the crate will do.
+    let base = Published {
+        deps: vec![dep("more", "1")],
+        features: r#"{"x":["more/extra"]}"#,
+        ..version("base", "1.0.0")
+    };
+    let mut crates = vec![base, version("more", "1.0.0")];
+    crates.extend(users());
+    let project = Project::new(serve(crates));
+    project.package("app", "app", "0.1.0", "[dependencies]\nuser = \"1\"\n");
+    project.succeeds(&["generate-lockfile"]);
+    let all = [
+        "app 0.1.0: user",
+        "base 1.0.0: more",
+        "more 1.0.0: ",
+        "user 1.0.0: base",
+    ];
+    assert_eq!(project.locked(), all);
+}
+
+/// A package in a directory answers for its features like a published one.
+#[test]
+fn a_path_package_without_the_feature_does_not_do() {
+    let published = Published {
+        features: r#"{"extra":[]}"#,
+        ..version("base", "1.1.0")
+    };
+    let project = Project::new(serve(vec![published]));
+    project.package("base", "base", "1.0.0", "");
+    let rest = "[dependencies]\nbase = { version = \"1\", features = [\"extra\"] }\n\
+                [patch.crates-io]\nbase = { path = \"../base\" }\n";
+    project.package("app", "app", "0.1.0", rest);
+    project.succeeds(&["generate-lockfile"]);
+    let all = ["app 0.1.0: base", "base 1.1.0: ", "unused base 1.0.0"];
+    assert_eq!(project.locked(), all);
+
+    let rest = "[dependencies]\nbase = { path = \"../base\", features = [\"typo\"] }\n";
+    project.package("app", "app", "0.1.0", rest);
+    let output = project.mitts(&["generate-lockfile"]);
+    let said = lock_project::text(&output);
+    assert!(!output.status.success(), "{said}");
+    assert!(said.contains("does not have the feature `typo`"), "{said}");
+}
+
 /// The message names what is asked for, who asks, and what is in the way.
 #[test]
 fn a_graph_that_cannot_be_says_why() {

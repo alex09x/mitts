@@ -18,7 +18,7 @@ use super::sparse_index::{SparseIndexClient, SparseIndexEntry};
 use super::vendor_source::VendorDir;
 use anyhow::{bail, Context, Result};
 use semver::{Version, VersionReq};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 pub mod manifest_extract;
@@ -372,6 +372,8 @@ impl NativeResolver {
 
         let mut path_deps = Vec::new();
         let mut remote_deps = Vec::new();
+        // The native libraries that members link, and the member.
+        let mut linked: BTreeMap<String, String> = BTreeMap::new();
         // Keyed by "name version": two path packages may share a name (rand_core 0.3 is a
         // shim over rand_core 0.4). A dependency entry carries the path package's version
         // so an ambiguous name can be qualified like Cargo writes it.
@@ -488,6 +490,12 @@ impl NativeResolver {
                     }
                 }
                 if let Some(p) = &m_toml.package {
+                    if let Some(library) = &p.links {
+                        if let Some(other) = linked.insert(library.clone(), p.name.clone()) {
+                            let (one, two) = (other, &p.name);
+                            bail!("`{one}` and `{two}` both link the native library `{library}`: only one package can");
+                        }
+                    }
                     let ver = p.version.clone().unwrap_or_else(|| "0.0.0".to_string());
                     member_deps.insert(format!("{} {}", p.name, ver), m_dep_list);
                 }
@@ -498,7 +506,8 @@ impl NativeResolver {
         }
 
         *self.local_packages.lock().unwrap() = Some(local);
-        let Graph { mut lock, answers } = self.resolve_graph(&remote_deps, offline)?;
+        let links: Vec<String> = linked.into_keys().collect();
+        let Graph { mut lock, answers } = self.resolve_graph(&remote_deps, &links, offline)?;
         // A new lockfile is written in version 4, as Cargo writes it, unless a workspace
         // member's `rust-version` predates 1.78 (which cannot read it): then version 3.
         if let Ok(toml) = CargoToml::from_file(manifest_path) {
@@ -543,7 +552,7 @@ impl NativeResolver {
         root_deps: &[ManifestDirectDep],
         offline: bool,
     ) -> Result<CargoLock> {
-        let mut lock = self.resolve_graph(root_deps, offline)?.lock;
+        let mut lock = self.resolve_graph(root_deps, &[], offline)?.lock;
         entries::shorten(&mut lock.packages);
         Ok(lock)
     }

@@ -80,7 +80,7 @@ pub mod manifest;
 pub mod manifest_digest;
 pub mod manifest_inherit;
 pub mod manifest_models;
-mod manifest_order;
+pub(crate) mod manifest_order;
 pub mod manifest_snapshot;
 pub mod manifest_tests;
 pub mod manifest_workspace;
