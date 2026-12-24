@@ -89,6 +89,7 @@ version = "1.0.0"
     let entries = vec![
         SparseIndexEntry {
             rust_version: None,
+            links: None,
             name: "test-lib".to_string(),
             vers: "0.1.0".to_string(),
             deps: Vec::new(),
@@ -99,6 +100,7 @@ version = "1.0.0"
         },
         SparseIndexEntry {
             rust_version: None,
+            links: None,
             name: "test-lib".to_string(),
             vers: "0.2.0".to_string(),
             deps: Vec::new(),
@@ -115,6 +117,7 @@ version = "1.0.0"
     // 4. select_best_version when all entries are yanked fails
     let yanked_entries = vec![SparseIndexEntry {
         rust_version: None,
+        links: None,
         name: "all-yanked".to_string(),
         vers: "1.0.0".to_string(),
         deps: Vec::new(),

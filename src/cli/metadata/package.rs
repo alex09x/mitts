@@ -12,6 +12,7 @@
 
 use super::super::metadata_deps::package_dependencies;
 use crate::adapter::rust::cargo_json::target;
+use crate::adapter::rust::git_source::plain_source;
 use crate::adapter::rust::manifest::{CargoToml, DiscoveredTarget, TestRole, TomlDependency};
 use crate::adapter::rust::registry_config::RegistryConfig;
 use anyhow::{Context, Result};
@@ -118,7 +119,7 @@ pub(super) fn package_json(entry: &PackageEntry, registries: &RegistryConfig) ->
         "id": entry.cargo_id,
         "name": entry.name,
         "version": entry.version,
-        "source": entry.source,
+        "source": entry.source.as_deref().map(plain_source),
         "manifest_path": entry.manifest_path,
         "description": package.and_then(|p| p.description.clone()),
         "homepage": package.and_then(|p| p.homepage.clone()),

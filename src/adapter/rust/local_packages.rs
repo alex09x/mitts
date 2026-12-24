@@ -157,54 +157,38 @@ impl LocalPackages {
             .as_ref()
             .ok_or_else(|| anyhow!("{} has no [package]", manifest_path.display()))?;
 
-        let own = [
-            (&toml.dependencies, None, None),
-            (&toml.build_dependencies, Some("build"), None),
-        ];
-        let targets = toml.target.iter().flat_map(|(target, tables)| {
-            [
-                (&tables.dependencies, None, Some(target)),
-                (&tables.build_dependencies, Some("build"), Some(target)),
-            ]
-        });
         let mut deps = Vec::new();
-        for (table, kind, target) in own.into_iter().chain(targets) {
-            for (key, dep) in table {
-                let dep = &*detailed(dep);
-                let mut from = self.source_of(dep, dir)?;
-                if let (Some(path), Some((url, checkout))) = (&dep.path, repository) {
-                    let dir = normalize_lexically(&dir.join(path));
-                    if !dir.starts_with(normalize_lexically(checkout)) {
-                        bail!("{key} points outside the repository {url} ({path})");
-                    }
-                    let name = dep.package_name.as_ref().unwrap_or(key);
-                    from = source.to_string();
-                    self.dirs.insert((from.clone(), name.clone()), dir);
+        let declared = super::manifest_order::dependencies(&toml).into_iter();
+        for declared in declared.filter(|declared| declared.kind != Some("dev")) {
+            let (key, dep) = (declared.name, &*detailed(declared.dep));
+            let mut from = self.source_of(dep, dir)?;
+            if let (Some(path), Some((url, checkout))) = (&dep.path, repository) {
+                let dir = normalize_lexically(&dir.join(path));
+                if !dir.starts_with(normalize_lexically(checkout)) {
+                    bail!("{key} points outside the repository {url} ({path})");
                 }
-                deps.push(SparseIndexDep {
-                    name: key.clone(),
-                    req: requirement(dep, &from),
-                    features: dep.features.clone().unwrap_or_default(),
-                    optional: dep.optional == Some(true),
-                    default_features: dep.default_features.unwrap_or(true),
-                    target: target.cloned(),
-                    kind: kind.map(str::to_string),
-                    package: dep.package_name.clone(),
-                    registry: Some(from),
-                });
+                let name = dep.package_name.as_ref().unwrap_or(key);
+                from = source.to_string();
+                self.dirs.insert((from.clone(), name.clone()), dir);
             }
+            deps.push(SparseIndexDep {
+                name: key.clone(),
+                req: requirement(dep, &from),
+                features: dep.features.clone().unwrap_or_default(),
+                optional: dep.optional == Some(true),
+                default_features: dep.default_features.unwrap_or(true),
+                target: declared.target.cloned(),
+                kind: declared.kind.map(str::to_string),
+                package: dep.package_name.clone(),
+                registry: Some(from),
+            });
         }
-        // The tables have no order, and the order decides which of two equal answers is found.
-        deps.sort_by(|a, b| (&a.name, &a.kind, &a.target).cmp(&(&b.name, &b.kind, &b.target)));
+        let version = package.version.as_deref().unwrap_or("0.0.0");
         Ok(SparseIndexEntry {
-            name: package.name.clone(),
-            vers: package.version.clone().unwrap_or("0.0.0".to_string()),
             deps,
-            cksum: String::new(),
-            yanked: false,
             features: toml.features.clone(),
-            features2: HashMap::new(),
-            rust_version: None,
+            links: package.links.clone(),
+            ..SparseIndexEntry::unpublished(&package.name, version)
         })
     }
 }
@@ -310,6 +294,7 @@ mod tests {
                 named("b", "2", CRATES_IO_LOCK_SOURCE),
                 named("c", "", "path+<T>/c"),
                 named("d", "", "git+https://x.y/d?branch=e%2Ff"),
+                // Those of a platform come last.
                 named("g", "3", CRATES_IO_LOCK_SOURCE),
             ]
         );

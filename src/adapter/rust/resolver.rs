@@ -13,6 +13,7 @@ use super::lockfile::{CargoLock, CargoLockPackage};
 use super::manifest::{CargoToml, TomlDependency};
 use super::registry_config::{EffectiveSource, RegistryConfig, CRATES_IO_LOCK_SOURCE};
 use super::resolve_graph::{entries, Graph};
+use super::rust_version::Release;
 use super::sparse_index::{SparseIndexClient, SparseIndexEntry};
 use super::vendor_source::VendorDir;
 use anyhow::{bail, Context, Result};
@@ -68,15 +69,15 @@ impl IndexSource {
     }
 }
 
-/// The Rust version new lock entries should support (`resolver.incompatible-rust-versions`
-/// = `fallback`, explicit or from resolver "3"); `None` with `allow` or
+/// The Rust versions new lock entries should suit (`resolver.incompatible-rust-versions`
+/// = `fallback`, explicit or from resolver "3"); none with `allow` or
 /// `--ignore-rust-version`.
-fn rust_limit_for(manifest_path: &Path, dir: &Path) -> Result<Option<(u64, u64, u64)>> {
+fn rust_versions_for(manifest_path: &Path, dir: &Path) -> Result<Vec<Release>> {
     if super::rust_version::is_ignored() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let Ok(toml) = CargoToml::from_file(manifest_path) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     // Cargo reads its configuration from where it was started (`-C` already moved there),
     // not from the manifest's directory.
@@ -92,7 +93,7 @@ fn rust_limit_for(manifest_path: &Path, dir: &Path) -> Result<Option<(u64, u64, 
     let edition = toml.package.as_ref().and_then(|p| p.edition.clone());
     let versions = workspace_rust_versions(dir, &toml);
     let refs: Vec<&str> = versions.iter().map(String::as_str).collect();
-    super::rust_version::resolver_limit(
+    super::rust_version::resolver_versions(
         configured.as_deref(),
         resolver.as_deref(),
         edition.as_deref(),
@@ -194,16 +195,9 @@ pub struct NativeResolver {
     pub(crate) local_packages: Mutex<Option<LocalPackages>>,
     /// `--features dep/feat` of a build: the features of the members' dependencies.
     extra_features: Vec<String>,
-    /// `resolver.incompatible-rust-versions = "fallback"`: the Rust version new picks
-    /// should support. `None`: any version (`allow`).
-    pub(crate) rust_limit: Mutex<Option<(u64, u64, u64)>>,
-    /// Packages (by name) whose pick the limit changed in the last resolution.
-    pub(crate) rust_affected: Mutex<Vec<String>>,
-    /// Packages the limit does not apply to in this attempt.
-    pub(crate) rust_relaxed: Mutex<HashSet<String>>,
-    /// The limit applies to no package in this attempt (it is still evaluated, to record
-    /// the packages it would change).
-    pub(crate) rust_relax_all: Mutex<bool>,
+    /// `resolver.incompatible-rust-versions = "fallback"`: the Rust versions new picks
+    /// should suit, lowest first. Empty: any version (`allow`).
+    pub(crate) rust_versions: Mutex<Vec<Release>>,
 }
 
 impl NativeResolver {
@@ -225,10 +219,7 @@ impl NativeResolver {
             git_pins: Mutex::new(HashMap::new()),
             local_packages: Mutex::new(None),
             extra_features: Vec::new(),
-            rust_limit: Mutex::new(None),
-            rust_affected: Mutex::new(Vec::new()),
-            rust_relaxed: Mutex::new(HashSet::new()),
-            rust_relax_all: Mutex::new(false),
+            rust_versions: Mutex::new(Vec::new()),
         })
     }
 
@@ -244,10 +235,7 @@ impl NativeResolver {
             git_pins: Mutex::new(HashMap::new()),
             local_packages: Mutex::new(None),
             extra_features: Vec::new(),
-            rust_limit: Mutex::new(None),
-            rust_affected: Mutex::new(Vec::new()),
-            rust_relaxed: Mutex::new(HashSet::new()),
-            rust_relax_all: Mutex::new(false),
+            rust_versions: Mutex::new(Vec::new()),
         }
     }
 
@@ -378,6 +366,8 @@ impl NativeResolver {
     pub fn resolve_manifest(&self, manifest_path: &Path, offline: bool) -> Result<CargoLock> {
         fs::read_to_string(manifest_path)
             .with_context(|| format!("Failed to read manifest at {:?}", manifest_path))?;
+        // Every member asks for the manifest of the workspace.
+        let _scope = super::manifest_snapshot::scope();
         let manifest_dir = manifest_path.parent().unwrap_or(Path::new("."));
 
         let mut path_deps = Vec::new();
@@ -394,15 +384,16 @@ impl NativeResolver {
             .map(|t| super::patch_resolve::PatchSet::from_manifest(&t, manifest_dir, &config))
             .transpose()?
             .unwrap_or_default();
-        *self.rust_limit.lock().unwrap() = rust_limit_for(manifest_path, manifest_dir)?;
+        *self.rust_versions.lock().unwrap() = rust_versions_for(manifest_path, manifest_dir)?;
         let git_pins = self.git_pins.lock().unwrap().clone();
         let local = LocalPackages::new(self.cache_dir.as_deref(), config, git_pins);
 
         if let Ok(toml) = CargoToml::from_file(manifest_path) {
             // The members. A path package outside of the workspace is resolved like one from a
             // registry, with the features that somebody asks for.
-            let mut manifests: Vec<(PathBuf, CargoToml)> =
-                vec![(manifest_dir.to_path_buf(), toml.clone())];
+            // They come in the order of Cargo: those listed, each with the members that it
+            // depends on after it, and the root package last.
+            let mut left: Vec<(PathBuf, CargoToml)> = Vec::new();
             // A member that cannot be read fails the resolve: dropping it would write a
             // Cargo.lock without its dependencies.
             if toml.workspace.is_some() {
@@ -416,36 +407,27 @@ impl NativeResolver {
                         .and_then(|p| p.version.clone())
                         .unwrap_or_else(|| "0.0.0".to_string());
                     path_deps.push((m_name, ver));
-                    if m_dir != manifest_dir {
-                        manifests.push((m_dir, m_toml));
-                    }
+                    left.push((m_dir, m_toml));
                 }
             }
-            let mut seen_path_dirs: HashSet<PathBuf> = HashSet::new();
-            let mut i = 0;
-            while i < manifests.len() {
-                let (m_dir, m_toml) = manifests[i].clone();
-                i += 1;
+            left.push((manifest_dir.to_path_buf(), toml.clone()));
+            left.reverse();
+            let mut seen: HashSet<PathBuf> = HashSet::new();
+            while let Some((m_dir, m_toml)) = left.pop() {
+                let canon = m_dir.canonicalize().unwrap_or_else(|_| m_dir.clone());
+                if !seen.insert(canon) {
+                    continue;
+                }
+                let mut depends_on = Vec::new();
                 let mut m_dep_list: DepSpecs = Vec::new();
                 // The keys of this member's dependencies, and where they are in `remote_deps`.
                 let mut asked: Vec<(&str, usize)> = Vec::new();
                 // Like `cargo generate-lockfile`: a member's regular, build and dev
                 // dependencies, for every target, all enter the lockfile, the optional ones
                 // too: it is resolved with every feature on.
-                let mut dep_tables: Vec<&HashMap<String, TomlDependency>> = vec![
-                    &m_toml.dependencies,
-                    &m_toml.build_dependencies,
-                    &m_toml.dev_dependencies,
-                ];
-                for spec in m_toml.target.values() {
-                    dep_tables.extend([
-                        &spec.dependencies,
-                        &spec.build_dependencies,
-                        &spec.dev_dependencies,
-                    ]);
-                }
-                for (dep_name, dep_val) in dep_tables.into_iter().flatten() {
-                    let d = local_packages::detailed(dep_val);
+                for declared in super::manifest_order::dependencies(&m_toml) {
+                    let dep_name = declared.name;
+                    let d = local_packages::detailed(declared.dep);
                     let mut name = d.package_name.as_ref().unwrap_or(dep_name).clone();
                     if let Some(path) = &d.path {
                         let dep_dir = m_dir.join(path);
@@ -471,11 +453,9 @@ impl NativeResolver {
                             m_dep_list.push(DepSpec::Path(own.clone()));
                             if !path_deps.contains(&own) {
                                 path_deps.push(own);
-                                let canon =
-                                    dep_dir.canonicalize().unwrap_or_else(|_| dep_dir.clone());
-                                if seen_path_dirs.insert(canon) {
-                                    manifests.push((dep_dir, dt));
-                                }
+                            }
+                            if is_member {
+                                depends_on.push((dep_dir, dt));
                             }
                             continue;
                         }
@@ -511,6 +491,7 @@ impl NativeResolver {
                     let ver = p.version.clone().unwrap_or_else(|| "0.0.0".to_string());
                     member_deps.insert(format!("{} {}", p.name, ver), m_dep_list);
                 }
+                left.extend(depends_on.into_iter().rev());
             }
         } else {
             bail!("Failed to parse manifest at {:?}", manifest_path);

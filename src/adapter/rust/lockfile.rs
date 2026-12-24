@@ -279,6 +279,33 @@ impl CargoLock {
                 }
                 local.push((dir, member, true));
             }
+            for patch in toml.patch.values().flat_map(|table| table.values()) {
+                let super::manifest::TomlDependency::Detailed(patch) = patch else {
+                    continue;
+                };
+                let Some(path) = &patch.path else {
+                    continue;
+                };
+                let dir = super::planner_paths::normalize_lexically(&root_dir.join(path));
+                let Ok(package) = super::manifest::CargoToml::from_file(&dir.join("Cargo.toml"))
+                else {
+                    continue;
+                };
+                let name = package.package.as_ref().map(|p| p.name.as_str());
+                let is_it = |p: &&CargoLockPackage| p.source.is_none() && Some(&*p.name) == name;
+                if self.packages.iter().any(|p| is_it(&p)) {
+                    if !self.manifest_dependencies_locked(&package, &patched, false) {
+                        return Ok(false);
+                    }
+                    local.push((dir, package, false));
+                } else if let Some(unused) = self.unused_patches.iter().find(is_it) {
+                    // In another version it may be the one somebody asks for.
+                    let version = package.package.as_ref().and_then(|p| p.version.as_ref());
+                    if version.is_some_and(|version| *version != unused.version) {
+                        return Ok(false);
+                    }
+                }
+            }
             return Ok(self.path_packages_locked(root_dir, &toml, &patched, local));
         }
         let manifest_content = fs::read_to_string(manifest_path)?;
@@ -291,6 +318,23 @@ impl CargoLock {
         }
 
         Ok(true)
+    }
+
+    /// As Cargo, on every command: somebody who patches a crate means to use the patch.
+    pub(super) fn warn_of_unused_patches(&self) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            for patch in &self.unused_patches {
+                let source = patch.source.as_deref().map(|s| format!(" ({s})"));
+                let (name, version) = (&patch.name, &patch.version);
+                eprintln!(
+                    "warning: patch `{name} v{version}{}` was not used in the crate graph\n\
+                     help: check that its version is one that the dependencies ask for; if \
+                     Cargo.lock has another version, `mitts update {name}` takes the patch",
+                    source.unwrap_or_default()
+                );
+            }
+        });
     }
 
     /// Whether the locked packages come from the patches of the root manifest: one is new, or

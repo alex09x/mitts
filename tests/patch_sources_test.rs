@@ -55,6 +55,7 @@ fn mitts(args: &[&str], dir: &Path, cache: &Path, cargo_home: &Path) -> (bool, S
         .env("CARGO_HOME", cargo_home)
         .env("MITTS_SPARSE_INDEX_URL", "http://127.0.0.1:9")
         .env("MITTS_CRATES_IO_URL", "http://127.0.0.1:9")
+        .env("MITTS_NET_RETRY", "0")
         .env_remove("MITTS_CACHE_DIR")
         .output()
         .expect("run mitts");

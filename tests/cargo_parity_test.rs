@@ -2347,18 +2347,18 @@ fn resolver_backtracks_into_another_branch_when_the_first_guess_dead_ends() {
 fn resolver_backtracks_from_a_request_the_selected_patch_cannot_meet() {
     let env = Env::new();
     // ff is patched to 1.0.0; bb 1.1 needs ff ^1.1, which the patch cannot be. Cargo settles
-    // on bb 1.0, which takes the patched ff.
+    // on bb 1.0, which takes the patched ff: there are fewer versions of ff, so it comes first.
+    // With the same number of both it takes bb 1.1 and does not use the patch.
+    let needs = |vers, req| Published {
+        deps: vec![dep("ff", req)],
+        ..version("bb", vers)
+    };
     let registry = serve(vec![
         version("ff", "1.0.0"),
         version("ff", "1.1.0"),
-        Published {
-            deps: vec![dep("ff", "^1")],
-            ..version("bb", "1.0.0")
-        },
-        Published {
-            deps: vec![dep("ff", "^1.1")],
-            ..version("bb", "1.1.0")
-        },
+        needs("1.0.0", "^1"),
+        needs("1.1.0", "^1.1"),
+        needs("1.2.0", "^1.1"),
     ]);
     let app = env.app(
         &registry,

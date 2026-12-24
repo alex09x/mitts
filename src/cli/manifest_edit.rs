@@ -775,6 +775,7 @@ mod tests {
     fn entry(vers: &str, yanked: bool) -> SparseIndexEntry {
         SparseIndexEntry {
             rust_version: None,
+            links: None,
             name: "x".into(),
             vers: vers.into(),
             deps: Vec::new(),

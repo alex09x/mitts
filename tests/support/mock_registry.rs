@@ -164,12 +164,17 @@ pub fn serve(published: Vec<Published>) -> Registry {
     for p in &published {
         let (bytes, sum) = archive(p);
         routes.insert(format!("/dl/{}/{}/download", p.name, p.vers), bytes);
-        let rust_version = p
+        let mut more = p
             .rust_version
             .map(|v| format!(",\"rust_version\":\"{v}\""))
             .unwrap_or_default();
+        // crates.io takes this one from the manifest.
+        let mut extra = p.manifest_extra.lines();
+        if let Some(links) = extra.find_map(|line| line.strip_prefix("links = ")) {
+            more += &format!(",\"links\":{links}");
+        }
         lines.entry(p.name).or_default().push_str(&format!(
-            "{{\"name\":\"{}\",\"vers\":\"{}\",\"deps\":[{}],\"cksum\":\"{sum}\",\"features\":{},\"yanked\":{}{rust_version}}}\n",
+            "{{\"name\":\"{}\",\"vers\":\"{}\",\"deps\":[{}],\"cksum\":\"{sum}\",\"features\":{},\"yanked\":{}{more}}}\n",
             p.name,
             p.vers,
             p.deps.join(","),

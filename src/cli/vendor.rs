@@ -13,6 +13,7 @@
 //! stdout, as `cargo vendor` does.
 
 use crate::adapter::rust::fetcher::FetchOptions;
+use crate::adapter::rust::git_source::plain_source;
 use crate::adapter::rust::lockfile::{CargoLock, CargoLockPackage};
 use crate::adapter::rust::source_lookup::find_crate_source_dir_with_store;
 use crate::adapter::RustAdapter;
@@ -169,6 +170,7 @@ fn run(args: &VendorArgs) -> Result<()> {
     let mut written: BTreeSet<String> = BTreeSet::new();
     let mut git_sources: BTreeSet<String> = BTreeSet::new();
     let mut registry_sources: BTreeSet<String> = BTreeSet::new();
+    let mut has_crates_io = false;
     for ((name, version), (pkg, src)) in &packages {
         let dir_name = if args.versioned_dirs || counts[name] > 1 {
             format!("{name}-{version}")
@@ -178,8 +180,11 @@ fn run(args: &VendorArgs) -> Result<()> {
         let source = pkg.source.as_deref().unwrap_or_default();
         let git = source.starts_with("git+");
         if git {
-            git_sources.insert(source.split('#').next().unwrap_or(source).to_string());
-        } else if source != crate::adapter::rust::registry_config::CRATES_IO_LOCK_SOURCE {
+            let source = plain_source(source);
+            git_sources.insert(source.split('#').next().unwrap_or(&source).to_string());
+        } else if source == crate::adapter::rust::registry_config::CRATES_IO_LOCK_SOURCE {
+            has_crates_io = true;
+        } else {
             registry_sources.insert(source.to_string());
         }
         let target = dest.join(&dir_name);
@@ -221,7 +226,10 @@ fn run(args: &VendorArgs) -> Result<()> {
         .strip_prefix(&ws_dir)
         .map(Path::to_path_buf)
         .unwrap_or_else(|_| dest_rel.clone());
-    let mut config = String::from("[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n");
+    let mut config = String::new();
+    if has_crates_io {
+        config.push_str("[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n");
+    }
     for url in &git_sources {
         let (base, query) = url
             .trim_start_matches("git+")

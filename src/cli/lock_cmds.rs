@@ -248,9 +248,16 @@ fn without(lock: &CargoLock, specs: &[String], recursive: bool) -> Result<CargoL
             }
         }
     }
+    let is_dropped = |p: &CargoLockPackage| drop.contains(&(p.name.clone(), p.version.clone()));
+    // A repository has one commit in the lock, so all its packages move together.
+    let dropped = lock.packages.iter().filter(|p| is_dropped(p));
+    let sources = dropped.filter_map(|p| p.source.as_deref());
+    let moved: HashSet<&str> = sources.filter(|s| s.starts_with("git+")).collect();
     let mut kept = lock.clone();
-    kept.packages
-        .retain(|p| !drop.contains(&(p.name.clone(), p.version.clone())));
+    kept.packages.retain(|p| {
+        let source = p.source.as_deref();
+        !is_dropped(p) && !source.is_some_and(|source| moved.contains(source))
+    });
     Ok(kept)
 }
 
@@ -269,7 +276,7 @@ fn resolve_precise(
         (!offline && !args.quiet).then(|| super::git_status::start("Updating crates.io index"));
     let mut resolver = NativeResolver::for_cache_dir(args.cache_dir.as_deref())?;
     if let Some(keep) = keep {
-        resolver = resolver.prefer_locked(keep);
+        resolver = resolver.prefer_locked(keep).keep_git_revisions(keep);
     }
     let precise_target = match (precise, specs.first()) {
         (Some(version), Some(spec)) => {

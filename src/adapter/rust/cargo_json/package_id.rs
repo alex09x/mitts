@@ -38,12 +38,29 @@ pub fn of(internal_id: &str, name: &str, version: &str, manifest: &Path) -> Stri
         let dir = manifest.parent().unwrap_or(Path::new("."));
         path_source_url(&dir.canonicalize().unwrap_or(dir.to_path_buf()))
     });
+    // The commit of a git source is what the lock pins and no part of the id.
+    let source = source.split('#').next().unwrap_or(&source);
     // The name is left out when the URL's last path segment already is the name
     // (`path+file:///w/app#0.3.0`).
-    let url_path = source.split(['?', '#']).next().unwrap_or(&source);
+    let url_path = source.split('?').next().unwrap_or(source);
     if url_path.trim_end_matches('/').rsplit('/').next() == Some(name) {
         format!("{source}#{version}")
     } else {
         format!("{source}#{name}@{version}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_commit_of_a_git_package_is_no_part_of_its_id() {
+        let git = "git+https://example.com/x?branch=a%2Fb";
+        for (name, end) in [("y", "y@0.2.0"), ("x", "0.2.0")] {
+            let internal = format!("{name}@0.2.0 ({git}#abc123)");
+            let id = of(&internal, name, "0.2.0", Path::new("Cargo.toml"));
+            assert_eq!(id, format!("{git}#{end}"));
+        }
     }
 }

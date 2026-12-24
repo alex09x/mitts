@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use super::manifest::CargoToml;
-use super::manifest_models::TomlDependency;
 use super::sparse_index::{SparseIndexDep, SparseIndexEntry};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -124,43 +123,26 @@ impl VendorDir {
 
     fn entry_for(p: &VendoredPackage) -> Result<SparseIndexEntry> {
         let toml = CargoToml::from_file(&p.dir.join("Cargo.toml"))?;
-        let mut deps = Vec::new();
-        let mut push =
-            |table: &HashMap<String, TomlDependency>, kind: Option<&str>, target: Option<&str>| {
-                for (dname, dval) in table {
-                    let (req, optional, package, default_features, features) = match dval {
-                        TomlDependency::Simple(r) => (r.clone(), false, None, true, Vec::new()),
-                        TomlDependency::Detailed(d) => (
-                            d.version.clone().unwrap_or_else(|| "*".to_string()),
-                            d.optional.unwrap_or(false),
-                            d.package_name.clone(),
-                            d.default_features.unwrap_or(true),
-                            d.features.clone().unwrap_or_default(),
-                        ),
-                    };
-                    deps.push(SparseIndexDep {
-                        name: dname.clone(),
-                        req,
-                        features,
-                        optional,
-                        default_features,
-                        target: target.map(str::to_string),
-                        kind: kind.map(str::to_string),
-                        package,
-                        registry: None,
-                    });
-                }
-            };
-        push(&toml.dependencies, None, None);
-        push(&toml.build_dependencies, Some("build"), None);
-        push(&toml.dev_dependencies, Some("dev"), None);
-        for (target, spec) in &toml.target {
-            push(&spec.dependencies, None, Some(target));
-            push(&spec.build_dependencies, Some("build"), Some(target));
-            push(&spec.dev_dependencies, Some("dev"), Some(target));
-        }
+        let declared = super::manifest_order::dependencies(&toml).into_iter();
+        let deps = declared.map(|declared| {
+            let dep = super::local_packages::detailed(declared.dep);
+            SparseIndexDep {
+                name: declared.name.clone(),
+                req: dep.version.clone().unwrap_or_else(|| "*".to_string()),
+                features: dep.features.clone().unwrap_or_default(),
+                optional: dep.optional.unwrap_or(false),
+                default_features: dep.default_features.unwrap_or(true),
+                target: declared.target.cloned(),
+                kind: declared.kind.map(str::to_string),
+                package: dep.package_name.clone(),
+                registry: None,
+            }
+        });
+        let deps = deps.collect();
+        let package = toml.package.as_ref();
         Ok(SparseIndexEntry {
-            rust_version: toml.package.as_ref().and_then(|p| p.rust_version.clone()),
+            rust_version: package.and_then(|p| p.rust_version.clone()),
+            links: package.and_then(|p| p.links.clone()),
             name: p.name.clone(),
             vers: p.version.clone(),
             deps,

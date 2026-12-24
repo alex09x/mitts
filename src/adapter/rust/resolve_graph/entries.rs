@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn packages_are_sorted_by_version_and_source() {
-        let mut packages = vec![
+        let mut packages = [
             package("a", "1.10.0", Some(REGISTRY)),
             package("a", "1.9.0", Some(GIT)),
             package("a", "1.9.0", Some(REGISTRY)),

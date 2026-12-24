@@ -13,6 +13,7 @@
 //! for a path dependency, which has `path` instead), `registry` the index of an alternative
 //! registry, `name` the package and `rename` the manifest key when they differ.
 
+use crate::adapter::rust::git_source::GitSource;
 use crate::adapter::rust::manifest::{CargoToml, TomlDependency};
 use crate::adapter::rust::registry_config::RegistryConfig;
 use serde_json::{json, Value};
@@ -150,16 +151,7 @@ fn record(
     let registry = detail.and_then(|d| d.registry.as_deref());
     let source = match detail {
         Some(d) if d.git.is_some() => {
-            let reference = match (&d.branch, &d.tag, &d.rev) {
-                (Some(b), _, _) => format!("?branch={b}"),
-                (_, Some(t), _) => format!("?tag={t}"),
-                (_, _, Some(r)) => format!("?rev={r}"),
-                _ => String::new(),
-            };
-            Some(format!(
-                "git+{}{reference}",
-                d.git.as_deref().unwrap_or_default()
-            ))
+            GitSource::of_dependency(d).map(|git| git.plain_lock_source())
         }
         _ if path.is_some() => None,
         _ => registries.lock_source_for_registry(registry).ok(),

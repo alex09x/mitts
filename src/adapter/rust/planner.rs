@@ -139,6 +139,8 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         )?,
     };
 
+    lockfile.warn_of_unused_patches();
+
     // Ensure all path dependencies and workspace packages exist in the lockfile
     let mut sorted_path_deps: Vec<_> = path_dependencies
         .iter()
@@ -154,6 +156,10 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         )
     });
     for (name, _path, dep_toml) in sorted_path_deps {
+        let is_it = |p: &super::lockfile::CargoLockPackage| p.name == *name && p.source.is_none();
+        if lockfile.unused_patches.iter().any(is_it) {
+            continue;
+        }
         let ver = dep_toml
             .package
             .as_ref()

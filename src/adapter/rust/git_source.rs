@@ -200,6 +200,12 @@ impl GitSource {
     }
 }
 
+/// A lock source as Cargo prints it in `cargo metadata`, with the name of a branch as it is.
+pub fn plain_source(source: &str) -> String {
+    let git = GitSource::parse_unpinned(source);
+    git.map_or(source.to_string(), |git| git.plain_lock_source())
+}
+
 /// The URL of a repository in the form in which Cargo compares two of them.
 pub fn repository_id(url: &str) -> String {
     let url = url.trim_end_matches('/');
@@ -551,7 +557,12 @@ mod tests {
             let plain = format!("git+https://example.com/x?branch={branch}#abc");
             assert_eq!(of(branch).plain_lock_source(), plain);
             assert_eq!(GitSource::parse_plain(&plain), Some(of(branch)));
+            assert_eq!(plain_source(&source), plain);
         }
+        assert_eq!(
+            plain_source("registry+https://x?a=b%2Fc"),
+            "registry+https://x?a=b%2Fc"
+        );
         let mut other = of("with/slash");
         other.url = "https://example.com/x.git/".into();
         assert!(other.is_same_source(&of("with/slash")) && !other.is_same_source(&of("other")));

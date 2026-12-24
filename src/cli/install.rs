@@ -13,6 +13,7 @@
 //! the install recorded in Cargo's `.crates.toml` / `.crates2.json`.
 
 use super::registry_api::download_crate;
+use crate::adapter::rust::git_source::{GitReference, GitSource};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde_json::{json, Value};
@@ -517,14 +518,18 @@ fn locate(args: &InstallArgs, spec: &str) -> Result<Source> {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .unwrap_or_default();
         let (dir, name, version) = package_of(&checkout, Some(wanted_name))?;
-        let query = match (&args.branch, &args.tag, &args.rev) {
-            (Some(b), _, _) => format!("?branch={b}"),
-            (_, Some(t), _) => format!("?tag={t}"),
-            (_, _, Some(r)) => format!("?rev={r}"),
-            _ => String::new(),
+        let git = GitSource {
+            url: url.to_string(),
+            reference: match (&args.branch, &args.tag, &args.rev) {
+                (Some(branch), _, _) => GitReference::Branch(branch.clone()),
+                (_, Some(tag), _) => GitReference::Tag(tag.clone()),
+                (_, _, Some(rev)) => GitReference::Rev(rev.clone()),
+                _ => GitReference::Default,
+            },
+            precise: head,
         };
         return Ok(Source {
-            source_id: format!("git+{url}{query}#{head}"),
+            source_id: git.lock_source(),
             dir,
             name,
             version,

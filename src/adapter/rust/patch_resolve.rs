@@ -100,3 +100,19 @@ fn patch_source_id(config: &RegistryConfig, key: &str) -> Result<String> {
     }
     bail!("[patch.{key}]: not `crates-io`, a registry from `[registries]` or an index URL")
 }
+
+/// The manifests of the path packages that the root manifest patches with. One that no
+/// requirement took is no part of the build, but another version of it may be.
+pub(super) fn path_patch_manifests(root_manifest: &Path) -> Vec<PathBuf> {
+    let Ok(toml) = CargoToml::from_file(root_manifest) else {
+        return Vec::new();
+    };
+    let root = root_manifest.parent().unwrap_or(Path::new("."));
+    let patches = toml.patch.values().flat_map(|table| table.values());
+    let paths = patches.filter_map(|patch| match patch {
+        TomlDependency::Detailed(patch) => patch.path.as_ref(),
+        TomlDependency::Simple(_) => None,
+    });
+    let dirs = paths.map(|path| super::planner_paths::normalize_lexically(&root.join(path)));
+    dirs.map(|dir| dir.join("Cargo.toml")).collect()
+}

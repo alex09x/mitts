@@ -62,9 +62,14 @@ pub fn run_native_dag_build(
     let dep_build_metadata =
         Arc::new(Mutex::new(HashMap::<String, HashMap<String, String>>::new()));
     let resolved_keys = Arc::new(Mutex::new(HashMap::<String, String>::new()));
-    let tracked_extra_files = Arc::new(Mutex::new(
-        std::collections::BTreeMap::<PathBuf, String>::new(),
-    ));
+    let root = super::compiler::find_workspace_root(&explanation.manifest_path);
+    let patches = super::patch_resolve::path_patch_manifests(&root.join("Cargo.toml"));
+    let patches = patches.into_iter().filter_map(|manifest| {
+        let digest = crate::core::hash::Sha256::digest_file(&manifest).ok()?;
+        Some((manifest, digest))
+    });
+    let tracked_extra_files: std::collections::BTreeMap<PathBuf, String> = patches.collect();
+    let tracked_extra_files = Arc::new(Mutex::new(tracked_extra_files));
     let mut initial_env_vars = std::collections::BTreeMap::new();
     for unit in &explanation.units {
         for var in &unit.env_vars {
