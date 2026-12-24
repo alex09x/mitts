@@ -74,7 +74,7 @@ pub fn verify_archive(
         .env_remove("CARGO_REGISTRY_TOKEN")
         .arg("build")
         .args(project_config_args(project, &temp))
-        .args(crate::adapter::rust::cargo_config_cli::child_args())
+        .args(super::child_args::child_args())
         .arg("--locked")
         .arg("--manifest-path")
         .arg(root.join("Cargo.toml"))

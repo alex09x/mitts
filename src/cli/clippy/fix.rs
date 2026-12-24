@@ -51,6 +51,7 @@ fn fix_args(args: &ClippyArgs) -> FixArgs {
         target_dir: args.target_dir.clone(),
         jobs: args.jobs,
         manifest_path: args.manifest_path.clone(),
+        no_cache: args.no_cache,
         cache_dir: args.cache_dir.clone(),
         locked: args.locked,
         offline: args.offline,

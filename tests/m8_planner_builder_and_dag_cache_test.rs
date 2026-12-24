@@ -107,6 +107,7 @@ edition = "2021"
         tracked_extra_files: None,
         tracked_env_vars: None,
         script_results: None,
+        natives: None,
     };
     assert!(!try_restore_from_cache(&unit, "key1", &ctx_no_cache, true).unwrap());
 

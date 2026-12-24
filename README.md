@@ -375,7 +375,7 @@ input, it does not reuse the result.
 | Dependencies | the action keys of all dependency units |
 | Environment | Relevant `CARGO_*` and `RUST_*` settings, and variables read through `env!` / `option_env!`, with `<unset>` recorded explicitly |
 | Cargo configuration | the `.cargo/config(.toml)` files Cargo would read |
-| Build scripts | their directives, `OUT_DIR`, and the content of `rerun-if-changed` paths and values of `rerun-if-env-changed` variables |
+| Build scripts | their directives, `OUT_DIR`, the content of `rerun-if-changed` paths and of the static libraries they name, and values of `rerun-if-env-changed` variables |
 
 Configured `rustc-wrapper` and `rustc-workspace-wrapper` programs are invoked for
 compilation. Because an arbitrary wrapper can depend on untracked inputs, Mitts
@@ -555,8 +555,8 @@ Architecture decisions: [docs/decisions](https://github.com/alex09x/mitts/blob/m
 
 To cite Mitts, use the archived release. The concept DOI
 [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) always resolves to the
-latest version; the version DOI of 0.6.6 is
-[10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282). GitHub's
+latest version; the version DOI of 0.6.9 is
+[10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614). GitHub's
 "Cite this repository" reads [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
@@ -565,9 +565,9 @@ latest version; the version DOI of 0.6.6 is
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.6},
-  doi       = {10.5281/zenodo.25527282},
-  url       = {https://doi.org/10.5281/zenodo.25527282}
+  version   = {0.6.9},
+  doi       = {10.5281/zenodo.25578614},
+  url       = {https://doi.org/10.5281/zenodo.25578614}
 }
 ```
 

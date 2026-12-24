@@ -367,7 +367,7 @@ entrada, ele não reutiliza o resultado.
 | Dependências | as chaves de ação de todas as unidades de dependência |
 | Ambiente | Configurações relevantes de `CARGO_*` e `RUST_*`, e variáveis lidas via `env!` / `option_env!`, com `<unset>` gravado explicitamente |
 | Configuração do Cargo | os arquivos `.cargo/config(.toml)` que o Cargo leria |
-| Scripts de build | suas diretivas, `OUT_DIR`, e o conteúdo dos caminhos de `rerun-if-changed` e valores das variáveis de `rerun-if-env-changed` |
+| Scripts de build | suas diretivas, `OUT_DIR`, o conteúdo dos caminhos de `rerun-if-changed` e das bibliotecas estáticas que eles indicam, e valores das variáveis de `rerun-if-env-changed` |
 
 Programas configurados como `rustc-wrapper` e `rustc-workspace-wrapper` são invocados para
 compilação. Como um wrapper arbitrário pode depender de entradas não rastreadas, o Mitts
@@ -549,7 +549,7 @@ Decisões de arquitetura: [docs/decisions](https://github.com/alex09x/mitts/blob
 
 ## Como citar
 
-Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) sempre aponta para a versão mais recente; o DOI da versão 0.6.6 é [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282). A opção «Cite this repository» do GitHub lê o [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) sempre aponta para a versão mais recente; o DOI da versão 0.6.9 é [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614). A opção «Cite this repository» do GitHub lê o [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
 @software{panasenko_2026_25527282,
@@ -557,9 +557,9 @@ Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.2
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.6},
-  doi       = {10.5281/zenodo.25527282},
-  url       = {https://doi.org/10.5281/zenodo.25527282}
+  version   = {0.6.9},
+  doi       = {10.5281/zenodo.25578614},
+  url       = {https://doi.org/10.5281/zenodo.25578614}
 }
 ```
 

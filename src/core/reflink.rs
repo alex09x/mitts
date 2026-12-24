@@ -15,6 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+mod tree;
+pub(crate) use tree::make_link;
+pub use tree::{copy_link, reflink_or_copy_dir_recursive};
 #[cfg(windows)]
 mod windows;
 
@@ -232,37 +235,6 @@ fn copy_bytes(src: &Path, dst: &Path) -> std::io::Result<u64> {
     }
     writer.flush()?;
     Ok(total)
-}
-
-/// Recursively copies or reflinks an entire directory tree from `src` to `dst`.
-pub fn reflink_or_copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
-    if !src.exists() {
-        return Ok(());
-    }
-    fs::create_dir_all(dst)
-        .with_context(|| format!("Failed to create destination dir: {:?}", dst))?;
-    for entry in fs::read_dir(src).with_context(|| format!("Failed to read dir: {:?}", src))? {
-        let entry = entry?;
-        let entry_path = entry.path();
-        let target_path = dst.join(entry.file_name());
-        let file_type = entry.file_type()?;
-        if file_type.is_dir() {
-            reflink_or_copy_dir_recursive(&entry_path, &target_path)?;
-        } else if file_type.is_file() {
-            #[cfg(unix)]
-            let executable = {
-                use std::os::unix::fs::PermissionsExt;
-                entry
-                    .metadata()
-                    .map(|m| m.permissions().mode() & 0o111 != 0)
-                    .unwrap_or(false)
-            };
-            #[cfg(not(unix))]
-            let executable = false;
-            reflink_or_copy(&entry_path, &target_path, executable)?;
-        }
-    }
-    Ok(())
 }
 
 /// Canonicalizes a candidate path for directory containment checks without dereferencing

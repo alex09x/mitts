@@ -368,7 +368,7 @@ Eingabe nicht erfassen, wird das Ergebnis nicht wiederverwendet.
 | Abhängigkeiten | Die Aktionsschlüssel aller Abhängigkeitseinheiten |
 | Umgebung | Relevante `CARGO_*`- und `RUST_*`-Einstellungen sowie über `env!` / `option_env!` gelesene Variablen, mit `<unset>` explizit erfasst |
 | Cargo-Konfiguration | Die `.cargo/config(.toml)`-Dateien, die Cargo einlesen würde |
-| Build-Skripte | Deren Direktiven, `OUT_DIR` und der Inhalt von `rerun-if-changed`-Pfaden sowie Werte von `rerun-if-env-changed`-Variablen |
+| Build-Skripte | Deren Direktiven, `OUT_DIR`, der Inhalt von `rerun-if-changed`-Pfaden und der von ihnen genannten statischen Bibliotheken sowie Werte von `rerun-if-env-changed`-Variablen |
 
 Konfigurierte `rustc-wrapper`- und `rustc-workspace-wrapper`-Programme werden für
 die Kompilierung aufgerufen. Da ein beliebiger Wrapper von nicht erfassten Eingaben abhängen kann, deaktiviert
@@ -550,7 +550,7 @@ Architektur-Entscheidungen: [docs/decisions](https://github.com/alex09x/mitts/bl
 
 ## Zitierung
 
-Zum Zitieren von Mitts verwenden Sie die archivierte Version. Der Konzept-DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) verweist immer auf die neueste Version; der Versions-DOI von 0.6.6 ist [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282). Die GitHub-Funktion „Cite this repository“ liest [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Zum Zitieren von Mitts verwenden Sie die archivierte Version. Der Konzept-DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) verweist immer auf die neueste Version; der Versions-DOI von 0.6.9 ist [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614). Die GitHub-Funktion „Cite this repository“ liest [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
 @software{panasenko_2026_25527282,
@@ -558,9 +558,9 @@ Zum Zitieren von Mitts verwenden Sie die archivierte Version. Der Konzept-DOI [1
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.6},
-  doi       = {10.5281/zenodo.25527282},
-  url       = {https://doi.org/10.5281/zenodo.25527282}
+  version   = {0.6.9},
+  doi       = {10.5281/zenodo.25578614},
+  url       = {https://doi.org/10.5281/zenodo.25578614}
 }
 ```
 

@@ -703,6 +703,7 @@ pub mod build_summary;
 pub mod cache_dir_arg;
 pub mod cargo_shim;
 pub mod check;
+pub mod child_args;
 pub mod clippy;
 pub mod cmake;
 pub mod color;

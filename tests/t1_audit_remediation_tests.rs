@@ -379,6 +379,7 @@ fn test_b5_tainted_key_uses_random_nonce_and_blocks_cache_restore_and_long_ac_pu
         tracked_extra_files: None,
         tracked_env_vars: None,
         script_results: None,
+        natives: None,
     };
 
     assert!(!try_restore_from_cache_with_directives(&unit, &k1, &ctx, false, None).unwrap());

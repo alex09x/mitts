@@ -95,6 +95,30 @@ pub fn digest_path(path: &Path) -> Result<String> {
     }
 }
 
+/// How [`metadata`] begins, to tell it from a digest.
+pub const METADATA: &str = "metadata:";
+
+/// Size, times and identity of a file. The no-change check compares these for files that are too
+/// large to be read each time (`tracked_extra_files`): they differ after every write, and when
+/// they do, the build looks at the contents.
+pub fn metadata(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let (dev, ino) = crate::core::file_id::of(path)?.key();
+    let modified = meta.modified().ok()?;
+    let modified = modified.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+    let size = meta.len();
+    // A program can set the time of the last write, but not the one of the last change.
+    #[cfg(unix)]
+    let changed = {
+        use std::os::unix::fs::MetadataExt;
+        format!("{}.{}", meta.ctime(), meta.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let changed = "";
+    let modified = modified.as_nanos();
+    Some(format!("{METADATA}{size}:{modified}:{changed}:{dev}:{ino}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +138,20 @@ mod tests {
             assert!(!Stamp::of(&file).is_some_and(|stamp| stamp.is_settled()));
             assert_eq!(digest_file(&file).unwrap(), Sha256::digest(text.as_bytes()));
         }
+    }
+
+    #[test]
+    fn the_metadata_of_a_file_differs_after_a_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("libfoo.a");
+        fs::write(&file, "one").unwrap();
+        let before = metadata(&file).unwrap();
+        assert!(before.starts_with(METADATA));
+        assert_eq!(metadata(&file).unwrap(), before);
+        fs::write(&file, "three").unwrap();
+        assert_ne!(metadata(&file).unwrap(), before);
+        fs::remove_file(&file).unwrap();
+        assert_eq!(metadata(&file), None);
     }
 
     #[test]

@@ -66,6 +66,7 @@ fn main() -> ExitCode {
     }
     let cli = Cli::parse_from(args);
     mitts::cli::color::apply(mitts::cli::color::ColorWhen::resolve(cli.color));
+    mitts::cli::child_args::set_global(cli.color, &cli.unstable);
     mitts::core::verbosity::set(cli.command.verbose());
     // `--timings`, `--slow-units`, ...: options of the commands that compile.
     let flags = cli.command.build_flags().cloned().unwrap_or_default();

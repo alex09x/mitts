@@ -13,6 +13,7 @@ mod stores;
 use super::dag::CompilationDag;
 use super::dag_cache::ExecutionContext;
 use super::dag_scheduler::WaveWorkQueue;
+use super::native_inputs::{self, build::Natives};
 use super::types::{BuildProgressEvent, EffectivePlanExplanation, RustBuildOptions};
 use crate::core::action::{Action, ActionResult, BuildPlan};
 use crate::core::cache_namespace::Stores;
@@ -135,6 +136,18 @@ pub fn run_native_dag_build(
     ));
     let is_first_job = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let script_results = super::dag_unit_build_script::results::ScriptResults::default();
+    let natives = Natives::new(native_inputs::build::Settings {
+        units: &explanation.units,
+        target_dir: &target_dir,
+        rustflags: &deriver.target_rustflags,
+        explicit_target: super::key_flags::resolve_explicit_target(opt),
+        target_triple: deriver.target_triple.clone(),
+        host_triple: super::compiler_resolve::resolve_host_triple().to_string(),
+        is_check: matches!(
+            opt.mode,
+            super::types::BuildMode::Check | super::types::BuildMode::Clippy
+        ),
+    });
 
     let metadata_signaled = Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
 
@@ -221,7 +234,7 @@ pub fn run_native_dag_build(
             let tracked_extra_files = Arc::clone(&tracked_extra_files);
             let tracked_env_vars = Arc::clone(&tracked_env_vars);
             let build_deps_dir = build_deps_dir.clone();
-            let script_results = &script_results;
+            let (script_results, natives) = (&script_results, &natives);
 
             handles.push(s.spawn(move || -> Result<()> {
                 let _manifest_scope = manifest_snapshot.enter();
@@ -252,6 +265,7 @@ pub fn run_native_dag_build(
                     tracked_extra_files: Some(&tracked_extra_files),
                     tracked_env_vars: Some(&tracked_env_vars),
                     script_results: Some(script_results),
+                    natives: Some(natives),
                 };
 
                 super::dag_worker::run_worker_loop(shared, &ctx)

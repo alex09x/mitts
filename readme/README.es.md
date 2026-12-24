@@ -294,7 +294,7 @@ Un acierto de caché requiere que coincidan todas las entradas indicadas a conti
 | Dependencias | Las claves de acción de todas las unidades de dependencia |
 | Entorno | Parámetros relevantes de `CARGO_*` y `RUST_*`, y variables leídas mediante `env!` / `option_env!`, registrando explícitamente `<unset>` |
 | Configuración de Cargo | Los archivos `.cargo/config(.toml)` que leería Cargo |
-| Scripts de compilación | Sus directivas, `OUT_DIR`, el contenido de las rutas `rerun-if-changed` y los valores de las variables `rerun-if-env-changed` |
+| Scripts de compilación | Sus directivas, `OUT_DIR`, el contenido de las rutas `rerun-if-changed` y de las bibliotecas estáticas que nombran, y los valores de las variables `rerun-if-env-changed` |
 
 Los programas `rustc-wrapper` y `rustc-workspace-wrapper` configurados se invocan para la compilación. Dado que un wrapper arbitrario puede depender de entradas no rastreadas, Mitts deshabilita la reutilización de la caché de acciones y de la caché de scripts de compilación mientras cualquiera de los dos wrappers esté activo. Esto puede hacer que esas compilaciones sean más lentas.
 
@@ -442,7 +442,7 @@ Decisiones de arquitectura: [docs/decisions](https://github.com/alex09x/mitts/bl
 <a id="citation"></a>
 ## Cómo citar
 
-Para citar Mitts, usa la versión archivada. El DOI de concepto [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) siempre apunta a la última versión; el DOI de la versión 0.6.6 es [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282). La opción «Cite this repository» de GitHub lee [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Para citar Mitts, usa la versión archivada. El DOI de concepto [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) siempre apunta a la última versión; el DOI de la versión 0.6.9 es [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614). La opción «Cite this repository» de GitHub lee [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
 @software{panasenko_2026_25527282,
@@ -450,9 +450,9 @@ Para citar Mitts, usa la versión archivada. El DOI de concepto [10.5281/zenodo.
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.6},
-  doi       = {10.5281/zenodo.25527282},
-  url       = {https://doi.org/10.5281/zenodo.25527282}
+  version   = {0.6.9},
+  doi       = {10.5281/zenodo.25578614},
+  url       = {https://doi.org/10.5281/zenodo.25578614}
 }
 ```
 

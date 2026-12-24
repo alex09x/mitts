@@ -38,6 +38,15 @@ impl ColorWhen {
         })
         .unwrap_or(ColorWhen::Auto)
     }
+
+    /// The value as the command line has it.
+    pub fn name(self) -> &'static str {
+        match self {
+            ColorWhen::Auto => "auto",
+            ColorWhen::Always => "always",
+            ColorWhen::Never => "never",
+        }
+    }
 }
 
 /// Applies the choice to everything Mitts prints, including progress bars.

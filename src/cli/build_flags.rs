@@ -55,3 +55,21 @@ pub struct BuildFlags {
     #[arg(long)]
     pub future_incompat_report: bool,
 }
+
+impl BuildFlags {
+    /// The options that report on a build, for a Mitts process that does the building.
+    /// (`--ignore-rust-version` is among [`super::child_args::child_args`].)
+    pub fn report_args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        for (flag, value) in [
+            ("--timings", &self.timings),
+            ("--slow-units", &self.slow_units),
+        ] {
+            args.extend(value.as_ref().map(|value| format!("{flag}={value}")));
+        }
+        if self.future_incompat_report {
+            args.push("--future-incompat-report".to_string());
+        }
+        args
+    }
+}

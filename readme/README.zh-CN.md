@@ -286,7 +286,7 @@ Mitts 是一个语言无关的核心，上层覆盖语言适配器。核心对 C
 | 依赖项 | 所有依赖单元的动作键 |
 | 环境变量 | 相关的 `CARGO_*` 和 `RUST_*` 设置，以及通过 `env!` / `option_env!` 读取的变量，并显式记录 `<unset>` |
 | Cargo 配置 | Cargo 会读取的 `.cargo/config(.toml)` 文件 |
-| Build script | 它们的指令、`OUT_DIR`，以及 `rerun-if-changed` 路径的内容与 `rerun-if-env-changed` 变量的值 |
+| Build script | 它们的指令、`OUT_DIR`、`rerun-if-changed` 路径和所指定的静态库的内容，以及 `rerun-if-env-changed` 变量的值 |
 
 配置的 `rustc-wrapper` 和 `rustc-workspace-wrapper` 程序会被调用以进行编译。由于任意 wrapper 都可能依赖未经追踪的输入，因此只要任一 wrapper 处于激活状态，Mitts 就会禁用动作缓存与 build-script 缓存的复用。这可能会使这些构建变慢。
 
@@ -427,7 +427,7 @@ Mitts 使用与 Cargo 相同的默认输出路径。其共享工件存储保持�
 
 ## 引用
 
-引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.6.6 的版本 DOI 为 [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
+引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.6.9 的版本 DOI 为 [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
 
 ```bibtex
 @software{panasenko_2026_25527282,
@@ -435,9 +435,9 @@ Mitts 使用与 Cargo 相同的默认输出路径。其共享工件存储保持�
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.6},
-  doi       = {10.5281/zenodo.25527282},
-  url       = {https://doi.org/10.5281/zenodo.25527282}
+  version   = {0.6.9},
+  doi       = {10.5281/zenodo.25578614},
+  url       = {https://doi.org/10.5281/zenodo.25578614}
 }
 ```
 

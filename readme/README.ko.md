@@ -287,7 +287,7 @@ Mitts는 언어 중립적인 코어 위에 언어 어댑터가 얹힌 구조입�
 | 종속성 | 모든 종속성 유닛의 액션 키 |
 | 환경 변수 | 관련된 `CARGO_*` 및 `RUST_*` 설정, 그리고 `env!` / `option_env!`를 통해 읽은 변수 (`<unset>` 명시적 기록 포함) |
 | Cargo 설정 | Cargo가 읽는 `.cargo/config(.toml)` 파일들 |
-| 빌드 스크립트 | 지시문, `OUT_DIR`, 그리고 `rerun-if-changed` 경로의 콘텐츠 및 `rerun-if-env-changed` 변수 값 |
+| 빌드 스크립트 | 지시문, `OUT_DIR`, `rerun-if-changed` 경로와 스크립트가 지정한 정적 라이브러리의 콘텐츠, 그리고 `rerun-if-env-changed` 변수 값 |
 
 구성된 `rustc-wrapper` 및 `rustc-workspace-wrapper` 프로그램은 컴파일을 위해 호출됩니다. 임의의 래퍼가 추적되지 않는 입력에 의존할 수 있으므로, 두 래퍼 중 하나라도 활성화되어 있으면 Mitts는 액션 캐시 및 빌드 스크립트 캐시 재사용을 비활성화합니다. 이로 인해 빌드가 느려질 수 있습니다.
 
@@ -429,7 +429,7 @@ Mitts는 Cargo와 동일한 기본 출력 경로를 사용합니다. 공유 아�
 
 ## 인용
 
-Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.6.6 버전의 DOI는 [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
+Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개념 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)는 항상 최신 버전을 가리키며, 0.6.9 버전의 DOI는 [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614)입니다. GitHub의 “Cite this repository”는 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)를 읽습니다.
 
 ```bibtex
 @software{panasenko_2026_25527282,
@@ -437,9 +437,9 @@ Mitts를 인용하려면 보관된(archived) 릴리스를 사용하세요. 개�
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.6},
-  doi       = {10.5281/zenodo.25527282},
-  url       = {https://doi.org/10.5281/zenodo.25527282}
+  version   = {0.6.9},
+  doi       = {10.5281/zenodo.25578614},
+  url       = {https://doi.org/10.5281/zenodo.25578614}
 }
 ```
 

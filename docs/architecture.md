@@ -191,13 +191,28 @@ Build scripts are compiled and executed by Mitts and their results are cached.
   both execute their build script in separate staging directories (restoring from CAS
   on a cache hit; harmlessly executing on a cold cache) and serialize only when locking
   the resulting directive-aware compilation key.
+- **Files the script points at:** what the script prints does not change when somebody builds
+  a new `libssl.a` in the same place, so the same hash also takes the contents of static
+  libraries. The name can stand in `rustc-link-lib`, in `#[link]` or in the Rust flags, and the
+  directory in another of these places, so Mitts puts them together first. Every file that
+  could be meant counts, in every directory: which one is taken is up to rustc and the linker.
+  A program also counts files in link arguments, the libraries of all crates it is linked with,
+  shared ones too, and the files that a thin archive or a linker script leads to. Files in
+  `OUT_DIR` and in the package of a registry crate are left out unless they are links to
+  somewhere else, and `check` and `clippy` read none. A library that is gone counts as the last
+  build into this target directory saw it (`target/.mitts-native`). When one is replaced while
+  the build runs, or another comes that is found first, the build stores nothing from then on.
+  A script that only prints `rerun-if-changed` lines, as `sqlx migrate build-script` writes
+  one, is there to have the crate compiled again, so the contents of those paths count too.
 
 ## 7. No-op fast path
 
 After a successful build Mitts writes `target/mitts/build-<profile>.lock`. It
 records the toolchain, package selection, features and stat snapshots (path,
 size, mtime) of `Cargo.lock`, manifests, source files, source directories and
-outputs.
+outputs. For the files build scripts watch it has content hashes, and for
+libraries size, times and inode; a library that would be taken if it were there is noted as
+missing.
 
 On the next build, if every snapshot still matches, Mitts skips planning and
 keying entirely. Directory snapshots catch files that were added or removed.

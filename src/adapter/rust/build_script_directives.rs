@@ -110,6 +110,28 @@ impl BuildScriptDirectives {
             && self.rerun_if_env_changed.is_empty()
     }
 
+    /// Whether all the script did was to name files to watch: it said nothing to the compiler or to
+    /// other packages, and left nothing in `OUT_DIR`.
+    pub fn only_watches(&self) -> bool {
+        let said = [
+            &self.cfgs,
+            &self.flags,
+            &self.link_libs,
+            &self.link_searches,
+            &self.link_args,
+        ];
+        let is_empty = |dir: &PathBuf| {
+            let entries = std::fs::read_dir(dir);
+            entries.map_or(true, |mut entries| entries.next().is_none())
+        };
+        !self.rerun_if_changed_hashes.is_empty()
+            && said.iter().all(|list| list.is_empty())
+            && self.scoped_link_args.is_empty()
+            && self.envs.is_empty()
+            && self.metadata.is_empty()
+            && self.out_dir.as_ref().is_none_or(is_empty)
+    }
+
     /// The link arguments Cargo passes to a unit of `kind` named `target_name`: the plain
     /// ones, then the scoped ones whose scope covers it. A binary's unit test (`<bin>_bin_test`)
     /// is a binary target to Cargo; a library's unit test (`<pkg>_unit_test`) is not a test.

@@ -126,7 +126,7 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
             (Vec::new(), false)
         }
     };
-    record_extra_inputs_in_ctx(ctx, ws_root.as_deref(), &extra_inputs);
+    record_extra_inputs_in_ctx(ctx, ws_root.as_deref(), args.out_dir, &extra_inputs);
 
     // 2. Compute result_key; shared artifact names follow it, not the coarse action key
     let deterministic_rk =
@@ -338,6 +338,13 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
     } else {
         result_key.clone()
     };
+
+    if ctx
+        .natives
+        .is_some_and(|natives| natives.has_changed_during(unit))
+    {
+        can_publish_cache = false;
+    }
 
     // 7. Publish Action Cache entry
     if can_publish_cache && ctx.is_cache_enabled && !cached_outputs.is_empty() {

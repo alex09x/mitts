@@ -290,7 +290,7 @@ Mittsは言語ニュートラルなコアとその上に位置する言語アダ
 | 依存関係 | すべての依存ユニットのアクションキー |
 | 環境変数 | 関連する `CARGO_*` および `RUST_*` 設定、ならびに `env!` / `option_env!` を通じて読み取られた変数（`<unset>` も明示的に記録） |
 | Cargo設定 | Cargoが読み取る `.cargo/config(.toml)` ファイル群 |
-| ビルドスクリプト | その指示内容、`OUT_DIR`、ならびに `rerun-if-changed` パスの内容および `rerun-if-env-changed` 変数の値 |
+| ビルドスクリプト | その指示内容、`OUT_DIR`、`rerun-if-changed` パスと指定された静的ライブラリの内容、ならびに `rerun-if-env-changed` 変数の値 |
 
 設定された `rustc-wrapper` および `rustc-workspace-wrapper` プログラムはコンパイル時に呼び出されます。任意のラッパーは追跡されていない入力に依存する可能性があるため、いずれかのラッパーがアクティブな間、Mittsはアクションキャッシュおよびビルドスクリプトキャッシュの再利用を無効化します。これによりビルドが遅くなる場合があります。
 
@@ -432,7 +432,7 @@ MittsはCargoと同じデフォルトの出力パスを使用します。共有�
 
 ## 引用
 
-Mitts を引用するには、アーカイブされたリリースを使用してください。コンセプト DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) は常に最新バージョンを指し、バージョン 0.6.6 のバージョン DOI は [10.5281/zenodo.25527282](https://doi.org/10.5281/zenodo.25527282) です。GitHub の「Cite this repository」は [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff) を読み取ります。
+Mitts を引用するには、アーカイブされたリリースを使用してください。コンセプト DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) は常に最新バージョンを指し、バージョン 0.6.9 のバージョン DOI は [10.5281/zenodo.25578614](https://doi.org/10.5281/zenodo.25578614) です。GitHub の「Cite this repository」は [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff) を読み取ります。
 
 ```bibtex
 @software{panasenko_2026_25527282,
@@ -440,9 +440,9 @@ Mitts を引用するには、アーカイブされたリリースを使用し�
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.6},
-  doi       = {10.5281/zenodo.25527282},
-  url       = {https://doi.org/10.5281/zenodo.25527282}
+  version   = {0.6.9},
+  doi       = {10.5281/zenodo.25578614},
+  url       = {https://doi.org/10.5281/zenodo.25578614}
 }
 ```
 

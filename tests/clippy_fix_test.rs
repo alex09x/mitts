@@ -108,3 +108,50 @@ fn clippy_fix_applies_suggestions_in_the_library_and_the_tests() {
     let out = mitts(app, cache.path(), &["clippy", "--no-deps"]);
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+/// `--fix` works in processes of its own, and they were not told of these options (#421).
+#[test]
+fn the_other_options_mean_the_same_with_fix() {
+    let run = |fix: &[&str]| {
+        let temp = tempfile::tempdir().unwrap();
+        let (app, cache) = (temp.path().join("demo"), temp.path().join("cache"));
+        fs::create_dir_all(app.join("src")).unwrap();
+        let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+        fs::write(app.join("Cargo.toml"), manifest).unwrap();
+        fs::write(app.join("src/lib.rs"), "pub fn run() {}\n").unwrap();
+        let clippy = |options: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_mitts"))
+                .arg("clippy")
+                .args(options)
+                .current_dir(&app)
+                .env_remove("CARGO_TARGET_DIR")
+                .env("MITTS_CACHE_DIR", &cache)
+                .env("MITTS_SHARE_WORKSPACE_CRATES", "1")
+                .env("CARGO_TERM_COLOR", "always")
+                .output()
+                .unwrap()
+        };
+        let asked = ["--no-cache", "--verbose", "--timings", "--color", "never"];
+        let out = clippy(&[fix, &asked].concat());
+        assert!(out.status.success(), "{}", stderr(&out));
+        let text = stderr(&out);
+        let shows_command = text.contains("--crate-name demo");
+        let has_escapes = text.contains('\u{1b}');
+        let has_report = app.join("target/cargo-timings").is_dir();
+        fs::remove_dir_all(app.join("target")).unwrap();
+        let next = stderr(&clippy(&["--verbose"]));
+        let was_cached = next.contains("[mitts::stats] compiled=0");
+
+        let missing = clippy(&[fix, &["--package", "missing"]].concat());
+        assert!(stderr(&missing).contains("did not match any packages"));
+        fs::write(app.join("src/lib.rs"), "pub fn run( {}\n").unwrap();
+        let broken = clippy(fix);
+        (
+            (shows_command, has_report, has_escapes, was_cached),
+            [missing.status.code(), broken.status.code()],
+        )
+    };
+    let without = run(&[]);
+    assert_eq!(without.0, (true, true, false, false));
+    assert_eq!(run(&["--fix", "--allow-no-vcs"]), without);
+}
