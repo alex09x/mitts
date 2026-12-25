@@ -337,6 +337,22 @@ fn asks_for_native_files(directives: &BuildScriptDirectives) -> bool {
     !directives.scoped_link_args.is_empty() || lists.iter().any(|list| !list.is_empty())
 }
 
+/// Every path that the words of a script may stand for: library directories, the libraries in
+/// them, whatever system it is for, and what the arguments for the linker name.
+pub(crate) fn named_by_script(directives: &BuildScriptDirectives) -> Vec<PathBuf> {
+    let here = [Path::new("")];
+    let mut request = Request::default();
+    add_script(&mut request, directives, true, &here);
+    let mut named = request.dirs.clone();
+    for dir in &request.dirs {
+        let names = request.libraries.iter().flat_map(Library::file_names);
+        named.extend(names.map(|name| dir.join(name)));
+    }
+    let arguments = request.arguments.iter();
+    named.extend(arguments.flat_map(|argument| request.files_in(argument, &here)));
+    named
+}
+
 fn add_script(
     request: &mut Request,
     directives: &BuildScriptDirectives,

@@ -141,6 +141,10 @@ pub fn derive_unit_action_key_context(
     for (k, v) in crate::core::build_env::collect_unit_key_env_vars() {
         effective_flags.push(format!("ENV:{}={}", k, v));
     }
+    let run_vars = crate::core::build_env::RUN_VARS.iter();
+    let run_vars: Vec<String> = run_vars
+        .filter_map(|name| Some(format!("MACRO_ENV:{name}={}", std::env::var(name).ok()?)))
+        .collect();
 
     // Target triple and effective Cargo config rustflags
     let target_triple = resolve_effective_target_triple(opt, &explanation.toolchain);
@@ -330,6 +334,9 @@ pub fn derive_unit_action_key_context(
                     .to_string()
             });
             u_flags.push(format!("SPLIT_DEBUGINFO_DIR={root}"));
+        }
+        if super::key_flags::unit_has_impure_proc_macro(unit, None)? {
+            u_flags.extend_from_slice(&run_vars);
         }
         if super::user_env::reads(unit) {
             u_flags.push(super::user_env::KEY_FLAG.to_string());

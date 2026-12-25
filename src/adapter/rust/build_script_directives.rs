@@ -262,9 +262,8 @@ impl BuildScriptDirectives {
     ) -> bool {
         self.script_inputs.iter().all(|(key, expected)| {
             if let Some(var) = key.strip_prefix("env:") {
-                let val = super::cargo_config::config_env_lookup(env_dir, var)
-                    .unwrap_or_else(|| "__UNSET__".to_string());
-                return Sha256::digest(val.as_bytes()) == *expected;
+                let value = super::cargo_config::config_env_lookup(env_dir, var);
+                return crate::core::build_env::recorded(value.as_deref()) == *expected;
             }
             if package.has_unchanged(key) {
                 return true;

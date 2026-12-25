@@ -10,6 +10,50 @@
 
 use super::hash::Sha256;
 
+/// The variables about its package that every unit gets, with a value Mitts knows. Another
+/// `CARGO_PKG_*` in the environment is the user's.
+pub const PACKAGE_VARS: [&str; 14] = [
+    "CARGO_PKG_AUTHORS",
+    "CARGO_PKG_DESCRIPTION",
+    "CARGO_PKG_HOMEPAGE",
+    "CARGO_PKG_LICENSE",
+    "CARGO_PKG_LICENSE_FILE",
+    "CARGO_PKG_NAME",
+    "CARGO_PKG_README",
+    "CARGO_PKG_REPOSITORY",
+    "CARGO_PKG_RUST_VERSION",
+    "CARGO_PKG_VERSION",
+    "CARGO_PKG_VERSION_MAJOR",
+    "CARGO_PKG_VERSION_MINOR",
+    "CARGO_PKG_VERSION_PATCH",
+    "CARGO_PKG_VERSION_PRE",
+];
+
+/// Variables about how a program runs and what it shows. They are in no key, but for that of a
+/// crate whose procedural macro the project has declared to be impure: it may read them.
+pub const RUN_VARS: [&str; 13] = [
+    "RUST_BACKTRACE",
+    "RUST_LIB_BACKTRACE",
+    "RUST_LOG",
+    "RUST_LOG_STYLE",
+    "RUST_MIN_STACK",
+    "RUST_SPANTRACE",
+    "RUST_TEST_NOCAPTURE",
+    "RUST_TEST_SHUFFLE",
+    "RUST_TEST_SHUFFLE_SEED",
+    "RUST_TEST_THREADS",
+    "RUST_TEST_TIME_DOCTEST",
+    "RUST_TEST_TIME_INTEGRATION",
+    "RUST_TEST_TIME_UNIT",
+];
+
+/// The value of a variable in the record of a result: its digest, or that there was none.
+pub fn recorded(value: Option<&str>) -> String {
+    value.map_or("unset".to_string(), |value| {
+        Sha256::digest(value.as_bytes())
+    })
+}
+
 /// The target directory named by the environment, as Cargo reads it: `CARGO_TARGET_DIR`,
 /// else `CARGO_BUILD_TARGET_DIR`; an empty value counts as unset. A relative value is
 /// resolved against the current directory, as Cargo does.
@@ -40,16 +84,7 @@ pub fn collect_unit_key_env_vars() -> Vec<(String, String)> {
 /// come from: it changes nothing that rustc makes. With `RUST_BACKTRACE`, which CI often sets,
 /// or a registry's token in the keys, a cache was good only for the same settings (issue 434).
 fn has_no_effect(name: &str) -> bool {
-    let names = [
-        "CARGO_BUILD_JOBS",
-        "CARGO_LOG",
-        "RUST_BACKTRACE",
-        "RUST_LIB_BACKTRACE",
-        "RUST_LOG",
-        "RUST_LOG_STYLE",
-        "RUST_MIN_STACK",
-        "RUST_SPANTRACE",
-    ];
+    let names = ["CARGO_BUILD_JOBS", "CARGO_LOG"];
     let prefixes = [
         "CARGO_ALIAS_",
         "CARGO_CACHE_",
@@ -61,20 +96,22 @@ fn has_no_effect(name: &str) -> bool {
         "CARGO_REGISTRIES_",
         "CARGO_REGISTRY_",
         "CARGO_TERM_",
-        "RUST_TEST_",
     ];
-    names.contains(&name) || prefixes.iter().any(|prefix| name.starts_with(prefix))
+    names.contains(&name)
+        || RUN_VARS.contains(&name)
+        || prefixes.iter().any(|prefix| name.starts_with(prefix))
 }
 
 /// Whether the variable has an effect that the key of each unit names by itself. Incremental
-/// compilation is for members only (`INCREMENTAL=1`). Every unit gets the `CARGO_PKG_*` of its
+/// compilation is for members only (`INCREMENTAL=1`). Every unit gets the [`PACKAGE_VARS`] of its
 /// own package; those of the environment are of a program that `mitts run` or a test started,
-/// and which builds something in turn, as `xtask` does.
+/// and which builds something in turn, as `xtask` does. A crate that reads `CARGO_BIN_EXE_*` of
+/// the environment has it among its inputs, as rustc says.
 fn is_in_unit_keys_otherwise(name: &str) -> bool {
     let is_incremental = name == "CARGO_INCREMENTAL"
         || name == "CARGO_BUILD_INCREMENTAL"
         || (name.starts_with("CARGO_PROFILE_") && name.ends_with("_INCREMENTAL"));
-    is_incremental || name.starts_with("CARGO_PKG_") || name.starts_with("CARGO_BIN_EXE_")
+    is_incremental || PACKAGE_VARS.contains(&name) || name.starts_with("CARGO_BIN_EXE_")
 }
 
 /// The compiler-relevant pairs of `vars`, sorted by name.
@@ -170,8 +207,10 @@ mod tests {
             "CARGO_ENCODED_RUSTFLAGS",
             "CARGO_PROFILE_DEV_OPT_LEVEL",
             "CARGO_BUILD_TARGET",
+            "CARGO_PKG_CUSTOM",
             "CARGO_SOMETHING_NEW",
             "RUST_SOMETHING_NEW",
+            "RUST_TEST_DATABASE",
         ] {
             assert!(kept(name) && !is_in_unit_keys_otherwise(name), "{name}");
         }

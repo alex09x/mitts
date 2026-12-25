@@ -181,7 +181,7 @@ Build scripts are compiled and executed by Mitts and their results are cached.
   does not change.
 - The record says where the package was. When it is somewhere else, in Mitts' store and not in
   Cargo's registry for one, its directory is changed in everything the script printed. If a
-  generated file names the old place, the script runs again. So it does if a file or directory
+  generated file or a `cfg` names the old place, the script runs again. So it does if a file or directory
   that it named outside of `OUT_DIR` was there after the run and is gone now, such as a library
   that it had downloaded to the user's cache directory.
 - The script runs in its own staging directory with Cargo's standard
@@ -254,7 +254,9 @@ that change nothing rustc makes: `RUST_BACKTRACE`, `RUST_LOG`, `CARGO_TERM_*`, `
 `CARGO_HTTP_*`, the settings and tokens of registries and some more (`core/build_env.rs`).
 Incremental compilation is noted for members only. A registry crate that reads a variable with
 `env!` is compiled again when it changes: which crates do is found once and kept in the cache
-(`adapter::rust::user_env`).
+(`adapter::rust::user_env`). What a procedural macro reads while it runs is not known. A crate
+that depends on a macro declared in `impure-proc-macros` has `RUST_LOG`, `RUST_BACKTRACE` and
+the other variables of `RUN_VARS` in its key too.
 
 Mitts notices when somebody has edited a crate in `$CARGO_HOME/registry/src`. It looks at every
 file of the packages for that, unless the last build into the target directory succeeded with

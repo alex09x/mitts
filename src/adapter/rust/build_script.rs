@@ -222,6 +222,11 @@ pub(crate) fn execute_build_script_with_key(
         );
     }
 
+    // The key is that of the published package. What the script makes of an edited copy, which
+    // the plan did not notice, is for this build only.
+    let is_published = !super::inputs::is_immutable_package_dir(pkg_dir, unit.is_workspace)
+        || crate::core::cargo_registry_copy::confirm(pkg_dir);
+
     // 2. Cache miss: compile and execute build.rs
     let out_dir = staging_dir
         .join(profile_name)
@@ -342,7 +347,7 @@ pub(crate) fn execute_build_script_with_key(
     }
 
     // Publish to CAS metadata and output directory atomically in a single execution entry
-    if cache_enabled {
+    if cache_enabled && is_published {
         directives.places = Some(Places::after_run(&directives, pkg_dir, staging_dir));
         super::build_script_cas::save_build_script_cas(
             cas_artifacts_dir,

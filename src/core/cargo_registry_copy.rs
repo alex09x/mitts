@@ -42,6 +42,8 @@ enum State {
     Seen(bool),
     /// The target directory was built with it ([`Built`]).
     Built,
+    /// It was taken for untouched on that account, and is edited. The plan stays as it was made.
+    Edited,
 }
 
 static STATES: Mutex<Option<HashMap<PathBuf, State>>> = Mutex::new(None);
@@ -86,7 +88,10 @@ impl Built {
         let mut copies = before.clone();
         for (dir, state) in states.unwrap_or_default() {
             let is_used = used.contains(dir.as_path());
-            if let Some(copy) = copies.get_mut(&dir).filter(|_| state == State::Built) {
+            if state == State::Edited {
+                // From now on its own files are its key.
+                copies.remove(&dir);
+            } else if let Some(copy) = copies.get_mut(&dir).filter(|_| state == State::Built) {
                 copy.is_used |= is_used;
             } else if state == State::Seen(true) {
                 if let Some(stamps) = built::stamps(&dir) {
@@ -131,9 +136,14 @@ pub fn confirm(dir: &Path) -> bool {
             let is_untouched = check(dir);
             let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
             let states = states.get_or_insert_with(HashMap::new);
-            states.insert(dir.to_path_buf(), State::Seen(is_untouched));
+            let found = match is_untouched {
+                true => State::Seen(true),
+                false => State::Edited,
+            };
+            states.insert(dir.to_path_buf(), found);
             is_untouched
         }
+        Some(State::Edited) => false,
         Some(State::Seen(is_untouched)) => is_untouched,
         None => true,
     }

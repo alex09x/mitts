@@ -83,6 +83,10 @@ pub fn run_native_dag_build(
             }
             initial_env_vars.insert(var.clone(), std::env::var(var).ok());
         }
+        if super::key_flags::unit_has_impure_proc_macro(unit, None)? {
+            let names = crate::core::build_env::RUN_VARS.iter();
+            initial_env_vars.extend(names.map(|name| (name.to_string(), std::env::var(name).ok())));
+        }
     }
     let tracked_env_vars = Arc::new(Mutex::new(initial_env_vars));
 

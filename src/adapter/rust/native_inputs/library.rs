@@ -58,6 +58,16 @@ impl Library {
     }
 }
 
+impl Library {
+    /// The names it can have on any system.
+    pub(super) fn file_names(&self) -> Vec<String> {
+        let mut names = self.archives();
+        let shared = ["so", "dylib", "tbd"].iter().filter(|_| !self.is_verbatim);
+        names.extend(shared.map(|end| format!("lib{}.{end}", self.name)));
+        names
+    }
+}
+
 /// What the linker of a target does with a library that is there in both forms.
 pub(super) struct Linker {
     /// The extensions of shared libraries.

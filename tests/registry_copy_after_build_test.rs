@@ -167,3 +167,50 @@ fn value() {{ assert_eq!(helper::VALUE, {value:?}) }}
     expects("one");
     mitts(root, &["test", "--offline", "--target-dir", "new"], "");
 }
+
+/// The script of the edited crate runs for the first time with a feature. What it makes of the
+/// edited files is not what the published crate makes.
+#[test]
+fn what_the_script_of_an_edited_crate_makes_is_not_stored() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let unpack = || {
+        let copy = unpack(root);
+        fs::remove_file(copy.join(".cargo-ok")).unwrap();
+        let manifest = fs::read_to_string(copy.join("Cargo.toml")).unwrap();
+        write(
+            copy.join("Cargo.toml"),
+            &format!("{manifest}[features]\nextra = []\n"),
+        );
+        write(copy.join("src/data.txt"), "one");
+        write(
+            copy.join("src/lib.rs"),
+            "pub const VALUE: &str = env!(\"VALUE\");\n",
+        );
+        let script = "fn main() {\n\
+                          let text = std::fs::read_to_string(\"src/data.txt\").unwrap();\n\
+                          println!(\"cargo:rerun-if-changed=src/data.txt\");\n\
+                          println!(\"cargo:rustc-env=VALUE={text}\");\n\
+                      }\n";
+        write(copy.join("build.rs"), script);
+        std::thread::sleep(Duration::from_millis(30));
+        fs::write(copy.join(".cargo-ok"), "{\"v\":1}").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        copy
+    };
+    let copy = unpack();
+    let manifest = "[features]\nextra = [\"helper/extra\"]\n[dependencies]\nhelper = \"0.1.0\"\n";
+    let main = "fn main() { println!(\"{}\", helper::VALUE) }\n";
+    project(root, manifest, main);
+    assert_eq!(run(root, &[], ""), "one");
+
+    fs::write(copy.join("src/data.txt"), "two").unwrap();
+    let extra = ["--features", "extra", "--target-dir", "target"];
+    // The second time the files of the crate are its key.
+    for _ in 0..2 {
+        assert_eq!(run(root, &extra, ""), "two");
+    }
+    unpack();
+    let other = ["--features", "extra", "--target-dir", "other"];
+    assert_eq!(run(root, &other, ""), "one");
+}

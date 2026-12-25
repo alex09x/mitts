@@ -52,25 +52,42 @@ fn a_directory_can_only_be_changed_as_a_whole() {
 #[test]
 fn what_the_script_named_has_to_be_there() {
     let (_temp, [package, _, out, home]) = dirs();
-    let library = home.join("libfoo.a");
-    let never = home.join("never");
-    let search = format!("cargo:rustc-link-search=native={}", home.display());
-    let link = "cargo:rustc-link-lib=static=foo".to_string();
-    // Each names the library in its own way.
-    for lines in [
-        vec![search, link],
-        vec![format!("cargo:rustc-link-arg={}", library.display())],
-        vec![format!("cargo:rustc-env=FOO={}", library.display())],
-        vec![format!("cargo:root={}", library.display())],
+    let never = format!("never={}", home.join("never").display());
+    let home = home.join("my libs");
+    let search = format!("rustc-link-search=native={}", home.display());
+    let frameworks = format!("rustc-link-search=framework={}", home.display());
+    let link = |lib: &str| format!("rustc-link-lib={lib}");
+    let at = |start: &str, file: &str| format!("{start}{}", home.join(file).display());
+    // Each names the file in its own way.
+    for (file, lines) in [
+        ("libfoo.a", [&search, &link("static=foo")]),
+        ("libfoo.so", [&search, &link("foo")]),
+        ("libbar.dylib", [&search, &link("dylib=foo:bar")]),
+        ("odd.a", [&search, &link("static:+verbatim=odd.a")]),
+        ("Foo.framework", [&frameworks, &link("framework=Foo")]),
+        ("libfoo.a", [&search, &"rustc-link-arg=-lfoo".to_string()]),
+        ("libfoo.a", [&at("rustc-link-arg=", "libfoo.a"), &never]),
+        ("a,b.a", [&at("rustc-link-arg=", "a,b.a"), &never]),
+        (
+            "libfoo.a",
+            [&at("rustc-link-arg=-Wl,-force_load,", "libfoo.a"), &never],
+        ),
+        ("x.ld", [&at("rustc-link-arg=-T", "x.ld"), &never]),
+        ("bin", [&at("rustc-link-arg-bins=-B", "bin"), &never]),
+        ("libfoo.a", [&at("rustc-env=FOO=", "libfoo.a"), &never]),
+        ("libfoo.a", [&at("root=", "libfoo.a"), &never]),
     ] {
-        let lines: Vec<String> = [lines, vec![format!("cargo:never={}", never.display())]].concat();
+        fs::create_dir_all(&home).unwrap();
+        let library = home.join(file);
+        fs::write(&library, "").unwrap();
+        let lines = lines.map(|line| format!("cargo:{line}"));
         let mut directives = ran(&lines, &package, &out);
         assert!(directives.settle_in(&package), "{lines:?}");
         let found = directives.places.clone().unwrap().found;
-        assert!(found.contains(&library) && !found.contains(&never));
+        assert!(found.contains(&library), "{lines:?}");
+        assert!(!found.iter().any(|path| path.ends_with("never")));
         fs::remove_file(&library).unwrap();
         assert!(!directives.settle_in(&package), "{lines:?}");
-        fs::write(&library, "").unwrap();
     }
 }
 
@@ -129,6 +146,18 @@ fn a_search_directory_in_the_package_is_the_same_everywhere() {
         ran(&[line], dir, &out).compute_compile_hash()
     };
     assert_eq!(hash(&package), hash(&other));
+}
+
+/// The text of a `cfg` is a string of Rust: another path would have to be written as one.
+#[test]
+fn a_cfg_that_names_the_package_holds_the_record_there() {
+    let (_temp, [package, other, out, _]) = dirs();
+    for line in ["rustc-cfg=dir=", "rustc-check-cfg=cfg(dir, values("] {
+        let line = [format!("cargo:{line}{package:?}")];
+        let mut directives = ran(&line, &package, &out);
+        assert!(directives.settle_in(&package));
+        assert!(!directives.settle_in(&other), "{line:?}");
+    }
 }
 
 /// `include!("<package>/src/x.rs")` in a generated file.

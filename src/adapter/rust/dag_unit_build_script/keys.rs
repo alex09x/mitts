@@ -14,7 +14,7 @@ use crate::adapter::rust::build_script_purity::BuildScriptPurity;
 use crate::adapter::rust::dag_cache::ExecutionContext;
 use crate::adapter::rust::types::PlannedCompilationUnit;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub(crate) struct PreCompileKeyInfo {
     pub effective_action_key: String,
@@ -237,15 +237,14 @@ pub(super) fn register_watched_in_ctx(
     ctx: &ExecutionContext,
 ) {
     let pkg_dir = unit.manifest_path.parent().unwrap_or(Path::new("."));
+    let compiled_with = || directives.script_inputs.iter();
     if let Some(env_map) = ctx.tracked_env_vars {
-        let env_dir = crate::adapter::rust::cargo_config::env_config_dir(unit);
-        let mut guard = env_map.lock().unwrap();
-        for var in &directives.rerun_if_env_changed {
-            guard.insert(
-                var.clone(),
-                crate::adapter::rust::cargo_config::config_env_lookup(&env_dir, var),
-            );
-        }
+        // Without `[env]` of the configuration files, which are looked at by themselves.
+        let read = compiled_with().filter_map(|(input, _)| input.strip_prefix("env:"));
+        let watched = directives.rerun_if_env_changed.iter().map(String::as_str);
+        let names = watched.chain(read);
+        let state = names.map(|name| (name.to_string(), std::env::var(name).ok()));
+        env_map.lock().unwrap().extend(state);
     }
     if let Some(files_map) = ctx.tracked_extra_files {
         let mut guard = files_map.lock().unwrap();
@@ -258,6 +257,15 @@ pub(super) fn register_watched_in_ctx(
                 pkg_dir.join(file_rel)
             };
             guard.insert(fpath, expected_hash.clone());
+        }
+        // Those in the package are among the sources, or do not change.
+        let is_outside = |file: &str| {
+            let mut parts = Path::new(file).components();
+            Path::new(file).is_absolute() || parts.any(|part| part == Component::ParentDir)
+        };
+        let files = compiled_with().filter(|(input, _)| !input.starts_with("env:"));
+        for (file, digest) in files.filter(|(file, _)| is_outside(file)) {
+            guard.insert(pkg_dir.join(file), digest.clone());
         }
     }
 }

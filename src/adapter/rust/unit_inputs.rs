@@ -316,7 +316,7 @@ pub fn extract_unit_extra_inputs(
 ) -> Result<Vec<(String, String)>> {
     let pkg_dir = unit.manifest_path.parent().unwrap_or(Path::new("."));
     if super::inputs::is_immutable_package_dir(pkg_dir, unit.is_workspace) {
-        return super::user_env::inputs(unit, staging_dir);
+        return super::user_env::inputs(staging_dir, out_dir.is_some());
     }
     let mut extra_inputs = Vec::new();
     let root = ws_root.unwrap_or(pkg_dir);
@@ -364,7 +364,7 @@ pub fn extract_unit_extra_inputs(
             for (var, val_opt) in parsed.env_deps {
                 let hash = match (var.as_str(), out_dir_purity) {
                     ("OUT_DIR", Some(purity)) => Sha256::digest(purity.out_dir_hash.as_bytes()),
-                    _ => Sha256::digest(val_opt.as_deref().unwrap_or("__UNSET__").as_bytes()),
+                    _ => crate::core::build_env::recorded(val_opt.as_deref()),
                 };
                 extra_inputs.push((format!("env:{var}"), hash));
             }

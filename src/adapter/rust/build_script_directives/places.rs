@@ -27,7 +27,8 @@ use std::path::{Path, PathBuf};
 pub struct Places {
     /// Where the package was: as the script was told, and without links if that differs.
     package: Vec<PathBuf>,
-    /// A file in `OUT_DIR` names the package's directory, so the record is good only there.
+    /// A file in `OUT_DIR` or a `cfg` names the package's directory, so the record is good only
+    /// there.
     #[serde(default)]
     is_bound: bool,
     /// What the script named outside of `OUT_DIR` and was there after the run.
@@ -47,8 +48,11 @@ impl Places {
         let real = fs::canonicalize(&given).ok().filter(|real| *real != given);
         let package: Vec<PathBuf> = [Some(given), real].into_iter().flatten().collect();
         let out_dir = directives.out_dir.as_deref();
+        let names = spellings(&package);
+        let mut cfgs = directives.cfgs.iter().chain(&directives.check_cfgs);
         Self {
-            is_bound: out_dir.is_some_and(|out| names_any(out, &spellings(&package), false)),
+            is_bound: cfgs.any(|cfg| names.iter().any(|name| cfg.contains(name)))
+                || out_dir.is_some_and(|out| names_any(out, &names, false)),
             found: named_outside(directives)
                 .filter(|path| !path.starts_with(staging) && path.exists())
                 .collect(),
@@ -174,12 +178,9 @@ fn replace_dir(text: &str, from: &str, to: &str) -> Option<String> {
 
 /// The files and directories outside of `OUT_DIR` that the script named by their whole path.
 fn named_outside(directives: &BuildScriptDirectives) -> impl Iterator<Item = PathBuf> {
-    let mut named: BTreeSet<PathBuf> = BTreeSet::new();
-    let names = directives.link_libs.iter().filter_map(|lib| {
-        let name = lib.rsplit('=').next()?.split(':').next()?;
-        (!name.is_empty()).then_some(name)
-    });
-    let names: Vec<&str> = names.collect();
+    // The directory of a library may still be there without it.
+    let named = crate::adapter::rust::native_inputs::build::named_by_script(directives);
+    let mut named: BTreeSet<PathBuf> = named.into_iter().collect();
     for search in &directives.link_searches {
         let kinds = ["native", "dependency", "crate", "framework", "all"];
         let dir = search
@@ -187,23 +188,19 @@ fn named_outside(directives: &BuildScriptDirectives) -> impl Iterator<Item = Pat
             .filter(|(kind, _)| kinds.contains(kind));
         let dir = Path::new(dir.map_or(search.as_str(), |(_, dir)| dir));
         named.insert(dir.to_path_buf());
-        // The directory may still be there without the library.
-        for name in &names {
-            named.extend(library_files(name).map(|file| dir.join(file)));
-        }
+        let frameworks = directives.link_libs.iter();
+        let frameworks = frameworks.filter_map(|lib| lib.strip_prefix("framework="));
+        named.extend(frameworks.map(|name| dir.join(format!("{name}.framework"))));
     }
     let scoped = directives.scoped_link_args.iter().map(|(_, arg)| arg);
     let args = directives.link_args.iter().chain(scoped);
     for arg in args.chain(&directives.flags) {
-        for word in arg.split([' ', ',', '=']) {
+        // The path may have a space in it, or another argument may follow.
+        let words = arg.split([' ', ',', '=']).chain(arg.split(','));
+        for word in words.chain([arg.as_str()]) {
             let flags = ["-L", "-F", "-T", "-B", "@"];
             let path = flags.iter().find_map(|flag| word.strip_prefix(flag));
-            // `/LIBPATH:C:\dir`
-            let msvc = word
-                .strip_prefix('/')
-                .and_then(|word| Some(word.split_once(':')?.1))
-                .filter(|_| cfg!(windows));
-            named.insert(path.or(msvc).unwrap_or(word).into());
+            named.insert(path.unwrap_or(word).into());
         }
     }
     for value in directives.envs.values().chain(directives.metadata.values()) {
@@ -213,20 +210,6 @@ fn named_outside(directives: &BuildScriptDirectives) -> impl Iterator<Item = Pat
     named.into_iter().filter(move |path| {
         path.is_absolute() && !out_dir.as_ref().is_some_and(|out| path.starts_with(out))
     })
-}
-
-fn library_files(name: &str) -> impl Iterator<Item = String> + '_ {
-    let affixes = [
-        ("lib", ".a"),
-        ("lib", ".so"),
-        ("lib", ".dylib"),
-        ("lib", ".tbd"),
-        ("lib", ".dll.a"),
-        ("", ".lib"),
-    ];
-    affixes
-        .into_iter()
-        .map(move |(before, after)| format!("{before}{name}{after}"))
 }
 
 /// Whether a file below `dir` that can matter to a later compile names one of `places`. Objects

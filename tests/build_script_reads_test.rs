@@ -163,3 +163,26 @@ fn read_by_a_macro(incremental: &'static str) {
     project.write("ws/notes.md", "two\n");
     assert_eq!(project.run().0, 0);
 }
+
+/// It is not among the sources of the project, which are looked at first.
+#[test]
+fn a_part_of_the_script_may_lie_beside_the_project() {
+    let script = "include!(\"../shared.rs\");\n\
+                  fn main() {\n\
+                      println!(\"cargo:rerun-if-changed=build.rs\");\n\
+                      println!(\"cargo:rustc-env=VALUE={VALUE}\");\n\
+                  }\n";
+    let project = Project::new(&[
+        ("ws/Cargo.toml", &manifest("app", "")),
+        ("ws/build.rs", script),
+        (
+            "ws/src/main.rs",
+            "fn main() { println!(\"{}\", env!(\"VALUE\")) }\n",
+        ),
+    ]);
+    for value in ["one", "two"] {
+        let shared = format!("const VALUE: &str = {value:?};\n");
+        project.write("shared.rs", &shared);
+        assert_eq!(project.run(), (1, value.to_string()));
+    }
+}

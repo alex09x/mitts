@@ -9,7 +9,7 @@
  */
 
 //! Variables of the user that a registry crate reads with `env!` or `option_env!` (issue 436),
-//! as `defmt-macros` does with `DEFMT_LOG`.
+//! as `const-random-macro` does with `CONST_RANDOM_SEED`.
 //!
 //! The sources of such a crate are not looked at in a build: its checksum stands for them, and
 //! rustc says only afterwards which variables it has read. About one crate in thirty reads one.
@@ -19,7 +19,7 @@
 
 use super::env_macro::scan_env_macros;
 use super::types::{EnvMacroDiscovery, PlannedCompilationUnit};
-use crate::core::hash::Sha256;
+use crate::core::build_env::{recorded, PACKAGE_VARS};
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::fs;
@@ -71,7 +71,7 @@ fn saved(file: &Path) -> BTreeMap<String, bool> {
     lines.filter_map(package).collect()
 }
 
-/// Whether `unit` is of a registry and may read variables that Cargo does not set.
+/// Whether `unit` is of a registry and may read variables that Mitts does not set.
 pub(crate) fn reads(unit: &PlannedCompilationUnit) -> bool {
     if super::unit_inputs::is_mutable_unit(unit) {
         return false;
@@ -136,39 +136,33 @@ fn has_macros(dir: &Path, is_root: bool) -> bool {
         }
         let text = String::from_utf8_lossy(&bytes);
         match std::panic::catch_unwind(|| scan_env_macros(&text)) {
-            Ok(EnvMacroDiscovery::Tracked(names)) => names.iter().any(|name| !is_cargos(name)),
+            Ok(EnvMacroDiscovery::Tracked(names)) => names.iter().any(|name| !is_always_set(name)),
             Ok(EnvMacroDiscovery::UntrackedDynamic) | Err(_) => true,
         }
     })
 }
 
-/// Whether Cargo sets the variable for the crate. The key has the package it takes them from.
-fn is_cargos(name: &str) -> bool {
+/// Whether every crate that reads the variable gets it from Mitts. The key has what it is taken
+/// from. (`OUT_DIR` is for crates with a build script, others do not ask for it.)
+fn is_always_set(name: &str) -> bool {
     let names = [
-        "CARGO",
-        "CARGO_BIN_NAME",
         "CARGO_CRATE_NAME",
-        "CARGO_PRIMARY_PACKAGE",
-        "CARGO_TARGET_TMPDIR",
+        "CARGO_MANIFEST_DIR",
+        "CARGO_MANIFEST_PATH",
         "OUT_DIR",
     ];
-    let prefixes = [
-        "CARGO_BIN_EXE_",
-        "CARGO_CFG_",
-        "CARGO_FEATURE_",
-        "CARGO_MANIFEST_",
-        "CARGO_PKG_",
-    ];
-    names.contains(&name) || prefixes.iter().any(|prefix| name.starts_with(prefix))
+    names.contains(&name) || PACKAGE_VARS.contains(&name)
 }
 
-/// The variables that rustc read for the registry crate `unit`, compiled in `staging`, as inputs
-/// of its result. Without those that its build script has set: the key has what the script said.
-pub(crate) fn inputs(
-    unit: &PlannedCompilationUnit,
-    staging: &Path,
-) -> Result<Vec<(String, String)>> {
-    let env_dir = super::cargo_config::env_config_dir(unit);
+/// The variables that rustc read for a registry crate, compiled in `staging`, as inputs of its
+/// result. Those that its build script has set are among them: whoever looks for the result knows
+/// them too. A value from elsewhere, as a wrapper of rustc may set it, is not found again, and the
+/// crate is compiled.
+pub(crate) fn inputs(staging: &Path, has_script: bool) -> Result<Vec<(String, String)>> {
+    let is_set = |name: &str| match name {
+        "OUT_DIR" => has_script,
+        name => is_always_set(name),
+    };
     let mut inputs = Vec::new();
     for entry in fs::read_dir(staging)? {
         let path = entry?.path();
@@ -176,12 +170,9 @@ pub(crate) fn inputs(
         if !is_dep_info || super::unit_inputs::is_build_script_dep_info(&path) {
             continue;
         }
-        for (name, value) in super::dep_info::parse_dep_info_full(&path, None)?.env_deps {
-            let is_users = || super::cargo_config::config_env_lookup(&env_dir, &name) == value;
-            if !is_cargos(&name) && is_users() {
-                let value = value.as_deref().unwrap_or("__UNSET__");
-                inputs.push((format!("env:{name}"), Sha256::digest(value.as_bytes())));
-            }
+        let read = super::dep_info::parse_dep_info_full(&path, None)?.env_deps;
+        for (name, value) in read.into_iter().filter(|(name, _)| !is_set(name)) {
+            inputs.push((format!("env:{name}"), recorded(value.as_deref())));
         }
     }
     inputs.sort();
@@ -214,6 +205,7 @@ mod tests {
         assert!(found("src/a.rs", "const A: &str = env!(\"DEFMT_LOG\");"));
         assert!(found("src/x/a.rs", "f(option_env!(\"CI\"))"));
         assert!(found("src/a.rs", "env!(concat!(\"A\", \"B\"))"));
+        assert!(found("src/a.rs", "option_env!(\"CARGO_PKG_CUSTOM\")"));
         assert!(!found("src/a.rs", "env!(\"CARGO_PKG_VERSION\")"));
         assert!(!found(
             "src/a.rs",
@@ -225,6 +217,23 @@ mod tests {
         ));
         assert!(!found("tests/a.rs", "env!(\"HOME\")"));
         assert!(!found("src/a.txt", "env!(\"HOME\")"));
+    }
+
+    #[test]
+    fn what_is_always_set_is_set() {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest_path = temp.path().join("Cargo.toml");
+        fs::write(&manifest_path, "[package]\nname = \"a\"\n").unwrap();
+        let unit = PlannedCompilationUnit {
+            manifest_path,
+            ..Default::default()
+        };
+        let env = crate::adapter::rust::unit_env::compute_unit_rustc_env(&unit, None, None);
+        for name in PACKAGE_VARS {
+            assert!(is_always_set(name) && env.contains_key(name), "{name}");
+        }
+        let is_known = |name: &&String| !name.starts_with("CARGO_PKG_") || is_always_set(name);
+        assert!(env.keys().all(|name| is_known(&name)));
     }
 
     #[test]
