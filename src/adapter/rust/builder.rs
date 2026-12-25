@@ -83,6 +83,7 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
     let _clean_guard = crate::core::lock::FileLock::acquire_shared(&clean_lock_path).ok();
     let _gc_lease = crate::core::gc::CacheLease::acquire(opt.cache_dir.as_deref());
     let _digests = crate::core::watched::remember_in(&target_dir);
+    let copies = crate::core::cargo_registry_copy::Built::in_target(&target_dir);
     let log_path = target_dir.join("build.log");
     let mut logger = BuildLogger::new(Some(log_path));
 
@@ -309,6 +310,10 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
     let runs_next = opt.mode == super::types::BuildMode::Test
         && built.as_ref().is_ok_and(|(_, result)| result.success);
     let _cleaned = (!runs_next).then(|| Cleaned(target_dir.clone()));
+    let succeeded = built.as_ref().is_ok_and(|(_, result)| result.success);
+    let packages = explanation.units.iter();
+    let packages = packages.filter_map(|unit| unit.manifest_path.parent());
+    copies.end(succeeded.then_some(packages));
     let (plan, result) = built?;
     crate::core::build_report::set_phases(phase_times(&logger));
 

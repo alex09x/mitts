@@ -329,7 +329,7 @@ impl CrateFetcher {
                     return Ok(Some(dir));
                 }
             }
-            if let Some(src_dir) = lookup.find_in_src(&pkg.name, &pkg.version) {
+            if let Some(src_dir) = lookup.find_to_copy_in_src(&pkg.name, &pkg.version) {
                 if let Ok(dir) = store.stage_copy_dir(&pkg.name, &pkg.version, &src_dir) {
                     return Ok(Some(dir));
                 }
@@ -570,7 +570,7 @@ impl CrateFetcher {
             let _ = tx.send(UnpackJob::Archive(pkg.clone(), bytes, lock));
             return Ok(None);
         }
-        if let Some(src_dir) = lookup.find_in_src(&pkg.name, &pkg.version) {
+        if let Some(src_dir) = lookup.find_to_copy_in_src(&pkg.name, &pkg.version) {
             let _ = tx.send(UnpackJob::CopyDir(pkg.clone(), src_dir, lock));
             return Ok(None);
         }

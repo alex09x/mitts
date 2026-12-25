@@ -135,7 +135,10 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
         super::user_env::learn(unit);
         false
     } else {
-        can_publish_cache
+        // Its key is that of the published package.
+        let package = unit.manifest_path.parent();
+        let is_published = || package.is_none_or(crate::core::cargo_registry_copy::confirm);
+        can_publish_cache && (is_mutable || is_published())
     };
 
     // 2. Compute result_key; shared artifact names follow it, not the coarse action key

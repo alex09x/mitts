@@ -586,6 +586,7 @@ fn clean_selective(
                     let _ = std::fs::remove_file(entry.path());
                 }
             }
+            crate::core::cargo_registry_copy::forget(target_dir);
             let _ = std::fs::remove_file(FastBuildLock::lock_path_in_target(target_dir, "dev"));
             let _ = std::fs::remove_file(FastBuildLock::lock_path_in_target(target_dir, "release"));
         }
