@@ -54,8 +54,16 @@ impl Project {
 
     pub fn mitts_with(&self, args: &[&str], variables: &[(&str, &str)]) -> String {
         let mut command = Command::new(env!("CARGO_BIN_EXE_mitts"));
-        // A test has the `OUT_DIR` of its own package.
-        for name in ["CARGO_TARGET_DIR", "OUT_DIR", "RUSTFLAGS"] {
+        // A test has the `OUT_DIR` of its own package, and CI sets some of the others.
+        for name in [
+            "CARGO_LOG",
+            "CARGO_TARGET_DIR",
+            "CARGO_TERM_COLOR",
+            "OUT_DIR",
+            "RUSTFLAGS",
+            "RUST_BACKTRACE",
+            "RUST_LOG",
+        ] {
             command.env_remove(name);
         }
         let output = command

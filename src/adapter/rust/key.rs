@@ -227,8 +227,6 @@ pub fn derive_unit_action_key_context(
 
     let lock_checksums = load_lock_checksums(&explanation.manifest_path);
 
-    let unseen_env = super::user_env::unseen(&explanation.units);
-
     // 2. Parallel resolution of unit dep-info inputs and compiler flags
     let unit_preps = parallel_map_chunks(&explanation.units, |unit| {
         let pkg_dir = resolve_unit_pkg_dir(unit);
@@ -337,12 +335,7 @@ pub fn derive_unit_action_key_context(
         if super::key_flags::unit_has_impure_proc_macro(unit, None)? {
             u_flags.push(macro_env.clone());
         }
-        if super::user_env::reads(unit) {
-            u_flags.push(super::user_env::KEY_FLAG.to_string());
-        }
-        if unseen_env.contains(&unit.unit_id()) {
-            u_flags.push(super::user_env::UNSEEN_FLAG.to_string());
-        }
+        u_flags.extend(super::user_env::key_flag(unit));
         // `-Z build-std` (see `build_std`): the library's crates get their own flags, the
         // project's units link against it through `noprelude` externs.
         if unit.is_std && !unit.for_host {
@@ -404,7 +397,6 @@ pub fn derive_unit_action_key_context(
         inputs_by_unit.insert(u_id.clone(), inputs);
         flags_by_unit.insert(u_id, u_flags);
     }
-    super::user_env::save();
 
     // 3. Fast in-memory topological Action Key derivation
     let planned_unit_ids: HashSet<String> = explanation.units.iter().map(|u| u.unit_id()).collect();

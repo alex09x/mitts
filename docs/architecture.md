@@ -252,13 +252,14 @@ workspace and never shared.
 Of the environment, the key of every unit has the `CARGO_*` and `RUST_*` variables, except those
 that change nothing rustc makes: `RUST_BACKTRACE`, `RUST_LOG`, `CARGO_TERM_*`, `CARGO_NET_*`,
 `CARGO_HTTP_*`, the settings and tokens of registries and some more (`core/build_env.rs`).
-Incremental compilation is noted for members only. A registry crate that reads a variable with
-`env!` is compiled again when it changes: which crates do is found once and kept in the cache
-(`adapter::rust::user_env`). A crate can get such an `env!` from a macro of another one, as with
-`defmt`, or from a file that it includes: then Mitts knows when rustc has compiled it. What a
-procedural macro reads while it runs is not known. A crate that depends on a macro declared in
-`impure-proc-macros` has a digest of the variables that are left out in its key, without those
-that are secrets.
+Incremental compilation is noted for members only.
+
+Which variables a registry crate reads with `env!` is known when rustc has compiled it: they may
+come from a macro of another crate or from a generated file. If it has read one that neither
+Mitts nor its build script sets, the variables are stored as inputs of the result, and it is
+found again only with the same values (`adapter::rust::user_env`). What a procedural macro reads
+while it runs is not known. A crate that depends on a macro declared in `impure-proc-macros` has
+a digest of the variables that are left out in its key, without those that are secrets.
 
 Mitts notices when somebody has edited a crate in `$CARGO_HOME/registry/src`. It looks at every
 file of the packages for that, unless the last build into the target directory succeeded with

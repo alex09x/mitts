@@ -316,12 +316,13 @@ pub fn extract_unit_extra_inputs(
     staging_dir: &Path,
     ws_root: Option<&Path>,
     out_dir_purity: Option<&super::build_script_purity::BuildScriptPurity>,
-    out_dir: Option<&Path>,
+    directives: Option<&super::build_script_directives::BuildScriptDirectives>,
 ) -> Result<Vec<(String, String)>> {
     let pkg_dir = unit.manifest_path.parent().unwrap_or(Path::new("."));
     if super::inputs::is_immutable_package_dir(pkg_dir, unit.is_workspace) {
-        return super::user_env::inputs(staging_dir, out_dir.is_some());
+        return super::user_env::inputs(staging_dir, directives);
     }
+    let out_dir = directives.and_then(|directives| directives.out_dir.as_deref());
     let mut extra_inputs = Vec::new();
     let root = ws_root.unwrap_or(pkg_dir);
     let cleaned_root = clean_path(root);
@@ -402,9 +403,9 @@ pub fn resolve_unit_result_key(
     staging_dir: &Path,
     ws_root: Option<&Path>,
     out_dir_purity: Option<&super::build_script_purity::BuildScriptPurity>,
-    out_dir: Option<&Path>,
+    directives: Option<&super::build_script_directives::BuildScriptDirectives>,
 ) -> Option<String> {
     let extra =
-        extract_unit_extra_inputs(unit, staging_dir, ws_root, out_dir_purity, out_dir).ok()?;
+        extract_unit_extra_inputs(unit, staging_dir, ws_root, out_dir_purity, directives).ok()?;
     Some(compute_composite_result_key(base_key, &extra))
 }

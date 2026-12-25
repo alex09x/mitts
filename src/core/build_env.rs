@@ -104,7 +104,7 @@ fn has_no_effect(name: &str) -> bool {
 pub fn macro_env_digest() -> String {
     let is_left_out = |name: &str| {
         let is_secret = name.ends_with("_TOKEN") || name.ends_with("_SECRET_KEY");
-        let is_known = PACKAGE_VARS.contains(&name) || name == "CARGO_TERM_COLOR";
+        let is_known = PACKAGE_VARS.contains(&name);
         (has_no_effect(name) || is_in_unit_keys_otherwise(name)) && !is_secret && !is_known
     };
     let vars = std::env::vars().filter(|(name, _)| is_left_out(name));

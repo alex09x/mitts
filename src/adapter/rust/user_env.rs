@@ -11,149 +11,27 @@
 //! Variables of the user that a registry crate reads with `env!` or `option_env!` (issue 436),
 //! as `const-random-macro` does with `CONST_RANDOM_SEED`.
 //!
-//! The sources of such a crate are not looked at in a build: its checksum stands for them, and
-//! rustc says only afterwards which variables it has read. About one crate in thirty reads one.
-//! Which crates may do so is found once and kept in the cache. The key of those has a mark, and
-//! what they read is checked like the files that a crate of the project includes
-//! (`ActionManifest`). For all others nothing changes and nothing more is read.
-//!
-//! A crate can also get such a macro from another one, as each that logs with `defmt` reads
-//! `DEFMT_LOG`, or from a file that it includes. Its sources do not say so, and it is noticed when
-//! rustc has compiled it.
+//! The sources of such a crate are not looked at in a build: its checksum stands for them, and its
+//! key says nothing about variables. The `env!` may also come from a macro of another crate or
+//! from a file that a script has written. Only rustc knows, and says it when it has compiled the
+//! crate. A result for which nothing was read is stored under the key itself. For another one the
+//! variables are written down as its inputs (`ActionManifest`), like the files that a crate of the
+//! project includes, and it is found again only with the same values.
 
+use super::build_script_directives::BuildScriptDirectives;
 use super::types::PlannedCompilationUnit;
 use crate::core::build_env::{recorded, PACKAGE_VARS};
 use anyhow::Result;
-use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::path::Path;
 
-mod package;
-use package::Found;
+/// In the key of every registry crate: before 0.6.11 nobody wrote down what a crate had read, so
+/// what was stored then is of no use.
+const KEY_FLAG: &str = "USER_ENV_INPUTS=1";
 
-/// In the key of a crate that may read some.
-pub(crate) const KEY_FLAG: &str = "USER_ENV=1";
-/// In the key of a crate that may read some although its sources do not say so. Before 0.6.11
-/// nobody noted what it had read, so nothing that was stored then is taken for it.
-pub(crate) const UNSEEN_FLAG: &str = "USER_ENV_UNSEEN=1";
-/// `<number of Found> <package>` for each package that was looked at.
-const FILE: &str = "registry-crates";
-const HEADER: &str = "mitts-user-env 3";
-
-#[derive(Default)]
-struct Known {
-    /// What is known of a package, and whether the file says it already.
-    packages: BTreeMap<String, (Found, bool)>,
-    is_loaded: bool,
-}
-
-static KNOWN: Mutex<Known> = Mutex::new(Known {
-    packages: BTreeMap::new(),
-    is_loaded: false,
-});
-
-fn known() -> MutexGuard<'static, Known> {
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    if !known.is_loaded {
-        known.is_loaded = true;
-        for (package, found) in file().map(|file| saved(&file)).unwrap_or_default() {
-            known.packages.insert(package, (found, true));
-        }
-    }
-    known
-}
-
-fn file() -> Option<PathBuf> {
-    let root = super::toolchain_probes::cache_root()?;
-    Some(root.join(super::env_macro_cache::ENV_MACROS_DIR).join(FILE))
-}
-
-fn saved(file: &Path) -> BTreeMap<String, Found> {
-    let text = fs::read_to_string(file).unwrap_or_default();
-    let lines = text.strip_prefix(HEADER).unwrap_or_default().lines();
-    let package = |line: &str| {
-        let (number, package) = line.split_once(' ')?;
-        Some((package.to_string(), Found::from_number(number)?))
-    };
-    lines.filter_map(package).collect()
-}
-
-/// Whether `unit` is of a registry and may read variables that Mitts does not set.
-pub(crate) fn reads(unit: &PlannedCompilationUnit) -> bool {
-    look(unit).reads
-}
-
-fn look(unit: &PlannedCompilationUnit) -> Found {
-    if super::unit_inputs::is_mutable_unit(unit) {
-        return Found::default();
-    }
-    if let Some((found, _)) = known().packages.get(&unit.package_id) {
-        return *found;
-    }
-    let has_script = super::unit_env::unit_has_build_script(unit);
-    let found = package::look(&super::key_flags::resolve_unit_pkg_dir(unit), has_script);
-    let package = unit.package_id.clone();
-    known().packages.insert(package, (found, false));
-    found
-}
-
-/// The registry crates among `units` that may read a variable although their sources do not say
-/// so: something in the package looks like it, or they depend on a crate whose macros may do it,
-/// by way of others too, which may pass the macros on.
-pub(crate) fn unseen(units: &[PlannedCompilationUnit]) -> HashSet<String> {
-    let found = super::key::parallel_map_chunks(units, look);
-    // Whether for the host or not: it is the same text.
-    let crate_of = |id: &str| id.strip_suffix(":host").unwrap_or(id).to_string();
-    let mut dependents: HashMap<String, Vec<&PlannedCompilationUnit>> = HashMap::new();
-    for unit in units {
-        for dep in &unit.dependencies {
-            dependents.entry(crate_of(dep)).or_default().push(unit);
-        }
-    }
-    let of = |is: fn(&Found) -> bool| {
-        let units = units.iter().zip(&found).filter(move |(_, found)| is(found));
-        units.map(|(unit, _)| unit.unit_id())
-    };
-    let mut next: Vec<String> = of(|found| found.in_macros).collect();
-    let mut with = HashSet::new();
-    while let Some(id) = next.pop() {
-        for unit in dependents.get(&crate_of(&id)).into_iter().flatten() {
-            if !super::unit_inputs::is_mutable_unit(unit) && with.insert(unit.unit_id()) {
-                next.push(unit.unit_id());
-            }
-        }
-    }
-    with.extend(of(|found| found.may_read && !found.reads));
-    with
-}
-
-/// Writes down what [`reads`] has found in this process.
-pub(crate) fn save() {
-    let mut known = known();
-    let Some(file) = file().filter(|_| known.packages.values().any(|(_, is_saved)| !is_saved))
-    else {
-        return;
-    };
-    // Another process may have added some.
-    let mut all = saved(&file);
-    all.extend(
-        known
-            .packages
-            .iter()
-            .map(|(package, (found, _))| (package.clone(), *found)),
-    );
-    let mut text = HEADER.to_string();
-    for (package, found) in all.iter().filter(|(package, _)| !package.contains('\n')) {
-        text += &format!("\n{} {package}", found.number());
-    }
-    let new = file.with_extension(std::process::id().to_string());
-    let _ = file.parent().map(fs::create_dir_all);
-    if fs::write(&new, text).is_err() || fs::rename(&new, &file).is_err() {
-        let _ = fs::remove_file(&new);
-        return;
-    }
-    known.packages.values_mut().for_each(|known| known.1 = true);
+pub(crate) fn key_flag(unit: &PlannedCompilationUnit) -> Option<String> {
+    let is_registry = !super::unit_inputs::is_mutable_unit(unit);
+    is_registry.then(|| KEY_FLAG.to_string())
 }
 
 /// Whether every crate that reads the variable gets it from Mitts. The key has what it is taken
@@ -171,10 +49,12 @@ fn is_set(name: &str, has_script: bool) -> bool {
 }
 
 /// The variables that rustc read for a registry crate, compiled in `staging`, as inputs of its
-/// result. Those that its build script has set are among them: whoever looks for the result knows
-/// them too. A value from elsewhere, as a wrapper of rustc may set it, is not found again, and the
-/// crate is compiled.
-pub(crate) fn inputs(staging: &Path, has_script: bool) -> Result<Vec<(String, String)>> {
+/// result.
+pub(crate) fn inputs(
+    staging: &Path,
+    directives: Option<&BuildScriptDirectives>,
+) -> Result<Vec<(String, String)>> {
+    let has_script = directives.is_some_and(|directives| directives.out_dir.is_some());
     let mut inputs = Vec::new();
     let mut is_told = false;
     for entry in fs::read_dir(staging)? {
@@ -184,12 +64,12 @@ pub(crate) fn inputs(staging: &Path, has_script: bool) -> Result<Vec<(String, St
             continue;
         }
         is_told = true;
-        let read = super::dep_info::parse_dep_info_full(&path, None)?.env_deps;
-        for (name, value) in read
-            .into_iter()
-            .filter(|(name, _)| !is_set(name, has_script))
-        {
-            inputs.push((format!("env:{name}"), recorded(value.as_deref())));
+        for (name, value) in super::dep_info::parse_dep_info_full(&path, None)?.env_deps {
+            let is_known =
+                directives.is_some_and(|directives| is_of_script(&name, &value, directives));
+            if !is_set(&name, has_script) && !is_known {
+                inputs.push((format!("env:{name}"), recorded(value.as_deref())));
+            }
         }
     }
     if !is_told {
@@ -200,15 +80,15 @@ pub(crate) fn inputs(staging: &Path, has_script: bool) -> Result<Vec<(String, St
     Ok(inputs)
 }
 
-/// [`inputs`] were found although [`reads`] said no.
-pub(crate) fn learn(unit: &PlannedCompilationUnit) {
-    let found = Found {
-        reads: true,
-        ..look(unit)
+/// Whether the build script has set the variable to `value`: what it said is in the key. But of a
+/// path in `OUT_DIR` the key does not say where that is.
+fn is_of_script(name: &str, value: &Option<String>, directives: &BuildScriptDirectives) -> bool {
+    let is_path = |value: &String| {
+        let out_dir = directives.out_dir.as_ref();
+        out_dir.is_some_and(|out| value.contains(&*out.to_string_lossy()))
     };
-    let package = unit.package_id.clone();
-    known().packages.insert(package, (found, false));
-    save();
+    let set = directives.envs.get(name).filter(|value| !is_path(value));
+    set.is_some() && set == value.as_ref()
 }
 
 #[cfg(test)]
@@ -233,18 +113,16 @@ mod tests {
     }
 
     #[test]
-    fn what_was_found_is_read_back() {
-        let temp = tempfile::tempdir().unwrap();
-        let file = temp.path().join(FILE);
-        let text = format!("{HEADER}\n1 registry+x#a b@1.0.0\n0 c@2.0.0\n6 d\n8 e\nbroken");
-        fs::write(&file, text).unwrap();
-        let packages = [("c@2.0.0", 0), ("d", 6), ("registry+x#a b@1.0.0", 1)];
-        let packages = packages.map(|(package, number)| {
-            let found = Found::from_number(&number.to_string());
-            (package.to_string(), found.unwrap())
-        });
-        assert_eq!(saved(&file), BTreeMap::from(packages));
-        fs::write(&file, "mitts-user-env 2\n1 a").unwrap();
-        assert!(saved(&file).is_empty());
+    fn what_the_script_has_set_is_in_the_key() {
+        let lines = "cargo:rustc-env=A=one\ncargo:rustc-env=B=/out/b.rs";
+        let mut directives = BuildScriptDirectives::parse_stdout(lines);
+        directives.out_dir = Some("/out".into());
+        let is_known = |name: &str, value: Option<&str>| {
+            is_of_script(name, &value.map(str::to_string), &directives)
+        };
+        assert!(is_known("A", Some("one")));
+        // A wrapper of rustc gave it another value, or it is where the output lies.
+        assert!(!is_known("A", Some("two")) && !is_known("B", Some("/out/b.rs")));
+        assert!(!is_known("C", None) && !is_known("C", Some("one")));
     }
 }

@@ -95,7 +95,7 @@ fn a_macro_of_another_crate_reads_the_variable() {
         let (_, printed) = build(&project, &[("MY_SETTING", value)]);
         assert_eq!(printed, format!("Some({value:?})"));
     }
-    assert_eq!(with_mark(&project), ["reader"]);
+    assert_eq!(with_mark(&project), ["macros", "reader"]);
     project.mitts(&["clean"]);
     assert_eq!(build(&project, &[("MY_SETTING", "two")]).0, 1);
 }
@@ -111,7 +111,7 @@ fn with_mark(project: &Project) -> Vec<&'static str> {
             .find(&start)
             .unwrap_or_else(|| panic!("{package}: {log}"));
         let flags = log[at..].lines().nth(1).unwrap();
-        flags.contains("USER_ENV_UNSEEN=1")
+        flags.contains("USER_ENV_INPUTS=1")
     };
     let packages = ["app", "macros", "reader"].into_iter();
     packages.filter(has_mark).collect()
@@ -125,8 +125,6 @@ fn an_included_file_reads_the_variable() {
         ("src/value.inc", part),
     ];
     let project = project_of(&files, "");
-    // Until rustc has said it.
-    assert_eq!(with_mark(&project), ["reader"]);
     for value in ["one", "two", "one"] {
         project.mitts(&["clean"]);
         let (_, printed) = build(&project, &[("MY_SETTING", value)]);
@@ -203,6 +201,38 @@ fn a_build_script_that_has_read_the_variable_is_compiled_again() {
     }
 }
 
+/// What the script has set is in the key. The variable of the same name in the environment is not
+/// what the crate reads.
+#[test]
+fn a_variable_of_the_build_script_is_no_input() {
+    let script = "fn main() {\n\
+                      println!(\"cargo:rerun-if-changed=build.rs\");\n\
+                      println!(\"cargo:rustc-env=MY_SETTING=script\");\n\
+                  }\n";
+    // Takes a while, so that `mid` is compiled with the metadata before this crate is finished.
+    let many = |n| format!("pub fn f{n}(x: &str) -> String {{ format!(\"{{x}}{n}{{x:?}}\") }}\n");
+    let library = (0..2000).map(many).collect::<String>();
+    let library = library + "pub const VALUE: &str = env!(\"MY_SETTING\");\n";
+    let project = project_of(&[("src/lib.rs", &library), ("build.rs", script)], "");
+    let mid = manifest("mid", "[dependencies]\nreader = \"0.1\"\n");
+    project.write("vendor/mid/Cargo.toml", &mid);
+    project.write("vendor/mid/src/lib.rs", "pub use reader::VALUE;\n");
+    let files = ["Cargo.toml", "src/lib.rs"];
+    vendored(&project.dir.join("vendor/mid"), &files);
+    let app = manifest("app", "[dependencies]\nmid = \"0.1\"\n");
+    project.write("ws/Cargo.toml", &app);
+    let main = "fn main() { println!(\"{:?}\", mid::VALUE) }\n";
+    project.write("ws/src/main.rs", main);
+
+    let expected = "\"script\"".to_string();
+    assert_eq!(build(&project, &[]), (4, expected.clone()));
+    for value in ["one", "two"] {
+        project.mitts(&["clean"]);
+        let built = build(&project, &[("MY_SETTING", value)]);
+        assert_eq!(built, (1, expected.clone()));
+    }
+}
+
 /// Rustc does not know what a procedural macro reads while it runs.
 #[test]
 fn a_declared_macro_may_read_how_the_program_is_run() {
@@ -211,12 +241,12 @@ fn a_declared_macro_may_read_how_the_program_is_run() {
         "[dependencies]\nmacros = { path = \"macros\" }\n[workspace]\nmembers = [\"macros\"]\n\
          [workspace.metadata.mitts]\nimpure-proc-macros = [\"macros\"]\n",
     );
-    for name in ["RUST_LOG", "CARGO_LOG"] {
-        read_by_a_macro(name, &app);
-    }
+    read_by_a_macro("RUST_LOG", ["info", "debug"], &app);
+    read_by_a_macro("CARGO_LOG", ["info", "debug"], &app);
+    read_by_a_macro("CARGO_TERM_COLOR", ["always", "never"], &app);
 }
 
-fn read_by_a_macro(name: &str, app: &str) {
+fn read_by_a_macro(name: &str, values: [&str; 2], app: &str) {
     let level = "extern crate proc_macro;\n\
                  #[proc_macro]\n\
                  pub fn level(_: proc_macro::TokenStream) -> proc_macro::TokenStream {\n\
@@ -235,8 +265,8 @@ fn read_by_a_macro(name: &str, app: &str) {
         ("ws/macros/src/lib.rs", &level.replace("RUST_LOG", name)),
     ]);
     assert_eq!(build(&project, &[]).1, "");
-    for level in ["info", "debug", "info"] {
-        assert_eq!(build(&project, &[(name, level)]).1, level, "{name}");
+    for value in [values[0], values[1], values[0]] {
+        assert_eq!(build(&project, &[(name, value)]).1, value, "{name}");
     }
     assert_eq!(build(&project, &[]).1, "");
 }
