@@ -18,9 +18,14 @@ use std::path::{Path, PathBuf};
 
 /// What a cached build-script result holds. v10: its `cargo:warning=` lines too. v11: scripts
 /// run with RUSTUP_TOOLCHAIN and a PATH joined with the platform's separator, so results
-/// recorded without them (shadow-rs's empty build_env) are not reused. Also part of the fast
-/// build lock's fingerprint, so a lock recorded by an older protocol is stale.
-pub const PROTOCOL: &str = "build_script_v12";
+/// recorded without them (shadow-rs's empty build_env) are not reused. v13: where the package
+/// was and what the script named outside of `OUT_DIR` (`Places`). Also part of the fast build
+/// lock's fingerprint, so a lock recorded by an older protocol is stale.
+///
+/// The script sees some things that are not in the key, and Cargo does not run it again for
+/// them either: `NUM_JOBS`, which differs between machines, and `CARGO` and `CARGO_HOME`, which
+/// `mitts nextest run` or a CI job may set (issue 434).
+pub const PROTOCOL: &str = "build_script_v13";
 
 pub fn get_rustc_verbose_version() -> Result<String> {
     Ok(crate::adapter::rust::compiler_resolve::active_toolchain()?.verbose_version)
@@ -39,7 +44,6 @@ pub fn compute_build_script_key(
     let mut hasher = Sha256::new();
     hasher.update(PROTOCOL.as_bytes());
     hasher.update(b":");
-    hasher.update(format!(":jobs={}:", crate::core::jobs::limit()?).as_bytes());
     hasher.update(unit.package_id.as_bytes());
     hasher.update(b":");
     hasher.update(unit.package_name.as_bytes());
@@ -152,14 +156,6 @@ pub fn compute_build_script_key(
     for f in features {
         hasher.update(b":feat:");
         hasher.update(f.as_bytes());
-    }
-    if let Ok(c) = std::env::var("CARGO") {
-        hasher.update(b":cargo_bin:");
-        hasher.update(c.as_bytes());
-    }
-    if let Ok(ch) = std::env::var("CARGO_HOME") {
-        hasher.update(b":cargo_home:");
-        hasher.update(ch.as_bytes());
     }
     let target_suffix = target.replace('-', "_");
     for base in &["CFLAGS", "CXXFLAGS", "ASMFLAGS"] {

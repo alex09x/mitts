@@ -300,7 +300,7 @@ pub fn is_file_in_unit_coarse_inputs(
         || is_file_in_scanned_tree(&cleaned_pkg, &cleaned_file, true)
 }
 
-fn is_build_script_dep_info(path: &Path) -> bool {
+pub(super) fn is_build_script_dep_info(path: &Path) -> bool {
     path.file_stem()
         .and_then(|s| s.to_str())
         .is_some_and(|s| s == "build_script_build" || s.starts_with("build_script_build-"))
@@ -316,7 +316,7 @@ pub fn extract_unit_extra_inputs(
 ) -> Result<Vec<(String, String)>> {
     let pkg_dir = unit.manifest_path.parent().unwrap_or(Path::new("."));
     if super::inputs::is_immutable_package_dir(pkg_dir, unit.is_workspace) {
-        return Ok(Vec::new());
+        return super::user_env::inputs(unit, staging_dir);
     }
     let mut extra_inputs = Vec::new();
     let root = ws_root.unwrap_or(pkg_dir);

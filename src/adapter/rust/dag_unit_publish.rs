@@ -129,6 +129,14 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
         }
     };
     record_extra_inputs_in_ctx(ctx, ws_root.as_deref(), args.out_dir, &extra_inputs);
+    let reads_user_env = super::user_env::reads(unit);
+    let can_publish_cache = if !is_mutable && !reads_user_env && !extra_inputs.is_empty() {
+        // Its key does not say that there is something to check. The next one does.
+        super::user_env::learn(unit);
+        false
+    } else {
+        can_publish_cache
+    };
 
     // 2. Compute result_key; shared artifact names follow it, not the coarse action key
     let deterministic_rk =
@@ -370,12 +378,15 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
             target_scopes: vec![crate::core::action_cache::target_scope(&unit.manifest_path)],
         };
         if check_entry::publish(ctx.ac, &entry) {
-            super::remote::upload(ctx, unit, &entry);
+            // Another machine could not tell for which variables it was made.
+            if !reads_user_env {
+                super::remote::upload(ctx, unit, &entry);
+            }
             published.stored_key = Some(entry.action_key);
         }
 
-        // 8. Record in ActionManifest for mutable units
-        if is_mutable {
+        // 8. Record in ActionManifest for mutable units and those that read variables
+        if is_mutable || reads_user_env {
             let _ = ctx
                 .ac
                 .record_manifest_entry(action_key, extra_inputs, &result_key);

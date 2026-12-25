@@ -98,21 +98,24 @@ impl BuildScriptDirectives {
             self.watched_env.as_ref(),
         );
 
+        // A library in the package is the same wherever the package is: the contents of what
+        // is linked are in the key as well (`native_inputs`).
+        let package = self.places.as_ref().and_then(|places| places.package());
+        let known = [
+            (self.out_dir.as_deref(), "<OUT_DIR>"),
+            (package, "<PACKAGE>"),
+        ];
         let mut norm_searches = Vec::new();
         for s in &self.link_searches {
             let path = Path::new(s);
-            let norm = if let Some(ref out_dir) = self.out_dir {
-                if path == out_dir {
-                    "<OUT_DIR>".to_string()
-                } else if let Ok(rel) = path.strip_prefix(out_dir) {
-                    format!("<OUT_DIR>/{}", rel.display())
-                } else {
-                    s.clone()
-                }
-            } else {
-                s.clone()
-            };
-            norm_searches.push(norm);
+            let norm = known.iter().find_map(|(dir, name)| {
+                let inside = path.strip_prefix((*dir)?).ok()?;
+                Some(match inside.as_os_str().is_empty() {
+                    true => name.to_string(),
+                    false => format!("{name}/{}", inside.display()),
+                })
+            });
+            norm_searches.push(norm.unwrap_or_else(|| s.clone()));
         }
         norm_searches.sort();
         norm_searches.dedup();

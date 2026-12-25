@@ -27,7 +27,7 @@ pub(super) fn keys(
         .map(|r| crate::core::hash::Sha256::digest(r.to_string_lossy().as_bytes()));
 
     let mut candidate_keys = Vec::new();
-    if is_mutable {
+    if is_mutable || rust::user_env::reads(unit) {
         if let Ok(Some(manifest)) = ctx.ac.get_manifest(action_key) {
             let has_build = rust::unit_env::unit_has_build_script(unit);
             if has_build && current_directives.is_none() {

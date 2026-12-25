@@ -51,7 +51,7 @@ pub fn try_restore_build_script_cas(
         }
         if let Ok(content) = fs::read_to_string(&meta_file) {
             if let Ok(mut directives) = toml::from_str::<BuildScriptDirectives>(&content) {
-                if directives.is_fresh(pkg_dir, env_dir) {
+                if directives.settle_in(pkg_dir) && directives.is_fresh(pkg_dir, env_dir) {
                     touch_last_used_throttled(&entry_dir);
                     // An entry saved under another profile directory (`release` for a
                     // `--profile ci` that inherits it with the same settings) keeps OUT_DIR

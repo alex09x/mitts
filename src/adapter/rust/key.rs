@@ -135,9 +135,9 @@ pub fn derive_unit_action_key_context(
     }
     let mut unit_keys: HashMap<String, String> = HashMap::new();
 
-    // Gather effective environment flags (all CARGO_*, RUST_*, RUSTFLAGS, etc.)
+    // What the environment changes for every unit (CARGO_*, RUST_*, RUSTFLAGS, etc.)
     let mut effective_flags = opt.effective_compiler_args();
-    for (k, v) in crate::core::build_env::collect_relevant_env_vars() {
+    for (k, v) in crate::core::build_env::collect_unit_key_env_vars() {
         effective_flags.push(format!("ENV:{}={}", k, v));
     }
 
@@ -330,6 +330,9 @@ pub fn derive_unit_action_key_context(
             });
             u_flags.push(format!("SPLIT_DEBUGINFO_DIR={root}"));
         }
+        if super::user_env::reads(unit) {
+            u_flags.push(super::user_env::KEY_FLAG.to_string());
+        }
         // `-Z build-std` (see `build_std`): the library's crates get their own flags, the
         // project's units link against it through `noprelude` externs.
         if unit.is_std && !unit.for_host {
@@ -391,6 +394,7 @@ pub fn derive_unit_action_key_context(
         inputs_by_unit.insert(u_id.clone(), inputs);
         flags_by_unit.insert(u_id, u_flags);
     }
+    super::user_env::save();
 
     // 3. Fast in-memory topological Action Key derivation
     let planned_unit_ids: HashSet<String> = explanation.units.iter().map(|u| u.unit_id()).collect();

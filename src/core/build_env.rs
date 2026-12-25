@@ -28,6 +28,55 @@ pub fn collect_relevant_env_vars() -> Vec<(String, String)> {
     relevant_env_vars(std::env::vars())
 }
 
+/// Those of [`collect_relevant_env_vars`] that go into the key of every unit. A name that is not
+/// known here stays in, for a procedural macro may read it.
+pub fn collect_unit_key_env_vars() -> Vec<(String, String)> {
+    let vars = collect_relevant_env_vars().into_iter();
+    vars.filter(|(name, _)| !is_in_unit_keys_otherwise(name))
+        .collect()
+}
+
+/// Whether the variable is about how a command runs and what it shows, or about where packages
+/// come from: it changes nothing that rustc makes. With `RUST_BACKTRACE`, which CI often sets,
+/// or a registry's token in the keys, a cache was good only for the same settings (issue 434).
+fn has_no_effect(name: &str) -> bool {
+    let names = [
+        "CARGO_BUILD_JOBS",
+        "CARGO_LOG",
+        "RUST_BACKTRACE",
+        "RUST_LIB_BACKTRACE",
+        "RUST_LOG",
+        "RUST_LOG_STYLE",
+        "RUST_MIN_STACK",
+        "RUST_SPANTRACE",
+    ];
+    let prefixes = [
+        "CARGO_ALIAS_",
+        "CARGO_CACHE_",
+        "CARGO_CREDENTIAL_ALIAS_",
+        "CARGO_FUTURE_INCOMPAT_REPORT_",
+        "CARGO_HTTP_",
+        "CARGO_INSTALL_",
+        "CARGO_NET_",
+        "CARGO_REGISTRIES_",
+        "CARGO_REGISTRY_",
+        "CARGO_TERM_",
+        "RUST_TEST_",
+    ];
+    names.contains(&name) || prefixes.iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// Whether the variable has an effect that the key of each unit names by itself. Incremental
+/// compilation is for members only (`INCREMENTAL=1`). Every unit gets the `CARGO_PKG_*` of its
+/// own package; those of the environment are of a program that `mitts run` or a test started,
+/// and which builds something in turn, as `xtask` does.
+fn is_in_unit_keys_otherwise(name: &str) -> bool {
+    let is_incremental = name == "CARGO_INCREMENTAL"
+        || name == "CARGO_BUILD_INCREMENTAL"
+        || (name.starts_with("CARGO_PROFILE_") && name.ends_with("_INCREMENTAL"));
+    is_incremental || name.starts_with("CARGO_PKG_") || name.starts_with("CARGO_BIN_EXE_")
+}
+
 /// The compiler-relevant pairs of `vars`, sorted by name.
 fn relevant_env_vars(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, String)> {
     let mut relevant: Vec<(String, String)> = vars
@@ -41,6 +90,7 @@ fn relevant_env_vars(vars: impl Iterator<Item = (String, String)>) -> Vec<(Strin
                 || k == "MAKEFLAGS"
                 || k == "CARGO_HOME"
                 || k == "CARGO"
+                || has_no_effect(k)
             {
                 false
             } else {
@@ -93,6 +143,38 @@ mod tests {
         );
         let keys: Vec<&str> = vars.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["CARGO_PKG_NAME", "RUSTFLAGS"]);
+    }
+
+    #[test]
+    fn what_rustc_does_not_see_is_not_in_the_keys() {
+        let kept = |name: &str| {
+            let vars = [(name.to_string(), "1".to_string())];
+            !relevant_env_vars(vars.into_iter()).is_empty()
+        };
+        for name in [
+            "RUST_BACKTRACE",
+            "RUST_TEST_THREADS",
+            "CARGO_TERM_VERBOSE",
+            "CARGO_NET_RETRY",
+            "CARGO_REGISTRIES_X_TOKEN",
+            "CARGO_REGISTRY_TOKEN",
+            "CARGO_BUILD_JOBS",
+        ] {
+            assert!(!kept(name), "{name}");
+        }
+        // The record of the last build has to notice this one, the keys of units say it already.
+        for name in ["CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_INCREMENTAL"] {
+            assert!(kept(name) && is_in_unit_keys_otherwise(name), "{name}");
+        }
+        for name in [
+            "CARGO_ENCODED_RUSTFLAGS",
+            "CARGO_PROFILE_DEV_OPT_LEVEL",
+            "CARGO_BUILD_TARGET",
+            "CARGO_SOMETHING_NEW",
+            "RUST_SOMETHING_NEW",
+        ] {
+            assert!(kept(name) && !is_in_unit_keys_otherwise(name), "{name}");
+        }
     }
 
     #[test]

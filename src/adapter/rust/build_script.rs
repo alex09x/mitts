@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::build_script_directives::Places;
 pub use super::build_script_directives::{
     compute_build_script_key, detect_default_target_triple, get_target_cfgs, BuildScriptDirectives,
 };
@@ -337,6 +338,7 @@ pub(crate) fn execute_build_script_with_key(
 
     // Publish to CAS metadata and output directory atomically in a single execution entry
     if cache_enabled {
+        directives.places = Some(Places::after_run(&directives, pkg_dir, staging_dir));
         super::build_script_cas::save_build_script_cas(
             cas_artifacts_dir,
             &build_key,

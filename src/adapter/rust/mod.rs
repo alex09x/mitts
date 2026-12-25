@@ -125,6 +125,7 @@ pub mod unit_env;
 pub mod unit_inputs;
 pub mod unit_output;
 pub mod unit_watch;
+mod user_env;
 pub mod vendor_source;
 pub mod workspace_glob;
 pub mod workspace_members;

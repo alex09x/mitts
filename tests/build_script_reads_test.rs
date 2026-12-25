@@ -90,17 +90,10 @@ fn a_crate_in_the_cache_has_the_library_it_was_compiled_with() {
         ("vendor/foo-sys/src/lib.rs", FOO_SYS),
         ("vendor/foo-sys/build.rs", &script),
     ]);
-    let vendored = project.dir.join("vendor/foo-sys");
-    let files = ["Cargo.toml", "src/lib.rs", "build.rs"].map(|file| {
-        let digest = mitts::core::hash::Sha256::digest_file(&vendored.join(file)).unwrap();
-        format!("\"{file}\":\"{digest}\"")
-    });
-    let sums = format!(
-        "{{\"files\":{{{}}},\"package\":\"{}\"}}",
-        files.join(","),
-        "0".repeat(64)
+    vendored(
+        &project.dir.join("vendor/foo-sys"),
+        &["Cargo.toml", "src/lib.rs", "build.rs"],
     );
-    fs::write(vendored.join(".cargo-checksum.json"), sums).unwrap();
 
     for value in [1, 2, 1] {
         if !static_library(&project.dir.join("sys"), "foo", value) {

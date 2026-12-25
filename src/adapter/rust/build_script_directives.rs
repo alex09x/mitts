@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 mod compile_hash;
+mod places;
 mod watched;
+pub(crate) use places::Places;
 
 /// Points every directive path under `from` (the OUT_DIR the script ran with) at `to`:
 /// link and search arguments, scoped link arguments and `rustc-flags`. The spelling the
@@ -92,6 +94,10 @@ pub struct BuildScriptDirectives {
     /// Cargo replays them for a fresh build script.
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Where the package was and what the script named outside of `OUT_DIR`. `None` before the
+    /// record is written and for an override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<Places>,
 }
 
 impl BuildScriptDirectives {
@@ -280,6 +286,10 @@ impl BuildScriptDirectives {
             &self.rerun_if_env_changed,
             self.watched_env.as_ref(),
         );
+        if let Some(places) = &self.places {
+            hasher.update(b"places=");
+            hasher.update(places.text().as_bytes());
+        }
         bytes_to_hex(&hasher.finalize())
     }
 
