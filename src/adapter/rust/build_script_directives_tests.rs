@@ -42,6 +42,20 @@ fn test_compute_compile_hash_normalizes_out_dir() {
     assert_eq!(d1.compute_compile_hash(), d2.compute_compile_hash());
 }
 
+/// The key says that a variable has a path in `OUT_DIR`, wherever that is. The words that it uses
+/// for it are another value.
+#[test]
+fn a_path_in_out_dir_is_not_the_words_for_it() {
+    let hash = |out_dir: &str, value: &str| {
+        let line = format!("cargo:rustc-env=PLACE={value}");
+        let mut directives = BuildScriptDirectives::parse_stdout(&line);
+        directives.out_dir = Some(out_dir.into());
+        directives.compute_compile_hash()
+    };
+    assert_eq!(hash("/a/out", "/a/out/x"), hash("/b/out", "/b/out/x"));
+    assert_ne!(hash("/a/out", "/a/out/x"), hash("/a/out", "<OUT_DIR>/x"));
+}
+
 #[test]
 fn test_is_fresh_with_missing_file() {
     let mut dir = BuildScriptDirectives::default();
