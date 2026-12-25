@@ -48,6 +48,20 @@ fn run(root: &Path, args: &[&str], flags: &str) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
+/// `app` of `manifest`, whose lockfile has `helper`.
+fn project(root: &Path, manifest: &str, main: &str) {
+    let package = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let sum = "0".repeat(64);
+    let lock = format!(
+        "version = 3\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"helper\"]\n\n\
+         [[package]]\nname = \"helper\"\nversion = \"0.1.0\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{sum}\"\n"
+    );
+    write(root.join("app/Cargo.toml"), &format!("{package}{manifest}"));
+    write(root.join("app/Cargo.lock"), &lock);
+    write(root.join("app/src/main.rs"), main);
+}
+
 fn mitts(root: &Path, args: &[&str], flags: &str) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mitts"));
     for name in [
@@ -74,18 +88,15 @@ fn an_edited_crate_is_used_when_it_is_compiled_and_never_stored() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let copy = unpack(root);
-    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
-                    [dependencies]\nhelper = \"0.1.0\"\n";
-    let sum = "0".repeat(64);
-    let lock = format!(
-        "version = 3\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"helper\"]\n\n\
-         [[package]]\nname = \"helper\"\nversion = \"0.1.0\"\n\
-         source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"{sum}\"\n"
+    let main = "fn main() { println!(\"{}\", helper::VALUE) }
+";
+    project(
+        root,
+        "[dependencies]
+helper = \"0.1.0\"
+",
+        main,
     );
-    write(root.join("app/Cargo.toml"), manifest);
-    write(root.join("app/Cargo.lock"), &lock);
-    let main = "fn main() { println!(\"{}\", helper::VALUE) }\n";
-    write(root.join("app/src/main.rs"), main);
     assert_eq!(run(root, &[], ""), "one");
 
     let edit = "pub const VALUE: &str = \"two\";\n";
@@ -108,4 +119,51 @@ fn an_edited_crate_is_used_when_it_is_compiled_and_never_stored() {
             "{target}"
         );
     }
+}
+
+/// `mitts build` plans with the crate and `mitts test` is the first that needs it.
+#[test]
+fn a_crate_that_was_edited_before_its_first_use_is_the_edited_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let copy = unpack(root);
+    let manifest = "[dev-dependencies]
+helper = \"0.1.0\"
+";
+    project(
+        root,
+        manifest,
+        "fn main() {}
+",
+    );
+    let expects = |value: &str| {
+        let test = format!(
+            "#[test]
+fn value() {{ assert_eq!(helper::VALUE, {value:?}) }}
+"
+        );
+        write(root.join("app/tests/value.rs"), &test);
+    };
+    // The published crate is in the cache.
+    expects("one");
+    mitts(root, &["test", "--offline", "--target-dir", "other"], "");
+    expects("two");
+    for _ in 0..2 {
+        assert_eq!(run(root, &[], ""), "");
+    }
+    let record = root.join("app/target/.mitts-registry-copies");
+    let record = fs::read_to_string(record).unwrap();
+    let is_unused = |line: &str| line.starts_with("0 ") && line.ends_with("helper-0.1.0");
+    assert!(record.lines().any(is_unused), "{record}");
+
+    fs::write(
+        copy.join("src/lib.rs"),
+        "pub const VALUE: &str = \"two\";
+",
+    )
+    .unwrap();
+    mitts(root, &["test", "--offline"], "");
+    unpack(root);
+    expects("one");
+    mitts(root, &["test", "--offline", "--target-dir", "new"], "");
 }

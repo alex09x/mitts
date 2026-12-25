@@ -25,27 +25,37 @@ use std::path::{Path, PathBuf};
 const FILE: &str = ".mitts-registry-copies";
 const HEADER: &str = "mitts-registry-copies 1";
 
-/// The copies and when each was unpacked: the marker and the directory itself.
-pub(super) type Copies = BTreeMap<PathBuf, (u128, u128)>;
+pub(super) type Copies = BTreeMap<PathBuf, Copy>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Copy {
+    /// When it was unpacked: the marker and the directory itself.
+    pub stamps: (u128, u128),
+    /// Something was built with it. The others are in the lockfile, for another system for one:
+    /// they are looked at when a build needs them for the first time.
+    pub is_used: bool,
+}
 
 /// The copies in the record of `target_dir`.
 pub(super) fn load(target_dir: &Path) -> Copies {
     let text = fs::read_to_string(target_dir.join(FILE)).unwrap_or_default();
     let lines = text.strip_prefix(HEADER).unwrap_or_default().lines();
     let copy = |line: &str| {
-        let mut parts = line.splitn(3, ' ');
+        let mut parts = line.splitn(4, ' ');
+        let is_used = parts.next()? == "1";
         let mut number = || parts.next()?.parse().ok();
         let stamps = (number()?, number()?);
-        Some((parts.next()?.into(), stamps))
+        Some((parts.next()?.into(), Copy { stamps, is_used }))
     };
     lines.filter_map(copy).collect()
 }
 
 pub(super) fn save(target_dir: &Path, copies: &Copies) {
     let mut text = HEADER.to_string();
-    for (dir, (marker, top)) in copies {
+    for (dir, copy) in copies {
         if let Some(dir) = dir.to_str().filter(|dir| !dir.contains('\n')) {
-            text += &format!("\n{marker} {top} {dir}");
+            let (marker, top) = copy.stamps;
+            text += &format!("\n{} {marker} {top} {dir}", u8::from(copy.is_used));
         }
     }
     let file = target_dir.join(FILE);
@@ -78,12 +88,16 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         assert_eq!(stamps(&dir), None);
         fs::write(dir.join(CARGO_OK_MARKER), "").unwrap();
-        let copies = Copies::from([(dir.clone(), stamps(&dir).unwrap())]);
+        let copy = |is_used| Copy {
+            stamps: stamps(&dir).unwrap(),
+            is_used,
+        };
+        let copies = Copies::from([(dir.clone(), copy(true)), ("/b".into(), copy(false))]);
         save(temp.path(), &copies);
         assert_eq!(load(temp.path()), copies);
         forget(temp.path());
         assert!(load(temp.path()).is_empty());
-        fs::write(temp.path().join(FILE), "other 1\n1 2 /a").unwrap();
+        fs::write(temp.path().join(FILE), "other 1\n1 1 2 /a").unwrap();
         assert!(load(temp.path()).is_empty());
     }
 }

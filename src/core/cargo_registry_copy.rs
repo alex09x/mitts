@@ -24,7 +24,7 @@
 //! A copy whose mtimes moved is then compared with Cargo's archive of the package
 //! (`cargo_registry_verify`): only different files make it an edited copy.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -60,19 +60,41 @@ impl Built {
         Self { target_dir }
     }
 
+    /// Whether the plan, which has the packages in `dirs`, has to be made again: one of them was
+    /// not used here before, and somebody has edited it.
+    pub fn plan_is_wrong<'a>(&self, dirs: impl Iterator<Item = &'a Path>) -> bool {
+        let is_new = |dir: &&Path| {
+            let copies = copies_built();
+            copies.get(*dir).is_some_and(|copy| !copy.is_used)
+        };
+        let is_wrong = dirs.filter(is_new).any(|dir| !confirm(dir));
+        if is_wrong {
+            copies_built().clear();
+        }
+        is_wrong
+    }
+
     /// The build has succeeded with the packages in `dirs`, or it has failed (`None`): then
     /// somebody may edit a copy to make it work.
     pub fn end<'a>(self, dirs: Option<impl Iterator<Item = &'a Path>>) {
         let Some(dirs) = dirs else {
             return built::forget(&self.target_dir);
         };
-        let mut copies = copies_built().clone();
-        for dir in dirs.filter(|dir| state(dir) == Some(State::Seen(true))) {
-            if let Some(stamps) = built::stamps(dir) {
-                copies.insert(dir.to_path_buf(), stamps);
+        let used: HashSet<&Path> = dirs.collect();
+        let states = STATES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let before = copies_built().clone();
+        let mut copies = before.clone();
+        for (dir, state) in states.unwrap_or_default() {
+            let is_used = used.contains(dir.as_path());
+            if let Some(copy) = copies.get_mut(&dir).filter(|_| state == State::Built) {
+                copy.is_used |= is_used;
+            } else if state == State::Seen(true) {
+                if let Some(stamps) = built::stamps(&dir) {
+                    copies.insert(dir, built::Copy { stamps, is_used });
+                }
             }
         }
-        if copies != *copies_built() {
+        if copies != before {
             built::save(&self.target_dir, &copies);
         }
     }
@@ -94,7 +116,7 @@ fn state(dir: &Path) -> Option<State> {
 }
 
 fn look(dir: &Path) -> State {
-    let stamps = copies_built().get(dir).copied();
+    let stamps = copies_built().get(dir).map(|copy| copy.stamps);
     match stamps.is_some() && built::stamps(dir) == stamps {
         true => State::Built,
         false => State::Seen(check(dir)),

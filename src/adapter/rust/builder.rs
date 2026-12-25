@@ -280,8 +280,16 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
         );
     }
 
+    fn packages(plan: &super::types::EffectivePlanExplanation) -> impl Iterator<Item = &Path> {
+        let units = plan.units.iter();
+        units.filter_map(|unit| unit.manifest_path.parent())
+    }
     let explanation = logger.measure("plan", "native manifest & lockfile planning", || {
-        explain_plan(opt)
+        let plan = explain_plan(opt)?;
+        match copies.plan_is_wrong(packages(&plan)) {
+            true => explain_plan(opt),
+            false => Ok(plan),
+        }
     })?;
 
     if is_verbose {
@@ -311,9 +319,7 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
         && built.as_ref().is_ok_and(|(_, result)| result.success);
     let _cleaned = (!runs_next).then(|| Cleaned(target_dir.clone()));
     let succeeded = built.as_ref().is_ok_and(|(_, result)| result.success);
-    let packages = explanation.units.iter();
-    let packages = packages.filter_map(|unit| unit.manifest_path.parent());
-    copies.end(succeeded.then_some(packages));
+    copies.end(succeeded.then(|| packages(&explanation)));
     let (plan, result) = built?;
     crate::core::build_report::set_phases(phase_times(&logger));
 
