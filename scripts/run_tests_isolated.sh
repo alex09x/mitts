@@ -22,9 +22,11 @@
 # anything in the real default store changed during the run.
 #
 # Every test process gets an empty home of its own as well, through Cargo's `runner` setting
-# (not on Windows). One that leaves something in the default store of that home fails and is
-# named at the end: it would read what another test, or the user, has there. With `-c` a
-# process is one test, otherwise it is a whole test executable.
+# (not on Windows), and a directory for temporary files in it: a test cannot remove the
+# read-only directories of a store, and they stayed in /tmp (#432). A test that leaves something
+# in the default store of its home fails and is named at the end: it would read what another
+# test, or the user, has there. With `-c` a process is one test, otherwise it is a whole test
+# executable.
 #
 # Usage:
 #   scripts/run_tests_isolated.sh [mitts test arguments...]
@@ -38,7 +40,14 @@ real_home=${HOME:?HOME must be set}
 real_store=${XDG_CACHE_HOME:-$real_home/.cache}/mitts
 sandbox=$(mktemp -d "${TMPDIR:-/tmp}/mitts-test-home.XXXXXX")
 marker=$sandbox/.started
-trap 'rm -rf "$sandbox"' EXIT
+# Directories of a store may be read-only. Its files can be hard links, so they stay as they are.
+remove() {
+  rm -rf "$1" 2>/dev/null || {
+    find "$1" -type d -exec chmod u+w {} +
+    rm -rf "$1"
+  }
+}
+trap 'remove "$sandbox"' EXIT
 touch "$marker"
 cd "$repo"
 mkdir -p "$sandbox/guard"
@@ -65,8 +74,8 @@ if ! command -v cygpath >/dev/null 2>&1; then
 #!/bin/bash
 # What the test starts is its own business: a `mitts run` in it has no runner.
 unset "$ISOLATED_RUNNER"
-home=$(mktemp -d "$ISOLATED_HOMES/XXXXXXXX") || exit 99
-HOME=$home XDG_CACHE_HOME=$home/xdg "$@"
+home=$(mktemp -d "$ISOLATED_HOMES/XXXXXXXX") && mkdir "$home/tmp" || exit 99
+HOME=$home XDG_CACHE_HOME=$home/xdg TMPDIR=$home/tmp "$@"
 status=$?
 for store in "$home/.cache/mitts" "$home/xdg/mitts"; do
   if [ -e "$store" ]; then
