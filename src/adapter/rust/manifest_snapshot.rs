@@ -10,14 +10,16 @@
 
 //! Invocation-scoped manifest bytes shared by planning, keying and DAG workers.
 
-use super::manifest::CargoToml;
+use super::manifest::{CargoToml, DiscoveredTarget};
 use crate::core::hash::Sha256;
 use anyhow::{bail, Context, Result};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 type Cached<T> = OnceLock<std::result::Result<T, String>>;
@@ -35,8 +37,17 @@ struct Contents {
     probes: Mutex<HashMap<PathBuf, bool>>,
     errors: Mutex<Vec<String>>,
     /// Where Cargo's configuration is searched from for a project directory.
-    config_starts: Mutex<HashMap<PathBuf, PathBuf>>,
+    config_starts: Table<PathBuf, PathBuf>,
+    /// The plan is made, and nothing below changes any more. Before that Mitts may write the
+    /// lockfile, which marks the root of a workspace.
+    is_planned: AtomicBool,
+    config_files: Table<(PathBuf, bool), Vec<PathBuf>>,
+    workspace_roots: Table<PathBuf, PathBuf>,
+    fixed_packages: Table<PathBuf, bool>,
+    targets: Table<PathBuf, Arc<Vec<DiscoveredTarget>>>,
 }
+
+type Table<K, V> = Mutex<HashMap<K, V>>;
 
 /// Immutable first-observed manifest bytes for one plan, never a persistent cache.
 #[derive(Clone, Default)]
@@ -69,6 +80,11 @@ impl ManifestSnapshot {
             previous,
             _thread_bound: PhantomData,
         }
+    }
+
+    /// From now on what the units of the plan ask for again and again is looked for once.
+    pub(crate) fn mark_planned(&self) {
+        self.0.is_planned.store(true, Ordering::Release);
     }
 
     /// Number of distinct manifest buffers captured, excluding freshness reads.
@@ -227,16 +243,69 @@ pub(crate) fn parse(path: &Path) -> Result<CargoToml> {
 /// Where `find` says Cargo's configuration is searched from for the project in `dir`. Every
 /// unit asks for it, and the answer takes the real paths of two directories.
 pub(crate) fn config_start(dir: &Path, find: impl FnOnce() -> PathBuf) -> PathBuf {
-    let Some(snapshot) = current() else {
-        return find();
-    };
-    let known = || snapshot.0.config_starts.lock().unwrap();
-    if let Some(start) = known().get(dir) {
-        return start.clone();
+    match current() {
+        Some(snapshot) => once(&snapshot.0.config_starts, dir.to_path_buf(), find),
+        None => find(),
     }
-    let start = find();
-    known().insert(dir.to_path_buf(), start.clone());
-    start
+}
+
+fn once<K: Eq + Hash, V: Clone>(table: &Table<K, V>, key: K, find: impl FnOnce() -> V) -> V {
+    let known = || table.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(found) = known().get(&key) {
+        return found.clone();
+    }
+    // Not under the lock: `find` may ask for something else here.
+    let found = find();
+    known().insert(key, found.clone());
+    found
+}
+
+/// The snapshot of a plan that is being built. A build of 200 units asked 1,700 times which
+/// configuration files there are, with ten places to look at each time (issue 435).
+fn planned() -> Option<ManifestSnapshot> {
+    current().filter(|snapshot| snapshot.0.is_planned.load(Ordering::Acquire))
+}
+
+pub(crate) fn config_files(
+    dir: &Path,
+    with_shadowed: bool,
+    find: impl FnOnce() -> Vec<PathBuf>,
+) -> Vec<PathBuf> {
+    match planned() {
+        Some(snapshot) => {
+            let key = (dir.to_path_buf(), with_shadowed);
+            once(&snapshot.0.config_files, key, find)
+        }
+        None => find(),
+    }
+}
+
+pub(crate) fn workspace_root(manifest: &Path, find: impl FnOnce() -> PathBuf) -> PathBuf {
+    match planned() {
+        Some(snapshot) => once(&snapshot.0.workspace_roots, manifest.to_path_buf(), find),
+        None => find(),
+    }
+}
+
+/// Whether the package in `dir` is as it was published.
+pub(crate) fn is_fixed_package(dir: &Path, find: impl FnOnce() -> bool) -> bool {
+    match planned() {
+        Some(snapshot) => once(&snapshot.0.fixed_packages, dir.to_path_buf(), find),
+        None => find(),
+    }
+}
+
+/// `CargoToml::discover_targets` of the package with this manifest, empty if it has none.
+pub(crate) fn targets(manifest: &Path) -> Arc<Vec<DiscoveredTarget>> {
+    let find = || {
+        let dir = manifest.parent().unwrap_or(Path::new("."));
+        let parsed = CargoToml::from_file(manifest);
+        Arc::new(parsed.map_or_else(|_| Vec::new(), |toml| toml.discover_targets(dir)))
+    };
+    match planned() {
+        Some(snapshot) => once(&snapshot.0.targets, manifest.to_path_buf(), find),
+        None => find(),
+    }
 }
 
 /// The workspace manifest at `path` when this invocation has already parsed it, as Cargo's

@@ -118,24 +118,22 @@ pub fn compute_unit_rustc_env_with_target(
 
         let profile_name = &crate::adapter::rust::profile::profile_dir(release);
         let mitts_profile_dir = effective_td.join(profile_name);
-        if let Ok(toml) = CargoToml::from_file(&unit.manifest_path) {
-            for b in toml.discover_targets(pkg_dir) {
-                if b.kind == "bin" {
-                    let req_ok = b
-                        .required_features
-                        .as_ref()
-                        .is_none_or(|reqs| reqs.iter().all(|r| unit.features.contains(r)));
-                    if req_ok {
-                        let mitts_bin = mitts_profile_dir.join(format!(
-                            "{}{}",
-                            b.name,
-                            exe_suffix_in(&mitts_profile_dir)
-                        ));
-                        env.insert(
-                            format!("CARGO_BIN_EXE_{}", b.name),
-                            mitts_bin.to_string_lossy().to_string(),
-                        );
-                    }
+        for b in super::manifest_snapshot::targets(&unit.manifest_path).iter() {
+            if b.kind == "bin" {
+                let req_ok = b
+                    .required_features
+                    .as_ref()
+                    .is_none_or(|reqs| reqs.iter().all(|r| unit.features.contains(r)));
+                if req_ok {
+                    let mitts_bin = mitts_profile_dir.join(format!(
+                        "{}{}",
+                        b.name,
+                        exe_suffix_in(&mitts_profile_dir)
+                    ));
+                    env.insert(
+                        format!("CARGO_BIN_EXE_{}", b.name),
+                        mitts_bin.to_string_lossy().to_string(),
+                    );
                 }
             }
         }

@@ -56,9 +56,11 @@ pub fn discover_clippy_config(start_dir: &Path) -> Option<PathBuf> {
 ///    Rule 2 also covers `<cache root>/sources/src-<digest>/<name>-<version>/`, the store of a
 ///    registry other than crates.io, a mirror or a vendor directory.
 pub fn is_immutable_package_dir(package_dir: &Path, is_workspace: bool) -> bool {
-    if is_workspace {
-        return false;
-    }
+    let find = || is_published_package(package_dir);
+    !is_workspace && super::manifest_snapshot::is_fixed_package(package_dir, find)
+}
+
+fn is_published_package(package_dir: &Path) -> bool {
     let cargo_home =
         crate::core::SourceStore::active_cargo_home().unwrap_or_else(|| PathBuf::from(".cargo"));
     let cargo_registry_src = cargo_home.join("registry").join("src");

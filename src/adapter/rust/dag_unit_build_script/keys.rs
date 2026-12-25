@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use crate::adapter::rust::build_script_directives::in_package::IN_PACKAGE;
 use crate::adapter::rust::build_script_directives::BuildScriptDirectives;
 use crate::adapter::rust::build_script_purity::BuildScriptPurity;
 use crate::adapter::rust::dag_cache::ExecutionContext;
@@ -248,7 +249,9 @@ pub(super) fn register_watched_in_ctx(
     }
     if let Some(files_map) = ctx.tracked_extra_files {
         let mut guard = files_map.lock().unwrap();
-        for (file_rel, expected_hash) in &directives.rerun_if_changed_hashes {
+        let watched = directives.rerun_if_changed_hashes.iter();
+        let watched = watched.filter(|(_, digest)| *digest != IN_PACKAGE);
+        for (file_rel, expected_hash) in watched {
             let fpath = if Path::new(file_rel).is_absolute() {
                 PathBuf::from(file_rel)
             } else {

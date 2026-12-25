@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::build_script_directives::in_package::{Package, IN_PACKAGE};
 use super::build_script_directives::Places;
 pub use super::build_script_directives::{
     compute_build_script_key, detect_default_target_triple, get_target_cfgs, BuildScriptDirectives,
@@ -307,13 +308,17 @@ pub(crate) fn execute_build_script_with_key(
             })
             .collect(),
     );
+    let package = Package::new(pkg_dir, unit.is_workspace);
     for file_rel in &directives.rerun_if_changed {
         let p = if Path::new(file_rel).is_absolute() {
             PathBuf::from(file_rel)
         } else {
             pkg_dir.join(file_rel)
         };
-        let h = Sha256::digest_path_recursive(&p).unwrap_or_else(|_| "<missing>".to_string());
+        let h = match package.has_unchanged(file_rel) {
+            true => IN_PACKAGE.to_string(),
+            false => Sha256::digest_path_recursive(&p).unwrap_or_else(|_| "<missing>".to_string()),
+        };
         directives
             .rerun_if_changed_hashes
             .insert(file_rel.clone(), h);

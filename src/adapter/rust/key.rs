@@ -125,6 +125,7 @@ pub fn derive_unit_action_key_context(
     let opt = &selected;
     explanation.manifest_snapshot.verify_fresh()?;
     let _manifest_scope = explanation.manifest_snapshot.enter();
+    explanation.manifest_snapshot.mark_planned();
     let active_tc = super::compiler_resolve::active_toolchain()?;
     if explanation.toolchain.version != active_tc.toolchain.version {
         anyhow::bail!(
