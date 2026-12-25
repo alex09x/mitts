@@ -89,18 +89,16 @@ pub fn parse_dep_info_full(d_path: &Path, root: Option<&Path>) -> Result<ParsedD
     let mut in_deps = false;
 
     for line in content.lines() {
-        let line = line.trim();
         if let Some(rest) = line.strip_prefix("# env-dep:") {
-            let rest = rest.trim();
-            if let Some((var, val)) = rest.split_once('=') {
-                parsed
-                    .env_deps
-                    .push((var.trim().to_string(), Some(unescape_env_value(val.trim()))));
-            } else if !rest.is_empty() {
-                parsed.env_deps.push((rest.to_string(), None));
-            }
+            // With the spaces: they are part of the value.
+            let (name, value) = match rest.split_once('=') {
+                Some((name, value)) => (name, Some(unescape_env_value(value))),
+                None => (rest, None),
+            };
+            parsed.env_deps.push((unescape_env_value(name), value));
             continue;
         }
+        let line = line.trim();
         if line.starts_with('#') {
             continue;
         }
@@ -236,7 +234,7 @@ mod tests {
         std::fs::write(
             &d,
             "x.exe: src/main.rs\n\n# env-dep:CARGO_MANIFEST_DIR=D:\\\\a\\\\_temp\\\\project\n\
-             # env-dep:MULTI=one\\ntwo\n# env-dep:UNSET\n",
+             # env-dep:MULTI=one\\ntwo\n# env-dep:UNSET\n# env-dep:SPACES= one \n",
         )
         .unwrap();
         let parsed = super::parse_dep_info_full(&d, None).unwrap();
@@ -249,6 +247,7 @@ mod tests {
                 ),
                 ("MULTI".to_string(), Some("one\ntwo".to_string())),
                 ("UNSET".to_string(), None),
+                ("SPACES".to_string(), Some(" one ".to_string())),
             ]
         );
     }

@@ -24,7 +24,7 @@
 //! A copy whose mtimes moved is then compared with Cargo's archive of the package
 //! (`cargo_registry_verify`): only different files make it an edited copy.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -32,7 +32,122 @@ use std::sync::Mutex;
 /// The marker Cargo writes once a package is fully unpacked.
 pub const CARGO_OK_MARKER: &str = ".cargo-ok";
 
-static STATES: Mutex<Option<HashMap<PathBuf, bool>>> = Mutex::new(None);
+mod built;
+pub use built::forget;
+
+/// What is known of a copy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// Every file was looked at: whether the copy is untouched.
+    Seen(bool),
+    /// The target directory was built with it ([`Built`]).
+    Built,
+    /// It was taken for untouched on that account, and is edited. The plan stays as it was made.
+    Edited,
+}
+
+static STATES: Mutex<Option<HashMap<PathBuf, State>>> = Mutex::new(None);
+/// The record of the target directory that is being built.
+static BUILT: Mutex<built::Copies> = Mutex::new(built::Copies::new());
+
+/// While it lives, the copies `target_dir` was built with are taken for untouched.
+pub struct Built {
+    target_dir: PathBuf,
+}
+
+impl Built {
+    pub fn in_target(target_dir: &Path) -> Self {
+        *copies_built() = built::load(target_dir);
+        let target_dir = target_dir.to_path_buf();
+        Self { target_dir }
+    }
+
+    /// Whether the plan, which has the packages in `dirs`, has to be made again: one of them was
+    /// not used here before, and somebody has edited it.
+    pub fn plan_is_wrong<'a>(&self, dirs: impl Iterator<Item = &'a Path>) -> bool {
+        let is_new = |dir: &&Path| {
+            let copies = copies_built();
+            copies.get(*dir).is_some_and(|copy| !copy.is_used)
+        };
+        let is_wrong = dirs.filter(is_new).any(|dir| !confirm(dir));
+        if is_wrong {
+            copies_built().clear();
+        }
+        is_wrong
+    }
+
+    /// The build has succeeded with the packages in `dirs`, or it has failed (`None`): then
+    /// somebody may edit a copy to make it work.
+    pub fn end<'a>(self, dirs: Option<impl Iterator<Item = &'a Path>>) {
+        let Some(dirs) = dirs else {
+            return built::forget(&self.target_dir);
+        };
+        let used: HashSet<&Path> = dirs.collect();
+        let states = STATES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let before = copies_built().clone();
+        let mut copies = before.clone();
+        for (dir, state) in states.unwrap_or_default() {
+            let is_used = used.contains(dir.as_path());
+            if state == State::Edited {
+                // From now on its own files are its key.
+                copies.remove(&dir);
+            } else if let Some(copy) = copies.get_mut(&dir).filter(|_| state == State::Built) {
+                copy.is_used |= is_used;
+            } else if state == State::Seen(true) {
+                if let Some(stamps) = built::stamps(&dir) {
+                    copies.insert(dir, built::Copy { stamps, is_used });
+                }
+            }
+        }
+        if copies != before {
+            built::save(&self.target_dir, &copies);
+        }
+    }
+}
+
+impl Drop for Built {
+    fn drop(&mut self) {
+        copies_built().clear();
+    }
+}
+
+fn copies_built() -> std::sync::MutexGuard<'static, built::Copies> {
+    BUILT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn state(dir: &Path) -> Option<State> {
+    let states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    states.as_ref()?.get(dir).copied()
+}
+
+fn look(dir: &Path) -> State {
+    let stamps = copies_built().get(dir).map(|copy| copy.stamps);
+    match stamps.is_some() && built::stamps(dir) == stamps {
+        true => State::Built,
+        false => State::Seen(check(dir)),
+    }
+}
+
+/// Whether what was compiled from `dir` may go into the shared cache as the published package:
+/// looks at every file if that has not been done for this build.
+pub fn confirm(dir: &Path) -> bool {
+    match state(dir) {
+        Some(State::Built) => {
+            let is_untouched = check(dir);
+            let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+            let states = states.get_or_insert_with(HashMap::new);
+            let found = match is_untouched {
+                true => State::Seen(true),
+                false => State::Edited,
+            };
+            states.insert(dir.to_path_buf(), found);
+            is_untouched
+        }
+        Some(State::Edited) => false,
+        Some(State::Seen(is_untouched)) => is_untouched,
+        None => true,
+    }
+}
 
 /// Forgets what earlier plans in this process found; called when a plan starts.
 pub fn reset() {
@@ -42,21 +157,16 @@ pub fn reset() {
 /// True when `dir` holds Cargo's marker and nothing in it changed after the unpack.
 /// A directory without the marker is not a finished Cargo copy: false.
 pub fn is_pristine(dir: &Path) -> bool {
-    if let Some(known) = STATES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|m| m.get(dir).copied())
-    {
-        return known;
+    if let Some(known) = state(dir) {
+        return known != State::Seen(false);
     }
-    let pristine = check(dir);
+    let found = look(dir);
     STATES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
-        .insert(dir.to_path_buf(), pristine);
-    pristine
+        .insert(dir.to_path_buf(), found);
+    found != State::Seen(false)
 }
 
 /// Checks many copies at once (a plan's registry packages), so the walks of a large graph
@@ -80,17 +190,17 @@ pub fn prime(dirs: &[PathBuf]) {
         .clamp(1, cap)
         .min(todo.len());
     let cursor = std::sync::atomic::AtomicUsize::new(0);
-    let found: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::with_capacity(todo.len()));
+    let found: Mutex<Vec<(PathBuf, State)>> = Mutex::new(Vec::with_capacity(todo.len()));
     std::thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| loop {
                 let i = cursor.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(dir) = todo.get(i) else { break };
-                let pristine = check(dir);
+                let state = look(dir);
                 found
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .push(((*dir).clone(), pristine));
+                    .push(((*dir).clone(), state));
             });
         }
     });

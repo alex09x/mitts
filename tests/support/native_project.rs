@@ -49,8 +49,21 @@ impl Project {
 
     /// The text on stderr of a command that succeeds.
     pub fn mitts(&self, args: &[&str]) -> String {
+        self.mitts_with(args, &[])
+    }
+
+    pub fn mitts_with(&self, args: &[&str], variables: &[(&str, &str)]) -> String {
         let mut command = Command::new(env!("CARGO_BIN_EXE_mitts"));
-        for name in ["CARGO_TARGET_DIR", "RUSTFLAGS"] {
+        // A test has the `OUT_DIR` of its own package, and CI sets some of the others.
+        for name in [
+            "CARGO_LOG",
+            "CARGO_TARGET_DIR",
+            "CARGO_TERM_COLOR",
+            "OUT_DIR",
+            "RUSTFLAGS",
+            "RUST_BACKTRACE",
+            "RUST_LOG",
+        ] {
             command.env_remove(name);
         }
         let output = command
@@ -61,6 +74,7 @@ impl Project {
             .env("CARGO_HOME", self.dir.join("cargo"))
             .env("MITTS_FAST_LOCK", "1")
             .env("CARGO_INCREMENTAL", self.incremental)
+            .envs(variables.iter().copied())
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -113,6 +127,21 @@ pub fn static_library(dir: &Path, name: &str, value: u8) -> bool {
         fs::remove_file(file).unwrap();
     }
     ar.is_ok_and(|status| status.success())
+}
+
+/// Makes the package in `dir` one of a vendored registry: with the digests of its `files`.
+pub fn vendored(dir: &Path, files: &[&str]) {
+    let digest = |file: &&str| {
+        let digest = mitts::core::hash::Sha256::digest_file(&dir.join(file)).unwrap();
+        format!("\"{file}\":\"{digest}\"")
+    };
+    let files: Vec<String> = files.iter().map(digest).collect();
+    let package = "0".repeat(64);
+    let sums = format!(
+        "{{\"files\":{{{}}},\"package\":\"{package}\"}}",
+        files.join(",")
+    );
+    fs::write(dir.join(".cargo-checksum.json"), sums).unwrap();
 }
 
 pub fn manifest(name: &str, rest: &str) -> String {

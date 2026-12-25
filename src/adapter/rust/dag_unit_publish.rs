@@ -76,7 +76,7 @@ pub(crate) struct PublishArgs<'a> {
     pub dest_binary: Option<&'a Path>,
     pub output: &'a RustcOutput,
     pub out_dir_purity: Option<&'a super::build_script_purity::BuildScriptPurity>,
-    pub out_dir: Option<&'a Path>,
+    pub directives: &'a super::build_script_directives::BuildScriptDirectives,
 }
 
 /// What became of rustc's outputs.
@@ -112,7 +112,7 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
         args.staging_dir,
         ws_root.as_deref(),
         args.out_dir_purity,
-        args.out_dir,
+        Some(args.directives),
     );
     let (extra_inputs, can_publish_cache) = match extra_inputs_res {
         Ok(extra) => (
@@ -128,7 +128,14 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
             (Vec::new(), false)
         }
     };
-    record_extra_inputs_in_ctx(ctx, ws_root.as_deref(), args.out_dir, &extra_inputs);
+    let out_dir = args.directives.out_dir.as_deref();
+    record_extra_inputs_in_ctx(ctx, ws_root.as_deref(), out_dir, &extra_inputs);
+    // The key of a crate from a registry is that of the published package.
+    let package = unit.manifest_path.parent();
+    let is_published = || package.is_none_or(crate::core::cargo_registry_copy::confirm);
+    let can_publish_cache = can_publish_cache && (is_mutable || is_published());
+    // The key does not say what the result depends on beside it.
+    let has_inputs = is_mutable || !extra_inputs.is_empty();
 
     // 2. Compute result_key; shared artifact names follow it, not the coarse action key
     let deterministic_rk =
@@ -370,12 +377,15 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
             target_scopes: vec![crate::core::action_cache::target_scope(&unit.manifest_path)],
         };
         if check_entry::publish(ctx.ac, &entry) {
-            super::remote::upload(ctx, unit, &entry);
+            // Another machine could not tell for which variables it was made.
+            if is_mutable || !has_inputs {
+                super::remote::upload(ctx, unit, &entry);
+            }
             published.stored_key = Some(entry.action_key);
         }
 
-        // 8. Record in ActionManifest for mutable units
-        if is_mutable {
+        // 8. Record in ActionManifest for mutable units and those that read variables
+        if has_inputs {
             let _ = ctx
                 .ac
                 .record_manifest_entry(action_key, extra_inputs, &result_key);

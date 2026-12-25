@@ -73,7 +73,7 @@ pub fn run_native_dag_build(
     let mut initial_env_vars = std::collections::BTreeMap::new();
     for unit in &explanation.units {
         for var in &unit.env_vars {
-            if var == "OUT_DIR"
+            if (var == "OUT_DIR" && super::unit_env::unit_has_build_script(unit))
                 || super::env_macro_scope::holds_checkout_path(var)
                 || var == "CARGO_CRATE_NAME"
                 || var == "CARGO_BIN_NAME"

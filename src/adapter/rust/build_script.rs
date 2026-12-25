@@ -16,6 +16,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::build_script_directives::in_package::{Package, IN_PACKAGE};
+use super::build_script_directives::Places;
 pub use super::build_script_directives::{
     compute_build_script_key, detect_default_target_triple, get_target_cfgs, BuildScriptDirectives,
 };
@@ -220,6 +222,11 @@ pub(crate) fn execute_build_script_with_key(
         );
     }
 
+    // The key is that of the published package. What the script makes of an edited copy, which
+    // the plan did not notice, is for this build only.
+    let is_published = !super::inputs::is_immutable_package_dir(pkg_dir, unit.is_workspace)
+        || crate::core::cargo_registry_copy::confirm(pkg_dir);
+
     // 2. Cache miss: compile and execute build.rs
     let out_dir = staging_dir
         .join(profile_name)
@@ -306,13 +313,17 @@ pub(crate) fn execute_build_script_with_key(
             })
             .collect(),
     );
+    let package = Package::new(pkg_dir, unit.is_workspace);
     for file_rel in &directives.rerun_if_changed {
         let p = if Path::new(file_rel).is_absolute() {
             PathBuf::from(file_rel)
         } else {
             pkg_dir.join(file_rel)
         };
-        let h = Sha256::digest_path_recursive(&p).unwrap_or_else(|_| "<missing>".to_string());
+        let h = match package.has_unchanged(file_rel) {
+            true => IN_PACKAGE.to_string(),
+            false => Sha256::digest_path_recursive(&p).unwrap_or_else(|_| "<missing>".to_string()),
+        };
         directives
             .rerun_if_changed_hashes
             .insert(file_rel.clone(), h);
@@ -336,7 +347,8 @@ pub(crate) fn execute_build_script_with_key(
     }
 
     // Publish to CAS metadata and output directory atomically in a single execution entry
-    if cache_enabled {
+    if cache_enabled && is_published {
+        directives.places = Some(Places::after_run(&directives, pkg_dir, staging_dir));
         super::build_script_cas::save_build_script_cas(
             cas_artifacts_dir,
             &build_key,

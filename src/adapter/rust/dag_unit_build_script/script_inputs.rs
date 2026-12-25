@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use crate::core::build_env::{recorded, PACKAGE_VARS};
 use crate::core::hash::Sha256;
 use std::collections::HashMap;
 use std::path::Path;
@@ -38,12 +39,18 @@ pub fn collect_script_inputs(
         inputs.insert(key, Sha256::digest_file(&p).ok()?);
     }
     for (var, _) in parsed.env_deps {
-        if var.starts_with("CARGO_") || extra_env.is_some_and(|e| e.contains_key(&var)) {
+        let is_set = PACKAGE_VARS.contains(&var.as_str())
+            || [
+                "CARGO_CRATE_NAME",
+                "CARGO_MANIFEST_DIR",
+                "CARGO_MANIFEST_PATH",
+            ]
+            .contains(&&*var);
+        if is_set || extra_env.is_some_and(|env| env.contains_key(&var)) {
             continue;
         }
-        let val = crate::adapter::rust::cargo_config::config_env_lookup(env_dir, &var)
-            .unwrap_or_else(|| "__UNSET__".to_string());
-        inputs.insert(format!("env:{var}"), Sha256::digest(val.as_bytes()));
+        let value = crate::adapter::rust::cargo_config::config_env_lookup(env_dir, &var);
+        inputs.insert(format!("env:{var}"), recorded(value.as_deref()));
     }
     Some(inputs)
 }

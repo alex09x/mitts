@@ -104,6 +104,10 @@ impl FastBuildLock {
         } else if lock.rustflags != std::env::var("RUSTFLAGS").ok() {
             return FreshnessResult::Stale("RUSTFLAGS changed".to_string());
         }
+        let macro_env = lock.macro_env.as_ref();
+        if macro_env.is_some_and(|digest| *digest != super::build_env::macro_env_digest()) {
+            return FreshnessResult::Stale("Environment of a procedural macro changed".to_string());
+        }
         for (var, expected_val) in &lock.tracked_env_vars {
             if &std::env::var(var).ok() != expected_val {
                 return FreshnessResult::Stale(format!(
@@ -382,6 +386,9 @@ impl FastBuildLock {
             clippy_configs,
             tracked_extra_files: ext.tracked_extra_files.cloned().unwrap_or_default(),
             tracked_env_vars: ext.tracked_env_vars.cloned().unwrap_or_default(),
+            macro_env: ext
+                .has_impure_macros
+                .then(super::build_env::macro_env_digest),
             outputs: output_snaps,
             stderr: args.stderr.map(|s| s.to_string()),
             root_binary_env: ext.root_binary_env.cloned().unwrap_or_default(),

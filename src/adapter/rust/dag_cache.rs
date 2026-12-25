@@ -81,14 +81,21 @@ pub(super) fn restore(
         return Ok(false);
     }
     let is_mutable = super::unit_inputs::is_mutable_unit(unit);
-    let candidate_keys = candidates::keys(
-        unit,
-        action_key,
-        ctx,
-        current_directives,
-        purity,
-        is_mutable,
-    );
+    let candidates = || {
+        candidates::keys(
+            unit,
+            action_key,
+            ctx,
+            current_directives,
+            purity,
+            is_mutable,
+        )
+    };
+    // A crate from a registry seldom has more inputs than its key says.
+    let candidate_keys = match is_mutable {
+        true => candidates(),
+        false => vec![action_key.to_string()],
+    };
 
     if candidate_keys.is_empty() {
         if std::env::var_os("MITTS_LOG_KEYS").is_some() {
@@ -113,12 +120,13 @@ pub(super) fn restore(
     let in_store = |o: &crate::core::action_cache::CachedOutput| {
         fs::metadata(ctx.cas.object_path(&o.cas_hash)).is_ok_and(|m| m.len() == o.file_size)
     };
-    let found = super::dag_unit_publish::check_entry::find(
-        ctx.ac,
-        candidate_keys,
-        metadata_only,
-        |entry| entry.outputs.iter().all(in_store),
-    );
+    let find = |keys: Vec<String>| {
+        super::dag_unit_publish::check_entry::find(ctx.ac, keys, metadata_only, |entry| {
+            entry.outputs.iter().all(in_store)
+        })
+    };
+    let found = find(candidate_keys);
+    let found = found.or_else(|| find((!is_mutable).then(candidates)?));
     let (effective_key, mut matched_entry) = match found {
         Some((key, entry)) => (key, Some(entry)),
         None => (action_key.to_string(), None),

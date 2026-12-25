@@ -73,20 +73,17 @@ impl BuildScriptDirectives {
         let mut sorted_envs: Vec<_> = self.envs.iter().collect();
         sorted_envs.sort_by_key(|(k, _)| *k);
         for (k, v) in sorted_envs {
-            hasher.update(b"env:");
+            let out_dir = self.out_dir.as_ref().map(|dir| dir.to_string_lossy());
+            let out_dir = out_dir.filter(|dir| v.contains(dir.as_ref()));
+            // A script may also print `<OUT_DIR>` itself.
+            hasher.update(match out_dir {
+                Some(_) => b"env-path:".as_slice(),
+                None => b"env:",
+            });
             hasher.update(k.as_bytes());
             hasher.update(b"=");
-            let norm_v = if let Some(ref out_dir) = self.out_dir {
-                let out_str = out_dir.to_string_lossy();
-                if v.contains(out_str.as_ref()) {
-                    v.replace(out_str.as_ref(), "<OUT_DIR>")
-                } else {
-                    v.to_string()
-                }
-            } else {
-                v.to_string()
-            };
-            hasher.update(norm_v.as_bytes());
+            let norm_v = out_dir.map(|dir| v.replace(dir.as_ref(), "<OUT_DIR>"));
+            hasher.update(norm_v.as_ref().unwrap_or(v).as_bytes());
             hasher.update(b"\n");
         }
         // A watched input may affect generated files even when the script emits
@@ -98,21 +95,24 @@ impl BuildScriptDirectives {
             self.watched_env.as_ref(),
         );
 
+        // A library in the package is the same wherever the package is: the contents of what
+        // is linked are in the key as well (`native_inputs`).
+        let package = self.places.as_ref().and_then(|places| places.package());
+        let known = [
+            (self.out_dir.as_deref(), "<OUT_DIR>"),
+            (package, "<PACKAGE>"),
+        ];
         let mut norm_searches = Vec::new();
         for s in &self.link_searches {
             let path = Path::new(s);
-            let norm = if let Some(ref out_dir) = self.out_dir {
-                if path == out_dir {
-                    "<OUT_DIR>".to_string()
-                } else if let Ok(rel) = path.strip_prefix(out_dir) {
-                    format!("<OUT_DIR>/{}", rel.display())
-                } else {
-                    s.clone()
-                }
-            } else {
-                s.clone()
-            };
-            norm_searches.push(norm);
+            let norm = known.iter().find_map(|(dir, name)| {
+                let inside = path.strip_prefix((*dir)?).ok()?;
+                Some(match inside.as_os_str().is_empty() {
+                    true => name.to_string(),
+                    false => format!("{name}/{}", inside.display()),
+                })
+            });
+            norm_searches.push(norm.unwrap_or_else(|| s.clone()));
         }
         norm_searches.sort();
         norm_searches.dedup();

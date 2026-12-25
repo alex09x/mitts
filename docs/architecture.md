@@ -169,14 +169,21 @@ Build scripts are compiled and executed by Mitts and their results are cached.
 - **Base key:** the build script's sources, package, features, target, profile,
   tracked environment and build-dependency keys. On Linux also the versions of the C and
   C++ compilers a script would find and of glibc, so one cache can serve several
-  distributions without mixing their C objects.
+  distributions without mixing their C objects. `NUM_JOBS`, `CARGO` and `CARGO_HOME` are not in
+  it: they differ between machines and commands, and Cargo runs no script again for them.
 - **Execution entry:** the directives it printed (`rustc-cfg`, `rustc-link-lib`,
   `rustc-env`, …), its `OUT_DIR`, and the freshness evidence it declared:
   content hashes of `rerun-if-changed` paths and values of
   `rerun-if-env-changed` variables.
 - A cached execution is reused only if every declared path still has the same
   content hash and every declared variable has the same value. Otherwise the
-  script runs again.
+  script runs again. Files in the package of a registry crate are not looked at: such a package
+  does not change.
+- The record says where the package was. When it is somewhere else, in Mitts' store and not in
+  Cargo's registry for one, its directory is changed in everything the script printed. If a
+  generated file or a `cfg` names the old place, the script runs again. So it does if a file or directory
+  that it named outside of `OUT_DIR` was there after the run and is gone now, such as a library
+  that it had downloaded to the user's cache directory.
 - The script runs in its own staging directory with Cargo's standard
   environment (`OUT_DIR`, `TARGET`, `HOST`, `PROFILE`, `CARGO_FEATURE_*`, …).
   It is not an OS-level sandbox: a script that reads undeclared files or
@@ -241,6 +248,23 @@ workspace and never shared.
 - Unsupported cases are reported as unsupported, not as a successful build.
 
 ## 10. Sharing boundaries
+
+Of the environment, the key of every unit has the `CARGO_*` and `RUST_*` variables, except those
+that change nothing rustc makes: `RUST_BACKTRACE`, `RUST_LOG`, `CARGO_TERM_*`, `CARGO_NET_*`,
+`CARGO_HTTP_*`, the settings and tokens of registries and some more (`core/build_env.rs`).
+Incremental compilation is noted for members only.
+
+Which variables a registry crate reads with `env!` is known when rustc has compiled it: they may
+come from a macro of another crate or from a generated file. If it has read one that neither
+Mitts nor its build script sets, the variables are stored as inputs of the result, and it is
+found again only with the same values (`adapter::rust::user_env`). What a procedural macro reads
+while it runs is not known. A crate that depends on a macro declared in `impure-proc-macros` has
+a digest of the variables that are left out in its key, without those that are secrets.
+
+Mitts notices when somebody has edited a crate in `$CARGO_HOME/registry/src`. It looks at every
+file of the packages for that, unless the last build into the target directory succeeded with
+them. An edit after that is noticed as with Cargo: in another target directory, after
+`mitts clean`, or when the crate has to be compiled again.
 
 Registry and Git dependencies can be reused across local checkouts. Workspace
 members and path dependencies stay in the checkout by default. Set

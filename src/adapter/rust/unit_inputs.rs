@@ -300,10 +300,14 @@ pub fn is_file_in_unit_coarse_inputs(
         || is_file_in_scanned_tree(&cleaned_pkg, &cleaned_file, true)
 }
 
-fn is_build_script_dep_info(path: &Path) -> bool {
-    path.file_stem()
-        .and_then(|s| s.to_str())
-        .is_some_and(|s| s == "build_script_build" || s.starts_with("build_script_build-"))
+/// Whether the dep-info in `path` is that of the unit's build script. A library may have the same
+/// name.
+pub(super) fn is_build_script_dep_info(path: &Path, has_script: bool) -> bool {
+    has_script
+        && path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s == "build_script_build" || s.starts_with("build_script_build-"))
 }
 
 /// Discovers unit extra inputs (e.g., test helpers, included files) from the compiler's .d dep-info.
@@ -312,12 +316,13 @@ pub fn extract_unit_extra_inputs(
     staging_dir: &Path,
     ws_root: Option<&Path>,
     out_dir_purity: Option<&super::build_script_purity::BuildScriptPurity>,
-    out_dir: Option<&Path>,
+    directives: Option<&super::build_script_directives::BuildScriptDirectives>,
 ) -> Result<Vec<(String, String)>> {
     let pkg_dir = unit.manifest_path.parent().unwrap_or(Path::new("."));
     if super::inputs::is_immutable_package_dir(pkg_dir, unit.is_workspace) {
-        return Ok(Vec::new());
+        return super::user_env::inputs(staging_dir, directives);
     }
+    let out_dir = directives.and_then(|directives| directives.out_dir.as_deref());
     let mut extra_inputs = Vec::new();
     let root = ws_root.unwrap_or(pkg_dir);
     let cleaned_root = clean_path(root);
@@ -330,14 +335,14 @@ pub fn extract_unit_extra_inputs(
     for entry in entries {
         let p = entry?.path();
         if p.extension().is_some_and(|e| e == "d") {
-            found_d = true;
             // The build script compiles into the same staging directory. Its own inputs
             // are tracked by its key and its run (directives and the OUT_DIR hash, checked
             // on restore); its `env-dep:CARGO_MANIFEST_DIR` recorded for the library made
             // every other checkout miss an identical key (issue 297, Mailcraft's i18n).
-            if is_build_script_dep_info(&p) {
+            if is_build_script_dep_info(&p, out_dir.is_some()) {
                 continue;
             }
+            found_d = true;
             let parsed = super::dep_info::parse_dep_info_full(&p, Some(root))?;
             for file_path in parsed.files {
                 let cleaned_file = clean_path(&file_path);
@@ -364,7 +369,7 @@ pub fn extract_unit_extra_inputs(
             for (var, val_opt) in parsed.env_deps {
                 let hash = match (var.as_str(), out_dir_purity) {
                     ("OUT_DIR", Some(purity)) => Sha256::digest(purity.out_dir_hash.as_bytes()),
-                    _ => Sha256::digest(val_opt.as_deref().unwrap_or("__UNSET__").as_bytes()),
+                    _ => crate::core::build_env::recorded(val_opt.as_deref()),
                 };
                 extra_inputs.push((format!("env:{var}"), hash));
             }
@@ -398,9 +403,9 @@ pub fn resolve_unit_result_key(
     staging_dir: &Path,
     ws_root: Option<&Path>,
     out_dir_purity: Option<&super::build_script_purity::BuildScriptPurity>,
-    out_dir: Option<&Path>,
+    directives: Option<&super::build_script_directives::BuildScriptDirectives>,
 ) -> Option<String> {
     let extra =
-        extract_unit_extra_inputs(unit, staging_dir, ws_root, out_dir_purity, out_dir).ok()?;
+        extract_unit_extra_inputs(unit, staging_dir, ws_root, out_dir_purity, directives).ok()?;
     Some(compute_composite_result_key(base_key, &extra))
 }

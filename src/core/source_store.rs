@@ -405,6 +405,12 @@ impl RegistryLookup {
 
     /// Cargo's unpacked copy of the package, only while it is untouched: this is what may
     /// be copied into the shared source store.
+    pub fn find_to_copy_in_src(&self, name: &str, version: &str) -> Option<PathBuf> {
+        self.find_in_src(name, version)
+            .filter(|c| super::cargo_registry_copy::confirm(c))
+    }
+
+    /// Cargo's unpacked copy of the package that a build may use.
     pub fn find_in_src(&self, name: &str, version: &str) -> Option<PathBuf> {
         self.src_copies(name, version)
             .find(|c| super::cargo_registry_copy::is_pristine(c))

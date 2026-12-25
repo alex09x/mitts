@@ -90,17 +90,10 @@ fn a_crate_in_the_cache_has_the_library_it_was_compiled_with() {
         ("vendor/foo-sys/src/lib.rs", FOO_SYS),
         ("vendor/foo-sys/build.rs", &script),
     ]);
-    let vendored = project.dir.join("vendor/foo-sys");
-    let files = ["Cargo.toml", "src/lib.rs", "build.rs"].map(|file| {
-        let digest = mitts::core::hash::Sha256::digest_file(&vendored.join(file)).unwrap();
-        format!("\"{file}\":\"{digest}\"")
-    });
-    let sums = format!(
-        "{{\"files\":{{{}}},\"package\":\"{}\"}}",
-        files.join(","),
-        "0".repeat(64)
+    vendored(
+        &project.dir.join("vendor/foo-sys"),
+        &["Cargo.toml", "src/lib.rs", "build.rs"],
     );
-    fs::write(vendored.join(".cargo-checksum.json"), sums).unwrap();
 
     for value in [1, 2, 1] {
         if !static_library(&project.dir.join("sys"), "foo", value) {
@@ -169,4 +162,27 @@ fn read_by_a_macro(incremental: &'static str) {
     assert_eq!(project.run().0, 1);
     project.write("ws/notes.md", "two\n");
     assert_eq!(project.run().0, 0);
+}
+
+/// It is not among the sources of the project, which are looked at first.
+#[test]
+fn a_part_of_the_script_may_lie_beside_the_project() {
+    let script = "include!(\"../shared.rs\");\n\
+                  fn main() {\n\
+                      println!(\"cargo:rerun-if-changed=build.rs\");\n\
+                      println!(\"cargo:rustc-env=VALUE={VALUE}\");\n\
+                  }\n";
+    let project = Project::new(&[
+        ("ws/Cargo.toml", &manifest("app", "")),
+        ("ws/build.rs", script),
+        (
+            "ws/src/main.rs",
+            "fn main() { println!(\"{}\", env!(\"VALUE\")) }\n",
+        ),
+    ]);
+    for value in ["one", "two"] {
+        let shared = format!("const VALUE: &str = {value:?};\n");
+        project.write("shared.rs", &shared);
+        assert_eq!(project.run(), (1, value.to_string()));
+    }
 }

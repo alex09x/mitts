@@ -125,6 +125,7 @@ pub fn derive_unit_action_key_context(
     let opt = &selected;
     explanation.manifest_snapshot.verify_fresh()?;
     let _manifest_scope = explanation.manifest_snapshot.enter();
+    explanation.manifest_snapshot.mark_planned();
     let active_tc = super::compiler_resolve::active_toolchain()?;
     if explanation.toolchain.version != active_tc.toolchain.version {
         anyhow::bail!(
@@ -135,11 +136,12 @@ pub fn derive_unit_action_key_context(
     }
     let mut unit_keys: HashMap<String, String> = HashMap::new();
 
-    // Gather effective environment flags (all CARGO_*, RUST_*, RUSTFLAGS, etc.)
+    // What the environment changes for every unit (CARGO_*, RUST_*, RUSTFLAGS, etc.)
     let mut effective_flags = opt.effective_compiler_args();
-    for (k, v) in crate::core::build_env::collect_relevant_env_vars() {
+    for (k, v) in crate::core::build_env::collect_unit_key_env_vars() {
         effective_flags.push(format!("ENV:{}={}", k, v));
     }
+    let macro_env = format!("MACRO_ENV={}", crate::core::build_env::macro_env_digest());
 
     // Target triple and effective Cargo config rustflags
     let target_triple = resolve_effective_target_triple(opt, &explanation.toolchain);
@@ -330,6 +332,10 @@ pub fn derive_unit_action_key_context(
             });
             u_flags.push(format!("SPLIT_DEBUGINFO_DIR={root}"));
         }
+        if super::key_flags::unit_has_impure_proc_macro(unit, None)? {
+            u_flags.push(macro_env.clone());
+        }
+        u_flags.extend(super::user_env::key_flag(unit));
         // `-Z build-std` (see `build_std`): the library's crates get their own flags, the
         // project's units link against it through `noprelude` externs.
         if unit.is_std && !unit.for_host {

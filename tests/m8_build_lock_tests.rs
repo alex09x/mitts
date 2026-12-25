@@ -76,6 +76,7 @@ fn test_m8_build_lock_profile_package_feature_toolchain_mismatch() {
         clippy_configs: vec![],
         tracked_extra_files: std::collections::BTreeMap::new(),
         tracked_env_vars: std::collections::BTreeMap::new(),
+        macro_env: None,
         outputs: vec![],
         stderr: None,
         root_binary_env: Default::default(),

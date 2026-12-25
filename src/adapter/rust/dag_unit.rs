@@ -211,7 +211,7 @@ pub(crate) fn execute_unit(
                 &staging_dir,
                 ws_root.as_deref(),
                 final_purity.as_ref(),
-                directives.out_dir.as_deref(),
+                Some(&directives),
             );
             let early_rk = if !ctx.is_cache_enabled || final_key.contains(":unhashable:") {
                 super::dag_unit_publish::taint_unhashable_key(
@@ -368,7 +368,7 @@ pub(crate) fn execute_unit(
             dest_binary: dest_binary.as_deref(),
             output: &output,
             out_dir_purity: final_purity.as_ref(),
-            out_dir: directives.out_dir.as_deref(),
+            directives: &directives,
         })?;
     crate::core::metrics::record_publish_duration(t_pub.elapsed());
 

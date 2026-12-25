@@ -95,7 +95,7 @@ impl Request {
     /// The files that an argument may stand for, as `/x/libfoo.a`, `../libfoo.a`,
     /// `-Wl,-force_load,/x/libfoo.a`, `/MANIFESTINPUT:C:\x\app.manifest` or `-Tlink.x`. The linker
     /// also looks up some names in the library directories.
-    fn files_in(&self, argument: &str, bases: &[&Path]) -> Vec<PathBuf> {
+    pub(super) fn files_in(&self, argument: &str, bases: &[&Path]) -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = Vec::new();
         for word in argument.split(',').chain([argument]) {
             let after = |mark: char| word.split_once(mark).map(|(_, rest)| rest);

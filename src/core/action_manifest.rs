@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: MIT OR Apache-2.0
  */
 
+use crate::core::build_env::recorded;
 use crate::core::hash::Sha256;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -85,22 +86,9 @@ impl ActionManifest {
             let mut matches = true;
             for (path_str, expected_hash) in &entry.extra_inputs {
                 if let Some(var_name) = path_str.strip_prefix("env:") {
-                    let actual_hash = if let Some(env) = effective_env {
-                        if let Some(val) = env.get(var_name) {
-                            Sha256::digest(val.as_bytes())
-                        } else {
-                            match std::env::var(var_name) {
-                                Ok(v) => Sha256::digest(v.as_bytes()),
-                                Err(_) => Sha256::digest(b"__UNSET__"),
-                            }
-                        }
-                    } else {
-                        match std::env::var(var_name) {
-                            Ok(v) => Sha256::digest(v.as_bytes()),
-                            Err(_) => Sha256::digest(b"__UNSET__"),
-                        }
-                    };
-                    if actual_hash != *expected_hash {
+                    let given = effective_env.and_then(|env| env.get(var_name)).cloned();
+                    let value = given.or_else(|| std::env::var(var_name).ok());
+                    if recorded(value.as_deref()) != *expected_hash {
                         log_mismatch(path_str, "value differs");
                         matches = false;
                         break;

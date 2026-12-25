@@ -111,6 +111,9 @@ pub(super) fn record_state_and_trace(
             root_binary_link_args.push(format!("-L{}", cas_artifacts.display()));
         }
 
+        let is_impure = |unit| super::super::key_flags::unit_has_impure_proc_macro(unit, None);
+        let mut impure = explanation.units.iter().map(is_impure);
+
         let _ = FastBuildLock::record_state_with_options(
             &RecordStateArgs {
                 project_dir,
@@ -135,6 +138,7 @@ pub(super) fn record_state_and_trace(
                 extra_package_dirs: &extra_pkg_dirs,
                 tracked_extra_files: Some(&plan.tracked_extra_files),
                 tracked_env_vars: Some(&plan.tracked_env_vars),
+                has_impure_macros: impure.any(|is_impure| is_impure.unwrap_or(true)),
                 has_complete_inputs: !plan.inputs_incomplete,
                 root_binary_env,
                 root_binary_link_args: &root_binary_link_args,

@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 mod compile_hash;
+pub(crate) mod in_package;
+mod places;
 mod watched;
+pub(crate) use places::Places;
 
 /// Points every directive path under `from` (the OUT_DIR the script ran with) at `to`:
 /// link and search arguments, scoped link arguments and `rustc-flags`. The spelling the
@@ -92,6 +95,10 @@ pub struct BuildScriptDirectives {
     /// Cargo replays them for a fresh build script.
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Where the package was and what the script named outside of `OUT_DIR`. `None` before the
+    /// record is written and for an override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<Places>,
 }
 
 impl BuildScriptDirectives {
@@ -186,7 +193,8 @@ impl BuildScriptDirectives {
     /// content hashes. Variables are read as the script sees them: `[env]` of the Cargo
     /// configs of `env_dir` (see `cargo_config::env_config_dir`), then the environment.
     pub fn is_fresh(&self, pkg_dir: &Path, env_dir: &Path) -> bool {
-        if !self.script_inputs_fresh(pkg_dir, env_dir) {
+        let package = in_package::Package::new(pkg_dir, false);
+        if !self.script_inputs_fresh(pkg_dir, env_dir, &package) {
             return false;
         }
         // Check rerun-if-env-changed
@@ -210,12 +218,16 @@ impl BuildScriptDirectives {
                 return false;
             }
             for (file_rel, expected_hash) in &self.rerun_if_changed_hashes {
+                if package.has_unchanged(file_rel) {
+                    continue;
+                }
                 let fpath = if Path::new(file_rel).is_absolute() {
                     PathBuf::from(file_rel)
                 } else {
                     pkg_dir.join(file_rel)
                 };
-                if expected_hash == "<missing>" {
+                // Somebody has edited the package since the script ran, or the file is missing.
+                if expected_hash == in_package::IN_PACKAGE || expected_hash == "<missing>" {
                     return false;
                 } else {
                     if !fpath.exists() {
@@ -242,12 +254,19 @@ impl BuildScriptDirectives {
         }
     }
 
-    fn script_inputs_fresh(&self, pkg_dir: &Path, env_dir: &Path) -> bool {
+    fn script_inputs_fresh(
+        &self,
+        pkg_dir: &Path,
+        env_dir: &Path,
+        package: &in_package::Package,
+    ) -> bool {
         self.script_inputs.iter().all(|(key, expected)| {
             if let Some(var) = key.strip_prefix("env:") {
-                let val = super::cargo_config::config_env_lookup(env_dir, var)
-                    .unwrap_or_else(|| "__UNSET__".to_string());
-                return Sha256::digest(val.as_bytes()) == *expected;
+                let value = super::cargo_config::config_env_lookup(env_dir, var);
+                return crate::core::build_env::recorded(value.as_deref()) == *expected;
+            }
+            if package.has_unchanged(key) {
+                return true;
             }
             let path = if Path::new(key).is_absolute() {
                 PathBuf::from(key)
@@ -280,6 +299,10 @@ impl BuildScriptDirectives {
             &self.rerun_if_env_changed,
             self.watched_env.as_ref(),
         );
+        if let Some(places) = &self.places {
+            hasher.update(b"places=");
+            hasher.update(places.text().as_bytes());
+        }
         bytes_to_hex(&hasher.finalize())
     }
 
