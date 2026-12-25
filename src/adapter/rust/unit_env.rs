@@ -358,25 +358,49 @@ pub fn apply_runtime_execution_env(
     }
 
     let cargo_bin = super::compiler::resolve_cargo();
-    if !merged.contains_key("CARGO") {
+    let is_whole = |cargo: &String| Path::new(cargo).is_absolute();
+    if !merged.get("CARGO").is_some_and(is_whole) {
         cmd.env("CARGO", &cargo_bin);
     }
-    if let Some(parent) = cargo_bin.parent().filter(|p| !p.as_os_str().is_empty()) {
-        let current_path = std::env::var_os("PATH").unwrap_or_default();
-        let mut paths = vec![parent.to_path_buf()];
-        paths.extend(std::env::split_paths(&current_path));
-        if let Ok(new_path) = std::env::join_paths(paths) {
-            cmd.env("PATH", new_path);
-        }
+    let current = merged.get("PATH").map(std::ffi::OsString::from);
+    let current = current.or_else(|| std::env::var_os("PATH"));
+    if let Some(path) = path_with_cargo(&cargo_bin, current.unwrap_or_default()) {
+        cmd.env("PATH", path);
     }
 
     super::runtime_library_path::apply(cmd, plan, release);
 }
 
+/// `path` with the directory of `cargo` at the end, `None` when it has it. The order stays as it
+/// is, as with Cargo: in front, a directory of a version manager's shims hid the programs that
+/// came first (issue 431).
+fn path_with_cargo(cargo: &Path, path: std::ffi::OsString) -> Option<std::ffi::OsString> {
+    let dir = cargo.parent().filter(|dir| dir.is_absolute())?;
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if dirs.iter().any(|other| other == dir) {
+        return None;
+    }
+    dirs.push(dir.to_path_buf());
+    std::env::join_paths(dirs).ok()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::exe_suffix_in;
+    use super::{exe_suffix_in, path_with_cargo};
     use std::path::Path;
+
+    #[test]
+    fn the_directory_of_cargo_does_not_change_the_order_of_path() {
+        let root = std::env::temp_dir();
+        let dirs = ["first", "shims", "last"].map(|dir| root.join(dir));
+        let join = |dirs: &[std::path::PathBuf]| std::env::join_paths(dirs).unwrap();
+        let cargo = dirs[1].join("cargo");
+        assert_eq!(path_with_cargo(&cargo, join(&dirs)), None);
+        let without = [dirs[0].clone(), dirs[2].clone()];
+        let with = [&without[..], &dirs[1..2]].concat();
+        assert_eq!(path_with_cargo(&cargo, join(&without)), Some(join(&with)));
+        assert_eq!(path_with_cargo(Path::new("cargo"), join(&dirs)), None);
+    }
 
     #[test]
     fn the_suffix_comes_from_the_target_directory_not_the_checkout_path() {
