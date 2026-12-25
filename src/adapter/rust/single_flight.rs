@@ -41,18 +41,23 @@ pub fn single_flight_key(unit: &PlannedCompilationUnit, action_key: &str) -> Str
     else {
         return versioned_action_lock_key(action_key);
     };
-    // Each test executable asks for all of `tests/`: a file is read once.
-    let digest = crate::core::watched::digest_file;
-    let mut files = Vec::new();
-    if super::unit_inputs::scan_dir_inputs_with(dir, pkg_dir, &mut files, digest).is_err() {
-        return versioned_action_lock_key(action_key);
+    // Each test executable asks for all of `tests/`: once in a build is enough, for the lock
+    // decides nothing but who waits.
+    let files = super::manifest_snapshot::source_tree(dir, || {
+        let digest = crate::core::watched::digest_file;
+        let mut files = Vec::new();
+        super::unit_inputs::scan_dir_inputs_with(dir, pkg_dir, &mut files, digest).ok()?;
+        files.sort();
+        let line = |(path, digest): (String, String)| format!("{path}={digest}\n");
+        Some(files.into_iter().map(line).collect::<String>().into())
+    });
+    match files {
+        Some(files) => {
+            let payload = format!("{SINGLE_FLIGHT_LOCK_NAMESPACE}:{action_key}\n{files}");
+            Sha256::digest(payload.as_bytes())
+        }
+        None => versioned_action_lock_key(action_key),
     }
-    files.sort();
-    let mut payload = format!("{SINGLE_FLIGHT_LOCK_NAMESPACE}:{action_key}\n");
-    for (path, digest) in files {
-        payload.push_str(&format!("{path}={digest}\n"));
-    }
-    Sha256::digest(payload.as_bytes())
 }
 
 #[cfg(test)]

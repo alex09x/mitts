@@ -45,6 +45,8 @@ struct Contents {
     workspace_roots: Table<PathBuf, PathBuf>,
     fixed_packages: Table<PathBuf, bool>,
     targets: Table<PathBuf, Arc<Vec<DiscoveredTarget>>>,
+    /// What `single_flight` says about a directory of sources.
+    source_trees: Table<PathBuf, Option<Arc<str>>>,
 }
 
 type Table<K, V> = Mutex<HashMap<K, V>>;
@@ -291,6 +293,13 @@ pub(crate) fn workspace_root(manifest: &Path, find: impl FnOnce() -> PathBuf) ->
 pub(crate) fn is_fixed_package(dir: &Path, find: impl FnOnce() -> bool) -> bool {
     match planned() {
         Some(snapshot) => once(&snapshot.0.fixed_packages, dir.to_path_buf(), find),
+        None => find(),
+    }
+}
+
+pub(crate) fn source_tree(dir: &Path, find: impl FnOnce() -> Option<Arc<str>>) -> Option<Arc<str>> {
+    match planned() {
+        Some(snapshot) => once(&snapshot.0.source_trees, dir.to_path_buf(), find),
         None => find(),
     }
 }
