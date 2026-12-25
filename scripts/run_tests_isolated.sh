@@ -38,7 +38,9 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 real_home=${HOME:?HOME must be set}
 real_store=${XDG_CACHE_HOME:-$real_home/.cache}/mitts
-sandbox=$(mktemp -d "${TMPDIR:-/tmp}/mitts-test-home.XXXXXX")
+# On macOS `TMPDIR` ends with a slash. The paths of the tests must not have two in a row.
+temporary=${TMPDIR:-/tmp}
+sandbox=$(mktemp -d "${temporary%/}/mitts-test-home.XXXXXX")
 marker=$sandbox/.started
 # Directories of a store may be read-only. Its files can be hard links, so they stay as they are.
 remove() {
