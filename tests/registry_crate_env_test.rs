@@ -21,10 +21,10 @@ const CONFIG: &str = "[source.crates-io]\nreplace-with = \"vendored\"\n\
 
 /// `app` prints what `reader` has read.
 fn project(reader: &str, macros: &str) -> Project {
-    project_with_script(reader, "fn main() {}\n", macros)
+    project_of(&[("src/lib.rs", reader)], macros)
 }
 
-fn project_with_script(reader: &str, script: &str, macros: &str) -> Project {
+fn project_of(reader: &[(&str, &str)], macros: &str) -> Project {
     let manifests = [
         manifest("app", "[dependencies]\nreader = \"0.1\"\n"),
         manifest("reader", "[dependencies]\nmacros = \"0.1\"\n"),
@@ -36,16 +36,16 @@ fn project_with_script(reader: &str, script: &str, macros: &str) -> Project {
         ("ws/.cargo/config.toml", CONFIG),
         ("ws/src/main.rs", main),
         ("vendor/reader/Cargo.toml", &manifests[1]),
-        ("vendor/reader/src/lib.rs", reader),
-        ("vendor/reader/build.rs", script),
         ("vendor/macros/Cargo.toml", &manifests[2]),
         ("vendor/macros/src/lib.rs", macros),
     ]);
+    let mut files = vec!["Cargo.toml"];
+    for (file, text) in reader {
+        project.write(&format!("vendor/reader/{file}"), text);
+        files.push(file);
+    }
     let vendor = project.dir.join("vendor");
-    vendored(
-        &vendor.join("reader"),
-        &["Cargo.toml", "src/lib.rs", "build.rs"],
-    );
+    vendored(&vendor.join("reader"), &files);
     vendored(&vendor.join("macros"), &["Cargo.toml", "src/lib.rs"]);
     project
 }
@@ -95,19 +95,63 @@ fn a_macro_of_another_crate_reads_the_variable() {
         let (_, printed) = build(&project, &[("MY_SETTING", value)]);
         assert_eq!(printed, format!("Some({value:?})"));
     }
-    // Before 0.6.11 the result was stored as if nothing had been read. It is not found.
-    let log = project.mitts_with(&["build"], &[("MITTS_LOG_KEYS", "1"), ("MY_SETTING", "x")]);
-    let flags_of = |package: &str| {
+    assert_eq!(with_mark(&project), ["reader"]);
+    project.mitts(&["clean"]);
+    assert_eq!(build(&project, &[("MY_SETTING", "two")]).0, 1);
+}
+
+/// The packages with a mark in the key. Before 0.6.11 their results were stored as if they had read
+/// nothing: these are not found.
+fn with_mark(project: &Project) -> Vec<&'static str> {
+    let variables = [("MITTS_LOG_KEYS", "1"), ("MY_SETTING", "other")];
+    let log = project.mitts_with(&["build"], &variables);
+    let has_mark = |package: &&str| {
         let start = format!("[mitts::unit_key] {package}@");
         let at = log
             .find(&start)
             .unwrap_or_else(|| panic!("{package}: {log}"));
-        log[at..].lines().nth(1).unwrap().to_string()
+        let flags = log[at..].lines().nth(1).unwrap();
+        flags.contains("USER_ENV_UNSEEN=1")
     };
-    let has = |package: &str| flags_of(package).contains("USER_ENV_OF_MACROS=1");
-    assert!(has("reader") && !has("macros") && !has("app"));
-    project.mitts(&["clean"]);
-    assert_eq!(build(&project, &[("MY_SETTING", "two")]).0, 1);
+    let packages = ["app", "macros", "reader"].into_iter();
+    packages.filter(has_mark).collect()
+}
+
+#[test]
+fn an_included_file_reads_the_variable() {
+    let part = "pub const VALUE: Option<&str> = option_env!(\"MY_SETTING\");\n";
+    let files = [
+        ("src/lib.rs", "include!(\"value.inc\");\n"),
+        ("src/value.inc", part),
+    ];
+    let project = project_of(&files, "");
+    // Until rustc has said it.
+    assert_eq!(with_mark(&project), ["reader"]);
+    for value in ["one", "two", "one"] {
+        project.mitts(&["clean"]);
+        let (_, printed) = build(&project, &[("MY_SETTING", value)]);
+        assert_eq!(printed, format!("Some({value:?})"));
+    }
+}
+
+/// Its dep-info is not that of a build script.
+#[test]
+fn a_library_may_be_called_like_a_build_script() {
+    let read = "pub const VALUE: Option<&str> = option_env!(\"MY_SETTING\");\n";
+    let named = "[dependencies]\nmacros = \"0.1\"\n[lib]\nname = \"build_script_build\"\n";
+    let project = project(read, "");
+    project.write("vendor/reader/Cargo.toml", &manifest("reader", named));
+    vendored(
+        &project.dir.join("vendor/reader"),
+        &["Cargo.toml", "src/lib.rs"],
+    );
+    let main = "fn main() { println!(\"{:?}\", build_script_build::VALUE) }\n";
+    project.write("ws/src/main.rs", main);
+    for value in ["one", "two", "one"] {
+        project.mitts(&["clean"]);
+        let (_, printed) = build(&project, &[("MY_SETTING", value)]);
+        assert_eq!(printed, format!("Some({value:?})"));
+    }
 }
 
 /// With its spaces, whatever its name looks like, and unset is not a value.
@@ -121,8 +165,14 @@ fn the_value_is_taken_as_it_is() {
         Some("one"),
         None,
     ];
-    // Mitts sets variables with such names, but not these.
-    for name in ["MY_SETTING", "CARGO_PKG_CUSTOM", "CARGO_BIN_EXE_tool"] {
+    // Mitts sets variables with such names, but not these. (`reader` has no build script.)
+    let names = [
+        "MY_SETTING",
+        "CARGO_PKG_CUSTOM",
+        "CARGO_BIN_EXE_tool",
+        "OUT_DIR",
+    ];
+    for name in names {
         let reader = format!("pub const VALUE: Option<&str> = option_env!(\"{name}\");\n");
         let project = project(&reader, "");
         for clean in [false, true] {
@@ -146,7 +196,7 @@ fn a_build_script_that_has_read_the_variable_is_compiled_again() {
                       println!(\"cargo:rerun-if-changed=build.rs\");\n\
                   }\n";
     let reader = "pub const VALUE: &str = env!(\"VALUE\");\n";
-    let project = project_with_script(reader, script, "");
+    let project = project_of(&[("src/lib.rs", reader), ("build.rs", script)], "");
     for value in ["0", "1", "0"] {
         let (_, printed) = build(&project, &[("RUST_BACKTRACE", value)]);
         assert_eq!(printed, format!("{:?}", format!("Some({value:?})")));
@@ -161,13 +211,19 @@ fn a_declared_macro_may_read_how_the_program_is_run() {
         "[dependencies]\nmacros = { path = \"macros\" }\n[workspace]\nmembers = [\"macros\"]\n\
          [workspace.metadata.mitts]\nimpure-proc-macros = [\"macros\"]\n",
     );
+    for name in ["RUST_LOG", "CARGO_LOG"] {
+        read_by_a_macro(name, &app);
+    }
+}
+
+fn read_by_a_macro(name: &str, app: &str) {
     let level = "extern crate proc_macro;\n\
                  #[proc_macro]\n\
                  pub fn level(_: proc_macro::TokenStream) -> proc_macro::TokenStream {\n\
                      format!(\"{:?}\", std::env::var(\"RUST_LOG\").unwrap_or_default()).parse().unwrap()\n\
                  }\n";
     let project = Project::new(&[
-        ("ws/Cargo.toml", &app),
+        ("ws/Cargo.toml", app),
         (
             "ws/src/main.rs",
             "fn main() { println!(\"{}\", macros::level!()) }\n",
@@ -176,11 +232,11 @@ fn a_declared_macro_may_read_how_the_program_is_run() {
             "ws/macros/Cargo.toml",
             &manifest("macros", "[lib]\nproc-macro = true\n"),
         ),
-        ("ws/macros/src/lib.rs", level),
+        ("ws/macros/src/lib.rs", &level.replace("RUST_LOG", name)),
     ]);
     assert_eq!(build(&project, &[]).1, "");
     for level in ["info", "debug", "info"] {
-        assert_eq!(build(&project, &[("RUST_LOG", level)]).1, level);
+        assert_eq!(build(&project, &[(name, level)]).1, level, "{name}");
     }
     assert_eq!(build(&project, &[]).1, "");
 }

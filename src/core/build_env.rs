@@ -29,24 +29,6 @@ pub const PACKAGE_VARS: [&str; 14] = [
     "CARGO_PKG_VERSION_PRE",
 ];
 
-/// Variables about how a program runs and what it shows. They are in no key, but for that of a
-/// crate whose procedural macro the project has declared to be impure: it may read them.
-pub const RUN_VARS: [&str; 13] = [
-    "RUST_BACKTRACE",
-    "RUST_LIB_BACKTRACE",
-    "RUST_LOG",
-    "RUST_LOG_STYLE",
-    "RUST_MIN_STACK",
-    "RUST_SPANTRACE",
-    "RUST_TEST_NOCAPTURE",
-    "RUST_TEST_SHUFFLE",
-    "RUST_TEST_SHUFFLE_SEED",
-    "RUST_TEST_THREADS",
-    "RUST_TEST_TIME_DOCTEST",
-    "RUST_TEST_TIME_INTEGRATION",
-    "RUST_TEST_TIME_UNIT",
-];
-
 /// The value of a variable in the record of a result: its digest, or that there was none.
 pub fn recorded(value: Option<&str>) -> String {
     value.map_or("unset".to_string(), |value| {
@@ -84,7 +66,23 @@ pub fn collect_unit_key_env_vars() -> Vec<(String, String)> {
 /// come from: it changes nothing that rustc makes. With `RUST_BACKTRACE`, which CI often sets,
 /// or a registry's token in the keys, a cache was good only for the same settings (issue 434).
 fn has_no_effect(name: &str) -> bool {
-    let names = ["CARGO_BUILD_JOBS", "CARGO_LOG"];
+    let names = [
+        "CARGO_BUILD_JOBS",
+        "CARGO_LOG",
+        "RUST_BACKTRACE",
+        "RUST_LIB_BACKTRACE",
+        "RUST_LOG",
+        "RUST_LOG_STYLE",
+        "RUST_MIN_STACK",
+        "RUST_SPANTRACE",
+        "RUST_TEST_NOCAPTURE",
+        "RUST_TEST_SHUFFLE",
+        "RUST_TEST_SHUFFLE_SEED",
+        "RUST_TEST_THREADS",
+        "RUST_TEST_TIME_DOCTEST",
+        "RUST_TEST_TIME_INTEGRATION",
+        "RUST_TEST_TIME_UNIT",
+    ];
     let prefixes = [
         "CARGO_ALIAS_",
         "CARGO_CACHE_",
@@ -97,9 +95,21 @@ fn has_no_effect(name: &str) -> bool {
         "CARGO_REGISTRY_",
         "CARGO_TERM_",
     ];
-    names.contains(&name)
-        || RUN_VARS.contains(&name)
-        || prefixes.iter().any(|prefix| name.starts_with(prefix))
+    names.contains(&name) || prefixes.iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// A digest of the variables that [`collect_unit_key_env_vars`] leaves out. A procedural macro that
+/// the project has declared to be impure may read them. Not those that every unit gets another
+/// value of, nor the secrets of registries.
+pub fn macro_env_digest() -> String {
+    let is_left_out = |name: &str| {
+        let is_secret = name.ends_with("_TOKEN") || name.ends_with("_SECRET_KEY");
+        let is_known = PACKAGE_VARS.contains(&name) || name == "CARGO_TERM_COLOR";
+        (has_no_effect(name) || is_in_unit_keys_otherwise(name)) && !is_secret && !is_known
+    };
+    let vars = std::env::vars().filter(|(name, _)| is_left_out(name));
+    let vars: std::collections::BTreeMap<String, String> = vars.collect();
+    Sha256::digest(format!("{vars:?}").as_bytes())
 }
 
 /// Whether the variable has an effect that the key of each unit names by itself. Incremental

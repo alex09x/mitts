@@ -54,6 +54,9 @@ pub struct FastBuildLock {
     pub tracked_extra_files: BTreeMap<PathBuf, String>,
     #[serde(default)]
     pub tracked_env_vars: BTreeMap<String, Option<String>>,
+    /// [`super::build_env::macro_env_digest`], when a procedural macro may read these variables.
+    #[serde(default)]
+    pub macro_env: Option<String>,
     pub outputs: Vec<FileSnapshot>,
     #[serde(default)]
     pub stderr: Option<String>,
@@ -106,6 +109,7 @@ pub struct RecordStateOptions<'a> {
     pub extra_package_dirs: &'a [PathBuf],
     pub tracked_extra_files: Option<&'a BTreeMap<PathBuf, String>>,
     pub tracked_env_vars: Option<&'a BTreeMap<String, Option<String>>>,
+    pub has_impure_macros: bool,
     pub has_complete_inputs: bool,
     pub root_binary_env: Option<&'a std::collections::HashMap<String, String>>,
     pub root_binary_link_args: &'a [String],

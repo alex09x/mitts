@@ -141,10 +141,7 @@ pub fn derive_unit_action_key_context(
     for (k, v) in crate::core::build_env::collect_unit_key_env_vars() {
         effective_flags.push(format!("ENV:{}={}", k, v));
     }
-    let run_vars = crate::core::build_env::RUN_VARS.iter();
-    let run_vars: Vec<String> = run_vars
-        .filter_map(|name| Some(format!("MACRO_ENV:{name}={}", std::env::var(name).ok()?)))
-        .collect();
+    let macro_env = format!("MACRO_ENV={}", crate::core::build_env::macro_env_digest());
 
     // Target triple and effective Cargo config rustflags
     let target_triple = resolve_effective_target_triple(opt, &explanation.toolchain);
@@ -230,7 +227,7 @@ pub fn derive_unit_action_key_context(
 
     let lock_checksums = load_lock_checksums(&explanation.manifest_path);
 
-    let macros_read_env = super::user_env::with_such_macros(&explanation.units);
+    let unseen_env = super::user_env::unseen(&explanation.units);
 
     // 2. Parallel resolution of unit dep-info inputs and compiler flags
     let unit_preps = parallel_map_chunks(&explanation.units, |unit| {
@@ -338,13 +335,13 @@ pub fn derive_unit_action_key_context(
             u_flags.push(format!("SPLIT_DEBUGINFO_DIR={root}"));
         }
         if super::key_flags::unit_has_impure_proc_macro(unit, None)? {
-            u_flags.extend_from_slice(&run_vars);
+            u_flags.push(macro_env.clone());
         }
         if super::user_env::reads(unit) {
             u_flags.push(super::user_env::KEY_FLAG.to_string());
         }
-        if macros_read_env.contains(&unit.unit_id()) {
-            u_flags.push(super::user_env::MACROS_FLAG.to_string());
+        if unseen_env.contains(&unit.unit_id()) {
+            u_flags.push(super::user_env::UNSEEN_FLAG.to_string());
         }
         // `-Z build-std` (see `build_std`): the library's crates get their own flags, the
         // project's units link against it through `noprelude` externs.

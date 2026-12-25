@@ -255,9 +255,10 @@ that change nothing rustc makes: `RUST_BACKTRACE`, `RUST_LOG`, `CARGO_TERM_*`, `
 Incremental compilation is noted for members only. A registry crate that reads a variable with
 `env!` is compiled again when it changes: which crates do is found once and kept in the cache
 (`adapter::rust::user_env`). A crate can get such an `env!` from a macro of another one, as with
-`defmt`: then Mitts knows when rustc has compiled it. What a procedural macro reads while it runs is not known. A crate
-that depends on a macro declared in `impure-proc-macros` has `RUST_LOG`, `RUST_BACKTRACE` and
-the other variables of `RUN_VARS` in its key too.
+`defmt`, or from a file that it includes: then Mitts knows when rustc has compiled it. What a
+procedural macro reads while it runs is not known. A crate that depends on a macro declared in
+`impure-proc-macros` has a digest of the variables that are left out in its key, without those
+that are secrets.
 
 Mitts notices when somebody has edited a crate in `$CARGO_HOME/registry/src`. It looks at every
 file of the packages for that, unless the last build into the target directory succeeded with

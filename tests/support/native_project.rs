@@ -54,7 +54,8 @@ impl Project {
 
     pub fn mitts_with(&self, args: &[&str], variables: &[(&str, &str)]) -> String {
         let mut command = Command::new(env!("CARGO_BIN_EXE_mitts"));
-        for name in ["CARGO_TARGET_DIR", "RUSTFLAGS"] {
+        // A test has the `OUT_DIR` of its own package.
+        for name in ["CARGO_TARGET_DIR", "OUT_DIR", "RUSTFLAGS"] {
             command.env_remove(name);
         }
         let output = command
