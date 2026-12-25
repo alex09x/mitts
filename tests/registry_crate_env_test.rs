@@ -95,6 +95,17 @@ fn a_macro_of_another_crate_reads_the_variable() {
         let (_, printed) = build(&project, &[("MY_SETTING", value)]);
         assert_eq!(printed, format!("Some({value:?})"));
     }
+    // Before 0.6.11 the result was stored as if nothing had been read. It is not found.
+    let log = project.mitts_with(&["build"], &[("MITTS_LOG_KEYS", "1"), ("MY_SETTING", "x")]);
+    let flags_of = |package: &str| {
+        let start = format!("[mitts::unit_key] {package}@");
+        let at = log
+            .find(&start)
+            .unwrap_or_else(|| panic!("{package}: {log}"));
+        log[at..].lines().nth(1).unwrap().to_string()
+    };
+    let has = |package: &str| flags_of(package).contains("USER_ENV_OF_MACROS=1");
+    assert!(has("reader") && !has("macros") && !has("app"));
     project.mitts(&["clean"]);
     assert_eq!(build(&project, &[("MY_SETTING", "two")]).0, 1);
 }

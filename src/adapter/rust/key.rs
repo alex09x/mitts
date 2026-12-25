@@ -230,6 +230,8 @@ pub fn derive_unit_action_key_context(
 
     let lock_checksums = load_lock_checksums(&explanation.manifest_path);
 
+    let macros_read_env = super::user_env::with_such_macros(&explanation.units);
+
     // 2. Parallel resolution of unit dep-info inputs and compiler flags
     let unit_preps = parallel_map_chunks(&explanation.units, |unit| {
         let pkg_dir = resolve_unit_pkg_dir(unit);
@@ -340,6 +342,9 @@ pub fn derive_unit_action_key_context(
         }
         if super::user_env::reads(unit) {
             u_flags.push(super::user_env::KEY_FLAG.to_string());
+        }
+        if macros_read_env.contains(&unit.unit_id()) {
+            u_flags.push(super::user_env::MACROS_FLAG.to_string());
         }
         // `-Z build-std` (see `build_std`): the library's crates get their own flags, the
         // project's units link against it through `noprelude` externs.

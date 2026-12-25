@@ -14,7 +14,10 @@ use super::*;
 fn dirs() -> (tempfile::TempDir, [PathBuf; 4]) {
     let temp = tempfile::tempdir().unwrap();
     let dirs = ["foo-0.1.1", "store/foo-0.1.1", "staging/out", "home/lib"];
-    let dirs = dirs.map(|dir| temp.path().join(dir));
+    let dirs = dirs.map(|dir| {
+        dir.split('/')
+            .fold(temp.path().to_path_buf(), |path, part| path.join(part))
+    });
     for dir in &dirs {
         fs::create_dir_all(dir).unwrap();
     }

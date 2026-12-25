@@ -16,26 +16,42 @@
 //! Which crates may do so is found once and kept in the cache. The key of those has a mark, and
 //! what they read is checked like the files that a crate of the project includes
 //! (`ActionManifest`). For all others nothing changes and nothing more is read.
+//!
+//! A crate can also get such a macro from another one, as each that logs with `defmt` reads
+//! `DEFMT_LOG`. Its text does not say so, and it is noticed when rustc has compiled it.
 
 use super::env_macro::scan_env_macros;
 use super::types::{EnvMacroDiscovery, PlannedCompilationUnit};
 use crate::core::build_env::{recorded, PACKAGE_VARS};
 use anyhow::Result;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 /// In the key of a crate that may read some.
 pub(crate) const KEY_FLAG: &str = "USER_ENV=1";
-/// `<0 or 1> <package>` for each package that was looked at.
+/// In the key of a crate that depends on one whose macros may read some. Before 0.6.11 nobody
+/// noted what it had read, so nothing that was stored then is taken for it.
+pub(crate) const MACROS_FLAG: &str = "USER_ENV_OF_MACROS=1";
+/// `<number of Reads> <package>` for each package that was looked at.
 const FILE: &str = "registry-crates";
-const HEADER: &str = "mitts-user-env 1";
+const HEADER: &str = "mitts-user-env 2";
+
+/// What the text of a package shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reads {
+    Nothing,
+    /// It reads variables of the user.
+    Itself,
+    /// So may the crates that use its macros.
+    InMacros,
+}
 
 #[derive(Default)]
 struct Known {
-    /// Whether a package reads variables, and whether the file says it already.
-    packages: BTreeMap<String, (bool, bool)>,
+    /// What is known of a package, and whether the file says it already.
+    packages: BTreeMap<String, (Reads, bool)>,
     is_loaded: bool,
 }
 
@@ -60,12 +76,13 @@ fn file() -> Option<PathBuf> {
     Some(root.join(super::env_macro_cache::ENV_MACROS_DIR).join(FILE))
 }
 
-fn saved(file: &Path) -> BTreeMap<String, bool> {
+fn saved(file: &Path) -> BTreeMap<String, Reads> {
     let text = fs::read_to_string(file).unwrap_or_default();
     let lines = text.strip_prefix(HEADER).unwrap_or_default().lines();
     let package = |line: &str| match line.split_once(' ')? {
-        ("0", package) => Some((package.to_string(), false)),
-        ("1", package) => Some((package.to_string(), true)),
+        ("0", package) => Some((package.to_string(), Reads::Nothing)),
+        ("1", package) => Some((package.to_string(), Reads::Itself)),
+        ("2", package) => Some((package.to_string(), Reads::InMacros)),
         _ => None,
     };
     lines.filter_map(package).collect()
@@ -73,16 +90,44 @@ fn saved(file: &Path) -> BTreeMap<String, bool> {
 
 /// Whether `unit` is of a registry and may read variables that Mitts does not set.
 pub(crate) fn reads(unit: &PlannedCompilationUnit) -> bool {
+    look(unit) != Reads::Nothing
+}
+
+fn look(unit: &PlannedCompilationUnit) -> Reads {
     if super::unit_inputs::is_mutable_unit(unit) {
-        return false;
+        return Reads::Nothing;
     }
     if let Some((reads, _)) = known().packages.get(&unit.package_id) {
         return *reads;
     }
-    let reads = has_macros(&super::key_flags::resolve_unit_pkg_dir(unit), true);
+    let reads = in_package(&super::key_flags::resolve_unit_pkg_dir(unit));
     let package = unit.package_id.clone();
     known().packages.insert(package, (reads, false));
     reads
+}
+
+/// The registry crates among `units` that depend on one whose macros may read a variable, by way
+/// of others too: these may pass the macros on.
+pub(crate) fn with_such_macros(units: &[PlannedCompilationUnit]) -> HashSet<String> {
+    let found = super::key::parallel_map_chunks(units, look);
+    let mut dependents: HashMap<&str, Vec<&PlannedCompilationUnit>> = HashMap::new();
+    for unit in units {
+        for dep in &unit.dependencies {
+            dependents.entry(dep).or_default().push(unit);
+        }
+    }
+    let of_macros = units.iter().zip(found);
+    let of_macros = of_macros.filter(|(_, reads)| *reads == Reads::InMacros);
+    let mut next: Vec<String> = of_macros.map(|(unit, _)| unit.unit_id()).collect();
+    let mut with = HashSet::new();
+    while let Some(id) = next.pop() {
+        for unit in dependents.get(id.as_str()).into_iter().flatten() {
+            if !super::unit_inputs::is_mutable_unit(unit) && with.insert(unit.unit_id()) {
+                next.push(unit.unit_id());
+            }
+        }
+    }
+    with
 }
 
 /// Writes down what [`reads`] has found in this process.
@@ -102,7 +147,7 @@ pub(crate) fn save() {
     );
     let mut text = HEADER.to_string();
     for (package, reads) in all.iter().filter(|(package, _)| !package.contains('\n')) {
-        text += &format!("\n{} {package}", u8::from(*reads));
+        text += &format!("\n{} {package}", *reads as u8);
     }
     let new = file.with_extension(std::process::id().to_string());
     let _ = file.parent().map(fs::create_dir_all);
@@ -113,33 +158,54 @@ pub(crate) fn save() {
     known.packages.values_mut().for_each(|known| known.1 = true);
 }
 
-/// Whether a source file in `dir` has such a macro, or one whose variable cannot be told.
-fn has_macros(dir: &Path, is_root: bool) -> bool {
+fn in_package(dir: &Path) -> Reads {
+    let manifest = fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+    let is_proc_macro = ["proc-macro", "proc_macro"].iter().any(|key| {
+        let mut lines = manifest.lines().filter_map(|line| line.split_once('='));
+        lines.any(|(name, value)| name.trim() == *key && value.trim() == "true")
+    });
+    in_dir(dir, true, is_proc_macro)
+}
+
+/// Looks for such macros, or some whose variable cannot be told, in the source files in `dir`.
+fn in_dir(dir: &Path, is_root: bool, is_proc_macro: bool) -> Reads {
     let Ok(entries) = fs::read_dir(dir) else {
-        return false;
+        return Reads::Nothing;
     };
-    entries.flatten().any(|entry| {
+    let found = entries.flatten().map(|entry| {
         let (path, name) = (entry.path(), entry.file_name());
         if path.is_dir() {
             // Not compiled in a dependency.
             let is_own = ["tests", "benches", "examples"]
                 .iter()
                 .any(|dir| name == *dir);
-            return !(is_root && is_own) && has_macros(&path, false);
+            return match is_root && is_own {
+                true => Reads::Nothing,
+                false => in_dir(&path, false, is_proc_macro),
+            };
         }
         if path.extension().is_none_or(|extension| extension != "rs") {
-            return false;
+            return Reads::Nothing;
         }
         let bytes = fs::read(&path).unwrap_or_default();
-        if memchr::memmem::find(&bytes, b"env").is_none() {
-            return false;
+        let has = |word: &str| memchr::memmem::find(&bytes, word.as_bytes()).is_some();
+        if !has("env") {
+            return Reads::Nothing;
         }
         let text = String::from_utf8_lossy(&bytes);
-        match std::panic::catch_unwind(|| scan_env_macros(&text)) {
+        let reads = match std::panic::catch_unwind(|| scan_env_macros(&text)) {
             Ok(EnvMacroDiscovery::Tracked(names)) => names.iter().any(|name| !is_always_set(name)),
             Ok(EnvMacroDiscovery::UntrackedDynamic) | Err(_) => true,
+        };
+        match reads {
+            false => Reads::Nothing,
+            // The build script gives nothing to other crates.
+            true if is_root && name == "build.rs" => Reads::Itself,
+            true if is_proc_macro || has("macro_rules") => Reads::InMacros,
+            true => Reads::Itself,
         }
-    })
+    });
+    found.max().unwrap_or(Reads::Nothing)
 }
 
 /// Whether every crate that reads the variable gets it from Mitts. The key has what it is taken
@@ -183,7 +249,7 @@ pub(crate) fn inputs(staging: &Path, has_script: bool) -> Result<Vec<(String, St
 /// [`inputs`] were found although [`reads`] said no: a macro of another crate reads them.
 pub(crate) fn learn(unit: &PlannedCompilationUnit) {
     let package = unit.package_id.clone();
-    known().packages.insert(package, (true, false));
+    known().packages.insert(package, (Reads::Itself, false));
     save();
 }
 
@@ -198,9 +264,9 @@ mod tests {
             let path = temp.path().join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, text).unwrap();
-            let found = has_macros(temp.path(), true);
+            let found = in_package(temp.path());
             fs::remove_file(path).unwrap();
-            found
+            found != Reads::Nothing
         };
         assert!(found("src/a.rs", "const A: &str = env!(\"DEFMT_LOG\");"));
         assert!(found("src/x/a.rs", "f(option_env!(\"CI\"))"));
@@ -217,6 +283,25 @@ mod tests {
         ));
         assert!(!found("tests/a.rs", "env!(\"HOME\")"));
         assert!(!found("src/a.txt", "env!(\"HOME\")"));
+    }
+
+    #[test]
+    fn macros_may_be_used_in_other_crates() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("src")).unwrap();
+        let write = |file: &str, text: &str| fs::write(temp.path().join(file), text).unwrap();
+        let read = "option_env!(\"DEFMT_LOG\")";
+        write("src/lib.rs", &format!("const A: Option<&str> = {read};"));
+        write("Cargo.toml", "[lib]\nproc-macro = false\n");
+        assert_eq!(in_package(temp.path()), Reads::Itself);
+        write("Cargo.toml", "[lib]\nproc-macro = true\n");
+        assert_eq!(in_package(temp.path()), Reads::InMacros);
+        write("Cargo.toml", "[lib]\n");
+        let macros = format!("macro_rules! a {{ () => {{ {read} }} }}");
+        write("src/lib.rs", &macros);
+        assert_eq!(in_package(temp.path()), Reads::InMacros);
+        fs::rename(temp.path().join("src/lib.rs"), temp.path().join("build.rs")).unwrap();
+        assert_eq!(in_package(temp.path()), Reads::Itself);
     }
 
     #[test]
@@ -240,12 +325,16 @@ mod tests {
     fn what_was_found_is_read_back() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join(FILE);
-        let text = format!("{HEADER}\n1 registry+x#a b@1.0.0\n0 c@2.0.0\n2 d\nbroken");
+        let text = format!("{HEADER}\n1 registry+x#a b@1.0.0\n0 c@2.0.0\n2 d\n3 e\nbroken");
         fs::write(&file, text).unwrap();
-        let packages = [("c@2.0.0", false), ("registry+x#a b@1.0.0", true)];
+        let packages = [
+            ("c@2.0.0", Reads::Nothing),
+            ("d", Reads::InMacros),
+            ("registry+x#a b@1.0.0", Reads::Itself),
+        ];
         let packages = packages.map(|(package, reads)| (package.to_string(), reads));
         assert_eq!(saved(&file), BTreeMap::from(packages));
-        fs::write(&file, "mitts-user-env 2\n1 a").unwrap();
+        fs::write(&file, "mitts-user-env 1\n1 a").unwrap();
         assert!(saved(&file).is_empty());
     }
 }
