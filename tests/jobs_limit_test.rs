@@ -50,7 +50,7 @@ fn jobs_limit_build_scripts_and_reject_invalid_values() {
         std::fs::write(dir.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
         std::fs::write(dir.join("build.rs"), script).unwrap();
     }
-    let run = |jobs: &str| {
+    let run_in = |jobs: &str, state: &std::path::Path| {
         Command::new(env!("CARGO_BIN_EXE_mitts"))
             .current_dir(&root)
             .args(["build", "--offline", "--cache-dir"])
@@ -59,12 +59,13 @@ fn jobs_limit_build_scripts_and_reject_invalid_values() {
             .arg(temp.path().join("target"))
             .env("MITTS_JOBS", jobs)
             .env("MITTS_FAST_LOCK", "1")
-            .env("SHARED_STATE", &state)
+            .env("SHARED_STATE", state)
             .env_remove("CARGO_MAKEFLAGS")
             .env_remove("MAKEFLAGS")
             .output()
             .unwrap()
     };
+    let run = |jobs: &str| run_in(jobs, &state);
     let invalid = run("0");
     assert!(!invalid.status.success());
     assert!(
@@ -83,8 +84,15 @@ fn jobs_limit_build_scripts_and_reject_invalid_values() {
             "1"
         );
     }
+    // As with Cargo, another number of jobs does not run the scripts again: a cache is good for
+    // machines with other processors.
     std::fs::write(state.join("max"), "0").unwrap();
-    let result = run("2");
+    assert!(run("2").status.success());
+    assert_eq!(std::fs::read_to_string(state.join("max")).unwrap(), "0");
+
+    let state = temp.path().join("other");
+    std::fs::create_dir(&state).unwrap();
+    let result = run_in("2", &state);
     assert!(
         result.status.success(),
         "{}",
