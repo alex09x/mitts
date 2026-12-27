@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+
+mod noted;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -65,9 +66,7 @@ pub struct ActionCache {
     root: PathBuf,
     tmp_dir: PathBuf,
     locks_dir: PathBuf,
-    /// Keys this process found or published (shared by clones): what a build used, so a
-    /// project's own store can drop the versions it no longer uses (`member_store`).
-    used: Arc<Mutex<std::collections::HashSet<String>>>,
+    noted: noted::Noted,
 }
 
 impl ActionCache {
@@ -102,7 +101,7 @@ impl ActionCache {
             root,
             tmp_dir,
             locks_dir,
-            used: Arc::default(),
+            noted: noted::Noted::default(),
         }
     }
 
@@ -145,17 +144,6 @@ impl ActionCache {
         &self.root
     }
 
-    /// The keys this process found ([`Self::get`]) or published ([`Self::put`]).
-    pub fn used_keys(&self) -> std::collections::HashSet<String> {
-        self.used.lock().map(|u| u.clone()).unwrap_or_default()
-    }
-
-    fn mark_used(&self, key: &str) {
-        if let Ok(mut used) = self.used.lock() {
-            used.insert(key.to_string());
-        }
-    }
-
     /// Returns the directory used for single-flight action locks.
     pub fn locks_dir(&self) -> &Path {
         &self.locks_dir
@@ -163,8 +151,13 @@ impl ActionCache {
 
     /// Returns the path to the lock file for a specific action key.
     pub fn lock_path(&self, action_key: &str) -> PathBuf {
-        let name = self.id(action_key);
-        super::cache_layout::path(&self.locks_dir, &name, ".lock")
+        self.lock_file(&self.id(action_key), ".lock")
+    }
+
+    fn lock_file(&self, name: &str, suffix: &str) -> PathBuf {
+        let path = super::cache_layout::path(&self.locks_dir, name, suffix);
+        self.noted.asks_for(&path);
+        path
     }
 
     /// Returns the entry file path for a given action key.
@@ -210,7 +203,7 @@ impl ActionCache {
             .with_context(|| format!("Failed to read AC entry from {:?}", path))?;
         let entry: ActionCacheEntry = serde_json::from_str(&content)
             .with_context(|| format!("Failed to parse AC entry from {:?}", path))?;
-        self.mark_used(action_key);
+        self.noted.is_used(action_key);
         Ok(Some(entry))
     }
 
@@ -227,8 +220,7 @@ impl ActionCache {
 
     /// Returns the path to the lock file for updating an action manifest.
     pub fn manifest_lock_path(&self, base_key: &str) -> PathBuf {
-        let name = safe_key_file_name(base_key);
-        super::cache_layout::path(&self.locks_dir, &name, ".manifest.lock")
+        self.lock_file(&safe_key_file_name(base_key), ".manifest.lock")
     }
 
     /// Retrieves an ActionManifest for a given base key if present.
@@ -300,7 +292,7 @@ impl ActionCache {
                 err
             );
         }
-        self.mark_used(&entry.action_key);
+        self.noted.is_used(&entry.action_key);
         Ok(())
     }
 

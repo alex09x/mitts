@@ -363,7 +363,6 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 لا يزال Mitts في مرحلة ما قبل الإصدار. يرجى الانتباه للنقاط التالية قبل الاعتماد عليه:
 
 - يكون S3 معطلاً افتراضياً. امنح صلاحية الكتابة لأجهزة البناء الموثوقة فقط. يمكن لعمليات بناء CMake رفع ملفات تنفيذية ورسائل تشخيصية.
-- لا يخزّن Mitts في الذاكرة المؤقتة الحزم التي يتعذر تتبع قراءات `env!` فيها، فيعيد بناءها إذا لم يبقَ بناؤها الأخير في `target/`. يوضح `mitts explain` السبب. لمشاركة الحزم المحلية فعّل `MITTS_SHARE_WORKSPACE_CRATES=1`.
 - **حزم مساحة العمل.** تحفظ كل نسخة عمل نواتجها في `target/` افتراضياً. اضبط `MITTS_SHARE_WORKSPACE_CRATES=1` في النسختين لمشاركة الحزم المؤهلة على الجهاز نفسه. تشغّل كل نسخة ملف `build.rs` الخاص بها. إذا تطابقت التوجيهات والملفات المولدة في `OUT_DIR` وبقية المدخلات، يستطيع Mitts إعادة استخدام الحزمة المترجمة. قد يرتبط الناتج بنسخة بعينها عند قراءة `CARGO_MANIFEST_DIR` أو `CARGO_MANIFEST_PATH` أثناء الترجمة أو تضمين مسار مطلق أو استخدام ماكرو إجرائي معلن أنه غير نقي. على macOS، اترك المشاركة معطلة إذا احتجت إلى أسماء الملفات وأرقام الأسطر في تتبع المكدس.
 - **وحدات الماكرو التي تقرأ ملفاتك تقع مسؤولية إعلانها عليك.** يُعامل الماكرو الإجرائي كـ نقي ما لم يدرجه المشروع في القائمة (انظر أعلاه). تتبع الوحدات المعتمدة على الماكرو المدرج كل ملف في حزمتها؛ أما الماكرو غير المدرج الذي يقرأ ملفاً دون تسجيله لدى rustc فيمكن أن ينتج نتيجة قديمة، تماماً كما هو الحال في Cargo.
 - **سكربتات البناء لا تعمل في بيئة معزولة (sandbox).** السكربت الذي يقرأ ملفات أو متغيرات لم يعلن عنها عبر <bdi>`rerun-if-*`</bdi> يمكن أن ينتج نتيجة قديمة — تماماً كما هو الحال في Cargo.
@@ -478,19 +477,19 @@ impure-proc-macros = ["sqlx", "askama", "rust-embed"]
 <a id="citation"></a>
 ## الاستشهاد
 
-للاستشهاد بـ Mitts، استخدم الإصدار المؤرشف. يشير معرّف DOI المفاهيمي <bdi>[10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)</bdi> دائماً إلى أحدث إصدار؛ ومعرّف DOI للإصدار 0.6.10 هو <bdi>[10.5281/zenodo.25598803](https://doi.org/10.5281/zenodo.25598803)</bdi>. تقرأ ميزة «Cite this repository» في GitHub الملف <bdi>[CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)</bdi>.
+للاستشهاد بـ Mitts، استخدم الإصدار المؤرشف. يشير معرّف DOI المفاهيمي <bdi>[10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067)</bdi> دائماً إلى أحدث إصدار؛ ومعرّف DOI للإصدار 0.6.11 هو <bdi>[10.5281/zenodo.25627670](https://doi.org/10.5281/zenodo.25627670)</bdi>. تقرأ ميزة «Cite this repository» في GitHub الملف <bdi>[CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)</bdi>.
 
 <div dir="ltr">
 
 ```bibtex
-@software{panasenko_2026_25598803,
+@software{panasenko_2026_25627670,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.10},
-  doi       = {10.5281/zenodo.25598803},
-  url       = {https://doi.org/10.5281/zenodo.25598803}
+  version   = {0.6.11},
+  doi       = {10.5281/zenodo.25627670},
+  url       = {https://doi.org/10.5281/zenodo.25627670}
 }
 ```
 

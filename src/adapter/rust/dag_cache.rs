@@ -326,6 +326,7 @@ pub(super) fn restore(
             ctx.cas.touch_object(&out.cas_hash);
         }
 
+        ctx.ac.note_found(&effective_key, action_key);
         if let Some(rk_map) = ctx.resolved_keys {
             let hashes: Vec<_> = entry
                 .outputs

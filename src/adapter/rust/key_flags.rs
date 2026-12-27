@@ -95,8 +95,8 @@ pub fn resolve_explicit_target(opt: &RustBuildOptions) -> Option<String> {
 }
 
 /// Returns true if a compilation unit receives target rustflags during compilation.
-/// In Cargo semantics: when cross-compiling (`explicit_target` is Some), host-only units
-/// (proc-macros and build scripts) do NOT receive target rustflags;
+/// In Cargo semantics: with a named target (`explicit_target` is Some), units for the host
+/// (proc-macros, build scripts and what these depend on) do NOT receive target rustflags;
 /// when building natively (`explicit_target` is None), all units receive rustflags.
 pub fn receives_target_rustflags(
     unit: &PlannedCompilationUnit,
@@ -105,7 +105,7 @@ pub fn receives_target_rustflags(
     if explicit_target.is_some() {
         let is_host_kind =
             unit.kind == "proc-macro" || unit.kind == "custom-build" || unit.kind == "build-script";
-        !is_host_kind
+        !is_host_kind && !unit.for_host
     } else {
         true
     }
@@ -141,6 +141,12 @@ pub fn resolve_unit_pkg_dir(unit: &PlannedCompilationUnit) -> PathBuf {
         .to_path_buf()
 }
 
+/// Whether rustc compiles for `target` when nobody names one. `--target` with that triple changes
+/// where the files go and which units get the Rust flags, but not what rustc makes of a unit.
+pub(crate) fn is_host_triple(target: &str) -> bool {
+    target == super::compiler_resolve::resolve_host_triple()
+}
+
 pub fn compute_unit_flags_with_ws(
     unit: &PlannedCompilationUnit,
     pkg_dir: &Path,
@@ -165,7 +171,7 @@ pub fn compute_unit_flags_with_ws(
             continue;
         }
         if arg == "--target" || (arg == "-C" && next == Some("instrument-coverage")) {
-            if !is_host {
+            if !is_host && !(arg == "--target" && next.is_some_and(is_host_triple)) {
                 u_flags.push(arg.clone());
                 if let Some(n) = next {
                     u_flags.push(n.to_string());
@@ -175,7 +181,7 @@ pub fn compute_unit_flags_with_ws(
             continue;
         }
         if arg.starts_with("--target=") || arg == "-Cinstrument-coverage" {
-            if !is_host {
+            if !is_host && !arg.strip_prefix("--target=").is_some_and(is_host_triple) {
                 u_flags.push(arg.clone());
             }
             i += 1;
@@ -199,7 +205,7 @@ pub fn compute_unit_flags_with_ws(
     }
     if unit.is_workspace {
         let reads_manifest_dir = unit.env_vars.iter().any(|v| holds_checkout_path(v))
-            || unit.cache_eligibility.contains("untracked dynamic env");
+            || unit.cache_eligibility.contains(super::types::COMPUTED_ENV);
         let has_build_script = super::pipelining::package_has_build_script(&unit.manifest_path);
 
         let root = ws_root
@@ -236,6 +242,7 @@ pub fn compute_unit_flags_with_ws(
         u_flags.push(format!("MODE={:?}", effective_mode));
         if effective_mode == BuildMode::Clippy {
             u_flags.push(format!("CLIPPY_VERSION={}", get_clippy_driver_version()));
+            u_flags.extend(crate::core::build_env::clippy_key_env());
         }
     } else {
         let has_build_script = super::pipelining::package_has_build_script(&unit.manifest_path);

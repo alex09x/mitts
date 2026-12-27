@@ -109,7 +109,7 @@ fn main() {
     assert_eq!(plan.units.len(), 1);
     assert!(plan.units[0]
         .cache_eligibility
-        .contains("untracked dynamic env!"));
+        .contains("the name of an env!/option_env! variable is computed"));
 }
 
 #[test]

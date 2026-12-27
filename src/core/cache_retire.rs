@@ -122,7 +122,8 @@ fn retire(root: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn digest_file(name: &str, suffix: &str) -> bool {
+/// Whether `name` is a key with `suffix` after it.
+pub(crate) fn digest_file(name: &str, suffix: &str) -> bool {
     name.strip_suffix(suffix)
         .and_then(cache_layout::levels)
         .is_some()

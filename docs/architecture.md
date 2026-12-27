@@ -257,17 +257,21 @@ workspace and never shared.
 
 ## 10. Sharing boundaries
 
-Of the environment, the key of every unit has the `CARGO_*` and `RUST_*` variables, except those
-that change nothing rustc makes: `RUST_BACKTRACE`, `RUST_LOG`, `CARGO_TERM_*`, `CARGO_NET_*`,
-`CARGO_HTTP_*`, the settings and tokens of registries and some more (`core/build_env.rs`).
-Incremental compilation is noted for members only.
+The key of a unit has the flags, the profile, the linker, the target and the wrappers as what they
+come to, from the environment and the configuration together. Of the environment as it stands it
+has only what rustc reads by itself, `RUSTC_BOOTSTRAP` and `RUST_TARGET_PATH`, and for `mitts
+clippy` two variables of Clippy (`core/build_env.rs`). So its key changes when the command for
+rustc does, and a variable that repeats a default or belongs to another program changes nothing.
+`--target` with the triple of the host is no part of the command. Incremental compilation is noted
+for members only.
 
 Which variables a registry crate reads with `env!` is known when rustc has compiled it: they may
 come from a macro of another crate or from a generated file. If it has read one that neither
 Mitts nor its build script sets, the variables are stored as inputs of the result, and it is
 found again only with the same values (`adapter::rust::user_env`). What a procedural macro reads
 while it runs is not known. A crate that depends on a macro declared in `impure-proc-macros` has
-a digest of the variables that are left out in its key, without those that are secrets.
+a digest of all variables of Cargo, rustc and Clippy in its key, and of `HOST`, `PROFILE` and
+`TARGET`, without those that are secrets.
 
 Mitts notices when somebody has edited a crate in `$CARGO_HOME/registry/src`. It looks at every
 file of the packages for that, unless the last build into the target directory succeeded with

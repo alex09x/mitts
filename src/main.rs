@@ -96,7 +96,7 @@ fn main() -> ExitCode {
             mitts::adapter::rust::build_std::set(Some(request))
         }
         // `[unstable] build-std` in the Cargo configuration, as Cargo reads it.
-        Ok(None) => match mitts::adapter::rust::build_std::from_config(std::path::Path::new(".")) {
+        Ok(None) => match mitts::adapter::rust::build_std::from_config() {
             Ok(request) => mitts::adapter::rust::build_std::set(request),
             Err(error) => {
                 eprintln!("error: {error:#}");

@@ -314,7 +314,10 @@ fn create_unit(
     let (kind_str, eligibility) = if has_untracked_env {
         (
             target.kind.clone(),
-            "Uncached (contains untracked dynamic env!/option_env! macro)".to_string(),
+            format!(
+                "Reused when its key and the variables rustc has reported match ({})",
+                super::types::COMPUTED_ENV
+            ),
         )
     } else if has_mixed_or_native {
         (

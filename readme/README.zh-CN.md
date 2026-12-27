@@ -322,7 +322,6 @@ Bazel 和 Buck2 解决的是更广泛的问题——带远程执行的封闭式�
 Mitts 处于预发布阶段。在依赖它之前请先了解以下几点：
 
 - S3 默认关闭。请仅向可信的构建机器授予写入权限。CMake 构建可能会上传二进制文件和诊断信息。
-- 如果无法跟踪某个 crate 的 `env!` 读取，Mitts 不会缓存它；当 `target/` 中没有它上一次的构建结果时，会重新编译。用 `mitts explain` 查看原因。要共享本地 crate，请设置 `MITTS_SHARE_WORKSPACE_CRATES=1`。
 - **工作区 crate。** 默认情况下，每个工作副本都把构建产物保存在各自的 `target/` 中。在两个副本中都设置 `MITTS_SHARE_WORKSPACE_CRATES=1`，即可在同一台机器上共享符合条件的 crate。每个副本独立运行 `build.rs`。如果指令、`OUT_DIR` 中的生成文件和其他输入一致，Mitts 可以复用编译好的 crate。编译时读取 `CARGO_MANIFEST_DIR` 或 `CARGO_MANIFEST_PATH`、嵌入绝对路径或使用声明为非纯的过程宏，都可能使结果依赖特定副本。在 macOS 上，如果需要在调用栈中查看文件名和行号，请保持关闭共享。
 - **读取文件的宏需由您自行声明。** 除非项目将其列入清单（见上文），否则 proc macro 均被视为纯宏。依赖已列出宏的 crate 会追踪其 package 内的每个文件；未列出但读取文件且未向 rustc 注册的宏可能会产生陈旧的结果，这与 Cargo 完全一致。
 - **Build script 未经沙盒化。** 读取未经 `rerun-if-*` 声明的文件或变量的 script 可能会产生陈旧的结果——这与 Cargo 完全一致。
@@ -427,17 +426,17 @@ Mitts 使用与 Cargo 相同的默认输出路径。其共享工件存储保持�
 
 ## 引用
 
-引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.6.10 的版本 DOI 为 [10.5281/zenodo.25598803](https://doi.org/10.5281/zenodo.25598803)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
+引用 Mitts 时，请使用已归档的发布版本。概念 DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) 始终指向最新版本；0.6.11 的版本 DOI 为 [10.5281/zenodo.25627670](https://doi.org/10.5281/zenodo.25627670)。GitHub 的「Cite this repository」会读取 [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff)。
 
 ```bibtex
-@software{panasenko_2026_25598803,
+@software{panasenko_2026_25627670,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.10},
-  doi       = {10.5281/zenodo.25598803},
-  url       = {https://doi.org/10.5281/zenodo.25598803}
+  version   = {0.6.11},
+  doi       = {10.5281/zenodo.25627670},
+  url       = {https://doi.org/10.5281/zenodo.25627670}
 }
 ```
 

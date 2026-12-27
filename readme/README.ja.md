@@ -326,7 +326,6 @@ BazelやBuck2はより大きな課題（リモート実行を伴う密閉型・�
 Mittsはプレリリース段階です。依存する前に以下を把握してください：
 
 - S3 はデフォルトで無効です。書き込み権限は信頼できるビルド環境にのみ付与してください。CMake ビルドではバイナリや診断メッセージがアップロードされることがあります。
-- `env!` の読み取りを追跡できないクレートはキャッシュされず、前回のビルドが `target/` に残っていなければ再ビルドされます。理由は `mitts explain` で確認できます。ローカルクレートを共有するには `MITTS_SHARE_WORKSPACE_CRATES=1` を設定します。
 - **ワークスペースのクレート。** 既定では各チェックアウトが成果物をそれぞれの `target/` に保存します。同じマシンで共有するには、両方で `MITTS_SHARE_WORKSPACE_CRATES=1` を設定します。各チェックアウトで `build.rs` を実行しますが、ディレクティブ、`OUT_DIR` の生成ファイル、その他の入力が一致すれば、コンパイル済みのクレートを再利用できます。コンパイル時の `CARGO_MANIFEST_DIR` や `CARGO_MANIFEST_PATH` の参照、絶対パスの埋め込み、不純と宣言した手続き型マクロの使用によって、結果が特定のチェックアウトに依存する場合があります。macOS でバックトレースにファイル名と行番号を表示するには、共有を無効のままにしてください。
 - **ファイルを読み取るマクロの宣言は利用者の責任です。** プロジェクトがリストに明記しない限り、手続き型マクロは純粋なものとして扱われます（上記参照）。リストされたマクロの依存先はパッケージ内のすべてのファイルに従います。rustcに登録せずにファイルを読み取るリスト外のマクロは、Cargoとまったく同様に古い結果を生成する可能性があります。
 - **ビルドスクリプトはサンドボックス化されていません。** `rerun-if-*` で宣言しなかったファイルや変数を読み取るスクリプトは、Cargoとまったく同様に古い結果を生成する可能性があります。
@@ -432,17 +431,17 @@ MittsはCargoと同じデフォルトの出力パスを使用します。共有�
 
 ## 引用
 
-Mitts を引用するには、アーカイブされたリリースを使用してください。コンセプト DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) は常に最新バージョンを指し、バージョン 0.6.10 のバージョン DOI は [10.5281/zenodo.25598803](https://doi.org/10.5281/zenodo.25598803) です。GitHub の「Cite this repository」は [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff) を読み取ります。
+Mitts を引用するには、アーカイブされたリリースを使用してください。コンセプト DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) は常に最新バージョンを指し、バージョン 0.6.11 のバージョン DOI は [10.5281/zenodo.25627670](https://doi.org/10.5281/zenodo.25627670) です。GitHub の「Cite this repository」は [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff) を読み取ります。
 
 ```bibtex
-@software{panasenko_2026_25598803,
+@software{panasenko_2026_25627670,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.10},
-  doi       = {10.5281/zenodo.25598803},
-  url       = {https://doi.org/10.5281/zenodo.25598803}
+  version   = {0.6.11},
+  doi       = {10.5281/zenodo.25627670},
+  url       = {https://doi.org/10.5281/zenodo.25627670}
 }
 ```
 

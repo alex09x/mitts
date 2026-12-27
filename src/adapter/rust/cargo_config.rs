@@ -74,9 +74,11 @@ fn discover_cargo_config_files_impl(start_dir: &Path, include_shadowed: bool) ->
         }
     }
 
-    // 2. Ancestors from root '/' down to start_dir (increasing precedence)
+    // 2. Ancestors from root '/' down to start_dir (increasing precedence). A relative path has
+    // no parents of its own.
+    let start_dir = &std::path::absolute(start_dir).unwrap_or_else(|_| start_dir.to_path_buf());
     let mut ancestor_chain = Vec::new();
-    let mut curr = Some(start_dir);
+    let mut curr = Some(start_dir.as_path());
     while let Some(d) = curr {
         ancestor_chain.push(d);
         curr = d.parent();

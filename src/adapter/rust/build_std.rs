@@ -120,7 +120,8 @@ fn config_list(value: &super::cargo_config_value::ConfigValue) -> Result<Vec<Str
 /// `[unstable] build-std` / `build-std-features` from the Cargo configuration of `dir`
 /// (or `CARGO_UNSTABLE_BUILD_STD[_FEATURES]`), as Cargo reads them; the command line wins.
 /// Like Cargo, the `[unstable]` table only applies on a nightly toolchain.
-pub fn from_config(dir: &std::path::Path) -> Result<Option<BuildStd>> {
+pub fn from_config() -> Result<Option<BuildStd>> {
+    let dir = &std::env::current_dir()?;
     let Some(crates) = super::cargo_config_value::get(dir, "unstable.build-std")? else {
         return Ok(None);
     };

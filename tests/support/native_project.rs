@@ -53,6 +53,13 @@ impl Project {
     }
 
     pub fn mitts_with(&self, args: &[&str], variables: &[(&str, &str)]) -> String {
+        let (is_success, text) = self.try_mitts(args, variables);
+        assert!(is_success, "mitts {args:?}\n{text}");
+        text
+    }
+
+    /// Whether the command succeeds, and its text on stderr.
+    pub fn try_mitts(&self, args: &[&str], variables: &[(&str, &str)]) -> (bool, String) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_mitts"));
         // A test has the `OUT_DIR` of its own package, and CI sets some of the others.
         for name in [
@@ -78,8 +85,7 @@ impl Project {
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(output.status.success(), "mitts {args:?}\n{text}");
-        text
+        (output.status.success(), text)
     }
 
     /// Builds the program and runs it: how many units were compiled, and what it prints.

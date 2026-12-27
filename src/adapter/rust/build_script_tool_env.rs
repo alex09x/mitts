@@ -161,6 +161,11 @@ pub fn key_inputs(platform: &ScriptPlatform) -> Vec<(String, String)> {
         let host_linker = platform.host_linker.clone().unwrap_or_default();
         env.push(("BUILD_SCRIPT_LINKER".to_string(), host_linker));
     }
+    // With a named target the script is compiled without the flags that it is told.
+    if platform.compile_flags() != platform.flags {
+        let flags = platform.compile_flags().join("\x1f");
+        env.push(("BUILD_SCRIPT_RUSTFLAGS".to_string(), flags));
+    }
     let overridden = std::env::var_os("RUSTDOC").is_some_and(|v| !v.is_empty())
         || super::cargo_config_tools::rustdoc().is_some();
     if overridden {

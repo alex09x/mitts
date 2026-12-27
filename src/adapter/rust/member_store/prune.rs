@@ -15,13 +15,16 @@
 //! directory or three per object, is read once a day, for what an interrupted build left: read
 //! after every build, it cost up to half a second on macOS.
 
-use super::{read_entries, remove_file, shape, unused_for, MemberStore};
-use crate::core::action_cache::ActionCache;
+use super::records::Records;
+use super::{files, read_entries, remove_file, shape, unused_for, MemberStore};
+use crate::adapter::rust::dag_unit_publish::artifact_disambiguator;
+use crate::core::action_cache::{ActionCache, ActionCacheEntry};
 use crate::core::cas::ContentAddressedStore;
 use crate::core::lock::FileLock;
+use crate::core::owned_dir::is_directory;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
@@ -77,6 +80,11 @@ impl MemberStore {
     /// not rebuild them each time. Skipped while another build uses the store (its next
     /// build prunes). The bytes freed.
     pub fn prune_after_build(mut self, mode: &str) -> u64 {
+        // The entries say what is in use. Behind a link are those of somebody else.
+        let dirs = [&self.root, self.cas.root(), self.ac.root()];
+        if !dirs.into_iter().all(is_directory) {
+            return 0;
+        }
         let used = self.ac.used_keys();
         let stored = self.cas.stored();
         let mode: String = mode.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
@@ -93,10 +101,10 @@ impl MemberStore {
         }
         drop(self.lease.take());
         let Ok(Some(_alone)) = FileLock::try_acquire_exclusive(&self.root.join(".lock")) else {
-            let _ = fs::write(&pending, "");
+            files::write(&pending, "");
             return 0;
         };
-        let _ = fs::write(&list, lines);
+        files::write(&list, &lines);
         let mut keep = used.clone();
         for path in fs::read_dir(&self.root)
             .into_iter()
@@ -113,6 +121,10 @@ impl MemberStore {
                 keep.extend(text.lines().filter(|l| !l.is_empty()).map(String::from));
             }
         }
+        // Nobody else uses the store, so nobody waits for a unit in it.
+        for lock in self.ac.take_locks() {
+            files::remove(self.ac.locks_dir(), &lock);
+        }
         let swept = self.root.join(SWEPT);
         // Another build's objects are unknown here, so a pending removal reads everything too.
         let sweep = pending.exists() || !swept_recently(&swept, SystemTime::now());
@@ -123,10 +135,14 @@ impl MemberStore {
             &keep,
             (!sweep).then_some(&stored),
         );
+        let mut records = Records::load(&self.root, &self.cas, &self.ac);
         if sweep {
-            let _ = fs::write(&swept, "");
+            records.complete(&pruned.keys);
+            remove_strays(&self.cas, &self.ac, &records.files());
+            files::write(&swept, "");
             let _ = fs::remove_file(&pending);
         }
+        records.keep(&pruned.keys);
         if let Some(profile_dir) = self.root.parent() {
             crate::adapter::rust::debug_map::objects::prune(profile_dir, &pruned.keys);
         }
@@ -137,7 +153,7 @@ impl MemberStore {
     /// version (`libcore-<hash>.rlib`), so each edit would leave one more beside the new one:
     /// unlike Cargo, whose names do not change with the sources. A file is removed once no
     /// remaining entry names it.
-    fn remove_replaced_outputs(&self, pruned: &Pruned) -> u64 {
+    pub(super) fn remove_replaced_outputs(&self, pruned: &Pruned) -> u64 {
         let Some(profile_dir) = self.root.parent() else {
             return 0;
         };
@@ -153,8 +169,17 @@ impl MemberStore {
         };
         let kept: HashSet<PathBuf> = pruned.kept.iter().map(|rel| place(rel)).collect();
         let dependencies = crate::adapter::rust::build_deps::lasting_dirs(profile_dir);
+        let is_below = |rel: &&PathBuf| {
+            let mut parts = rel.components();
+            parts.all(|part| matches!(part, Component::Normal(_)))
+        };
+        // What a link in the target directory leads to is not the project's.
+        let remove = |path: &Path| {
+            let dir = path.parent();
+            dir.is_some_and(|dir| files::is_within(target_dir, dir)) && remove_file(path)
+        };
         let mut freed = 0;
-        for rel in &pruned.replaced {
+        for rel in pruned.replaced.iter().filter(is_below) {
             let path = place(rel);
             if kept.contains(&path) {
                 continue;
@@ -163,10 +188,10 @@ impl MemberStore {
                 .iter()
                 .filter(|_| rel.components().count() == 1)
             {
-                remove_file(&dir.join(rel));
+                remove(&dir.join(rel));
             }
             let size = fs::metadata(&path).map_or(0, |m| m.len());
-            if remove_file(&path) {
+            if remove(&path) {
                 freed += size;
             }
         }
@@ -229,16 +254,12 @@ pub(super) fn prune(
         Some(stored) => outputs(true)
             .map(|o| o.cas_hash.as_str())
             .chain(stored.iter().map(String::as_str))
+            .filter(|hash| crate::core::cache_layout::levels(hash).is_some())
             .collect::<HashSet<_>>()
             .into_iter()
             .map(|hash| cas.object_path(hash))
             .collect(),
-        None => crate::core::cache_layout::entries(&objects)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .collect(),
+        None => files::named_by_key(&objects, &[""]),
     };
     let (mut freed, mut any) = (0, stored.is_none());
     for path in candidates {
@@ -247,17 +268,22 @@ pub(super) fn prune(
             continue;
         }
         let size = fs::metadata(&path).map_or(0, |m| m.len());
-        if remove_file(&path) {
-            crate::core::cache_layout::trim(&objects, &path);
+        if files::remove(&objects, &path) {
             freed += size;
             any = true;
         }
     }
-    if any {
-        remove_orphaned_names(cas, &kept);
+    if any || removed.contains(&true) {
+        let stays = entries.iter().zip(&removed).filter(|(_, gone)| !**gone);
+        let version = |((_, entry), _): (&(PathBuf, ActionCacheEntry), _)| {
+            let key = entry.action_key.split(":ws_leak:").next()?;
+            let name = artifact_disambiguator(key.strip_suffix(":check").unwrap_or(key), None);
+            name.get(..16).map(str::to_string)
+        };
+        remove_orphaned_names(cas, &kept, &stays.filter_map(version).collect());
     }
     if stored.is_none() {
-        remove_unused_records(cas, ac);
+        remove_unused_scripts(cas);
     }
     let stays = entries.iter().zip(&removed).filter(|(_, gone)| !**gone);
     Pruned {
@@ -268,51 +294,55 @@ pub(super) fn prune(
     }
 }
 
-/// Named artifacts whose object is gone.
-fn remove_orphaned_names(cas: &ContentAddressedStore, kept: &HashSet<&str>) {
+/// Named artifacts whose object is gone, or whose name has none of `versions`: a crate that comes
+/// out the same after an edit of another one has a new name for the same object.
+fn remove_orphaned_names(
+    cas: &ContentAddressedStore,
+    kept: &HashSet<&str>,
+    versions: &HashSet<String>,
+) {
     for dir in ["artifacts", "artifacts-meta"].map(|d| cas.root().join(d)) {
-        for path in fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-        {
+        for path in files::libraries(&dir) {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name.starts_with('.') {
-                continue;
-            }
             let sidecar = dir.join(format!(".{name}.cas_hash"));
-            let orphaned = match fs::read_to_string(&sidecar) {
-                Ok(hash) => !kept.contains(hash.trim()),
-                // Without a sidecar the name is a link to its object: alone, it is orphaned.
-                Err(_) => crate::core::file_id::of(&path).is_some_and(|id| id.nlink <= 1),
-            };
-            if orphaned && remove_file(&path) {
+            let stem = name.split('.').next().unwrap_or("");
+            let version = stem.rsplit_once('-').map_or("", |(_, version)| version);
+            let orphaned = !versions.contains(version)
+                || match fs::read_to_string(&sidecar) {
+                    Ok(hash) => !kept.contains(hash.trim()),
+                    // Without a sidecar the name is a link to its object: alone, it is orphaned.
+                    Err(_) => crate::core::file_id::of(&path).is_some_and(|id| id.nlink <= 1),
+                };
+            if orphaned && files::remove(&dir, &path) {
                 let _ = remove_file(&sidecar);
             }
         }
     }
 }
 
-/// Manifests and build-script results are small; those unused for a week go.
-fn remove_unused_records(cas: &ContentAddressedStore, ac: &ActionCache) {
+/// The small files of no entry, which an interrupted build or a version before 0.6.12 has left:
+/// after a week, for they may be of a build whose records were not written.
+fn remove_strays(cas: &ContentAddressedStore, ac: &ActionCache, known: &HashSet<PathBuf>) {
     let now = SystemTime::now();
-    for path in crate::core::cache_layout::entries(ac.manifest_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-    {
-        if unused_for(&path, now) && fs::remove_file(&path).is_ok() {
-            crate::core::cache_layout::trim(&ac.manifest_dir(), &path);
+    let dirs = [
+        (ac.manifest_dir(), &[".json"][..]),
+        (cas.root().join("metadata"), &[".toml"]),
+        (ac.root().join("ws_leak"), &[""]),
+        (ac.locks_dir().to_path_buf(), &[".lock", ".manifest.lock"]),
+    ];
+    for (dir, ends) in dirs {
+        for file in files::named_by_key(&dir, ends) {
+            if !known.contains(&file) && unused_for(&file, now) {
+                files::remove(&dir, &file);
+            }
         }
     }
-    for base in fs::read_dir(cas.root().join("build_scripts"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-    {
+}
+
+/// Build-script results are small; those unused for a week go.
+fn remove_unused_scripts(cas: &ContentAddressedStore) {
+    let now = SystemTime::now();
+    for base in files::scripts(&cas.root().join("build_scripts")) {
         let runs: Vec<PathBuf> = fs::read_dir(&base)
             .into_iter()
             .flatten()

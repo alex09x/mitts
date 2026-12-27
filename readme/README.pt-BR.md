@@ -408,7 +408,6 @@ execução remota —, mas exigem seus próprios arquivos de build em vez do `Ca
 O Mitts está em pré-lançamento. Conheça estes pontos antes de confiar nele:
 
 - O S3 vem desativado por padrão. Conceda acesso de gravação apenas a máquinas de compilação confiáveis. Compilações do CMake podem enviar binários e diagnósticos.
-- O Mitts não guarda no cache crates cujas leituras de `env!` não consegue rastrear e os recompila se a última compilação não estiver mais em `target/`. Consulte `mitts explain`. Para compartilhar crates locais, defina `MITTS_SHARE_WORKSPACE_CRATES=1`.
 - **Crates do workspace.** Por padrão, cada cópia guarda seus artefatos em `target/`. Defina `MITTS_SHARE_WORKSPACE_CRATES=1` nas duas cópias para compartilhar crates compatíveis na mesma máquina. Cada cópia executa seu próprio `build.rs`. Se as diretivas, os arquivos em `OUT_DIR` e as demais entradas coincidirem, o Mitts poderá reutilizar o crate compilado. Ler `CARGO_MANIFEST_DIR` ou `CARGO_MANIFEST_PATH` na compilação, incorporar caminhos absolutos ou usar macros procedurais declaradas impuras pode vincular o resultado a uma cópia. No macOS, deixe o compartilhamento desativado para ver arquivos e linhas nos rastreamentos de pilha.
 - **Macros que leem seus arquivos cabem a você declarar.** Uma proc macro é tratada
   como pura a menos que o projeto a liste (veja acima). Os dependentes de uma macro listada
@@ -534,17 +533,17 @@ Decisões de arquitetura: [docs/decisions](https://github.com/alex09x/mitts/blob
 
 ## Como citar
 
-Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) sempre aponta para a versão mais recente; o DOI da versão 0.6.10 é [10.5281/zenodo.25598803](https://doi.org/10.5281/zenodo.25598803). A opção «Cite this repository» do GitHub lê o [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) sempre aponta para a versão mais recente; o DOI da versão 0.6.11 é [10.5281/zenodo.25627670](https://doi.org/10.5281/zenodo.25627670). A opção «Cite this repository» do GitHub lê o [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25598803,
+@software{panasenko_2026_25627670,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.10},
-  doi       = {10.5281/zenodo.25598803},
-  url       = {https://doi.org/10.5281/zenodo.25598803}
+  version   = {0.6.11},
+  doi       = {10.5281/zenodo.25627670},
+  url       = {https://doi.org/10.5281/zenodo.25627670}
 }
 ```
 
