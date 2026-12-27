@@ -22,7 +22,7 @@ pub(super) fn locate(args: &InstallArgs, url: &str, wanted_name: &str) -> Result
     }
     let temp = Scratch::new("git")?;
     let checkout = temp.0.join("repo");
-    let files = Checkout::new(temp.0.join("template"))?;
+    let files = Checkout::new(temp.0.join("template"), false)?;
     // Unlike the clone of a dependency, this one may ask for a password.
     let git = || Command::new(std::env::var("MITTS_GIT").unwrap_or_else(|_| "git".into()));
     let mut clone = git();
@@ -32,13 +32,24 @@ pub(super) fn locate(args: &InstallArgs, url: &str, wanted_name: &str) -> Result
     if !clone.arg(&checkout).status().is_ok_and(|s| s.success()) {
         bail!("failed to clone `{url}`");
     }
-    // As Cargo, the first of these. A branch and a tag may have the same name.
+    // A branch and a tag may have the same name, and `main~1` is the name of none.
+    let named = |kind: &str, name: &str, prefix: &str| {
+        let full = format!("{prefix}/{name}");
+        files
+            .run(Some(&checkout), &["show-ref", "--verify", "--quiet", &full])
+            .map(|_| full)
+            .with_context(|| format!("no {kind} `{name}` in `{url}`"))
+    };
+    // As Cargo, the first of these.
     let (reference, rev) = match (&args.branch, &args.tag, &args.rev) {
         (Some(branch), _, _) => (
             GitReference::Branch(branch.clone()),
-            format!("refs/remotes/origin/{branch}"),
+            named("branch", branch, "refs/remotes/origin")?,
         ),
-        (_, Some(tag), _) => (GitReference::Tag(tag.clone()), format!("refs/tags/{tag}")),
+        (_, Some(tag), _) => (
+            GitReference::Tag(tag.clone()),
+            named("tag", tag, "refs/tags")?,
+        ),
         (_, _, Some(rev)) => (GitReference::Rev(rev.clone()), rev.clone()),
         _ => (GitReference::Default, "HEAD".to_string()),
     };

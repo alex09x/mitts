@@ -17,10 +17,8 @@
 
 use super::git_progress::{self, GitStep};
 use super::git_source::run_git_as;
-use crate::core::cache_root::GIT_DIR;
-use crate::core::owned_dir::is_directory;
 use crate::core::source_store::MITTS_OK_MARKER;
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,11 +34,9 @@ const EVENTS: [&str; 4] = [
     "reference-transaction",
 ];
 
-/// What the marker of a finished checkout says. Mitts before 0.6.13 ran the filters and wrote
+/// What the marker of a finished checkout says. Mitts before 0.6.13, which ran the filters, wrote
 /// nothing into it.
-const NO_FILTER_NAMED: &str = "ok\n";
-/// The repository names filters for some files, which have not run.
-const NOT_FILTERED: &str = "not filtered\n";
+const FINISHED: &str = "ok\n";
 
 /// Switches the user's hooks off in `git`, a command without its arguments.
 pub(crate) fn without_hooks(git: &mut Command) {
@@ -53,18 +49,16 @@ pub(crate) fn without_hooks(git: &mut Command) {
 pub(crate) struct Checkout {
     /// What git copies into each repository that it creates, those of submodules too.
     template: PathBuf,
+    offline: bool,
 }
 
 impl Checkout {
     /// `template` is a directory for the time of the checkout.
-    pub fn new(template: PathBuf) -> Result<Self> {
+    pub fn new(template: PathBuf, offline: bool) -> Result<Self> {
         // Git looks for it from the directory that it runs in.
         let template = std::path::absolute(template)?;
-        let info = template.join("info");
-        fs::create_dir_all(&info)
-            .and_then(|()| fs::write(info.join("attributes"), NO_FILTERS))
-            .with_context(|| format!("writing {}", info.display()))?;
-        Ok(Self { template })
+        switch_filters_off(&template)?;
+        Ok(Self { template, offline })
     }
 
     /// For a git command that creates a repository.
@@ -96,13 +90,75 @@ impl Checkout {
         let update = ["submodule", "update", "--init", "--recursive", "--quiet"];
         run_git_as(Some(repository), &update, |git| {
             self.prepare(git);
+            if self.offline {
+                // Git stops before it asks anybody.
+                git.env("GIT_ALLOW_PROTOCOL", "");
+            }
             if let Some((name, value)) = login {
                 add_setting(git, &name, &value);
             }
+        })
+        .with_context(|| match self.offline {
+            true => "they are not all in the cache, and offline mode was requested",
+            false => "fetching them",
         })?;
         let origin = ["remote", "set-url", "origin", origin.trim_end()];
         self.run(Some(repository), &origin).map(drop)
     }
+
+    /// Writes the files of `repository` and of its submodules again. Everything is there.
+    pub fn write_again(&self, repository: &Path) -> Result<()> {
+        // Never looks for a repository in the directories above.
+        let git_dir = repository.join(".git");
+        ensure!(git_dir.exists(), "{} is missing", git_dir.display());
+        let of = [("--git-dir=", &*git_dir), ("--work-tree=", repository)];
+        let [git_dir, work_tree] = of.map(|(option, dir)| format!("{option}{}", dir.display()));
+        let find = [&*git_dir, "rev-parse", "--absolute-git-dir"];
+        let real_dir = PathBuf::from(self.run(None, &find)?.trim_end());
+        switch_filters_off(&real_dir)?;
+        // It says that the files are as they should be.
+        fs::remove_file(real_dir.join("index"))?;
+        let write = ["read-tree", "--reset", "-u", "--no-recurse-submodules"];
+        self.run(
+            None,
+            &[&[&*git_dir, &*work_tree][..], &write, &["HEAD"]].concat(),
+        )?;
+        for path in self.submodules(repository)? {
+            let submodule = repository.join(path);
+            if submodule.join(".git").exists() {
+                self.write_again(&submodule)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn submodules(&self, repository: &Path) -> Result<Vec<String>> {
+        let file = repository.join(".gitmodules");
+        if !file.is_file() {
+            return Ok(Vec::new());
+        }
+        let file = file.display().to_string();
+        let paths = [
+            "config",
+            "-z",
+            "-f",
+            &file,
+            "--get-regexp",
+            r"^submodule\..*\.path$",
+        ];
+        // Git fails if there are none.
+        let found = self.run(None, &paths).unwrap_or_default();
+        let path = |line: &str| line.split_once('\n').map(|(_, path)| path.to_string());
+        Ok(found.split('\0').filter_map(path).collect())
+    }
+}
+
+/// In the repository `git_dir`, or in a template for repositories.
+fn switch_filters_off(git_dir: &Path) -> Result<()> {
+    let info = git_dir.join("info");
+    fs::create_dir_all(&info)
+        .and_then(|()| fs::write(info.join("attributes"), NO_FILTERS))
+        .with_context(|| format!("writing {}", info.display()))
 }
 
 impl Drop for Checkout {
@@ -140,65 +196,25 @@ fn add_setting(git: &mut Command, name: &str, value: &str) {
 
 /// Says that `checkout` has all its files.
 pub(super) fn finish(checkout: &Path) -> std::io::Result<()> {
-    let text = match names_filters(checkout) {
-        true => NOT_FILTERED,
-        false => NO_FILTER_NAMED,
-    };
-    fs::write(checkout.join(MITTS_OK_MARKER), text)
+    fs::write(checkout.join(MITTS_OK_MARKER), FINISHED)
 }
 
 /// Whether `checkout` has all its files, and no filter has changed them.
 pub(super) fn is_finished(checkout: &Path) -> bool {
-    checkout.join(MITTS_OK_MARKER).is_file() && !is_filtered(checkout)
+    checkout.join(MITTS_OK_MARKER).is_file() && !may_be_filtered(checkout)
 }
 
-/// Whether Mitts before 0.6.13 has written the files of `checkout`, and filters may have changed
-/// some.
-pub(super) fn is_filtered(checkout: &Path) -> bool {
-    let marker = checkout.join(MITTS_OK_MARKER);
-    if !fs::read(&marker).is_ok_and(|text| text.is_empty()) {
-        return false;
-    }
-    let is_filtered = names_filters(checkout);
-    if !is_filtered {
-        let _ = fs::write(marker, NO_FILTER_NAMED);
-    }
-    is_filtered
+/// Whether Mitts before 0.6.13 has written the files of `checkout`. Which filters the user had
+/// then, nobody knows.
+pub(super) fn may_be_filtered(checkout: &Path) -> bool {
+    fs::read(checkout.join(MITTS_OK_MARKER)).is_ok_and(|text| text.is_empty())
 }
 
-/// Whether a `.gitattributes` file in `dir` or below names a filter.
-fn names_filters(dir: &Path) -> bool {
-    let attributes = fs::read(dir.join(".gitattributes")).unwrap_or_default();
-    let attributes = String::from_utf8_lossy(&attributes);
-    let mut words = attributes.split_ascii_whitespace();
-    words.any(|word| word.starts_with("filter="))
-        || fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|entry| entry.file_name() != ".git")
-            .map(|entry| entry.path())
-            .any(|path| is_directory(&path) && names_filters(&path))
-}
-
-/// The checkout of a Git dependency, `<cache>/git/checkouts/<repository>/<revision>`, that
-/// `package_dir` is or lies in.
-pub(crate) fn of_package(package_dir: &Path) -> Option<&Path> {
-    let is_checkout = |dir: &Path| {
-        let mut above = dir.ancestors().skip(2);
-        let mut is_named = |name| above.next().and_then(Path::file_name) == Some(name);
-        is_named("checkouts".as_ref())
-            && is_named(GIT_DIR.as_ref())
-            && dir.join(MITTS_OK_MARKER).is_file()
-    };
-    package_dir.ancestors().find(|dir| is_checkout(dir))
-}
-
-/// What goes into the keys of `package_dir` if filters would have changed files of the
-/// repository: Mitts before 0.6.13 may have compiled what they made.
-pub(crate) fn key_input(package_dir: &Path) -> Option<(String, String)> {
-    let text = fs::read_to_string(of_package(package_dir)?.join(MITTS_OK_MARKER)).ok()?;
-    (text == NOT_FILTERED).then(|| ("git_files".to_string(), text.trim_end().to_string()))
+/// What the keys of the package `id` have if it comes from a Git repository: an older version of
+/// Mitts may have compiled what a filter made of its files.
+pub(super) fn key_mark(id: &str) -> Option<&'static str> {
+    let source = super::features::parse_package_id_source(id)?;
+    source.starts_with("git+").then_some("files:as-committed")
 }
 
 #[cfg(test)]
@@ -223,27 +239,51 @@ mod tests {
     }
 
     #[test]
-    fn a_checkout_of_an_older_version_is_good_without_filters() {
+    fn a_checkout_is_written_again_without_filters_and_without_its_origin() {
         let temp = tempfile::tempdir().unwrap();
-        let checkout = temp.path().join("git/checkouts/repo-1/abcdef0");
-        let package = checkout.join("crates/one");
-        fs::create_dir_all(&package).unwrap();
-        assert!(!is_finished(&checkout));
-        assert_eq!(of_package(&package), None);
-        let marker = checkout.join(MITTS_OK_MARKER);
-        fs::write(&marker, "").unwrap();
-        fs::write(checkout.join(".gitattributes"), "*.rs text\n").unwrap();
-        assert!(is_finished(&checkout) && key_input(&package).is_none());
-        assert_eq!(fs::read_to_string(&marker).unwrap(), NO_FILTER_NAMED);
-        assert_eq!(of_package(&package), Some(&*checkout));
-
-        fs::write(&marker, "").unwrap();
-        let attributes = "# large\n*.bin filter=lfs -text\n";
-        fs::write(package.join(".gitattributes"), attributes).unwrap();
-        assert!(!is_finished(&checkout) && key_input(&package).is_none());
-        finish(&checkout).unwrap();
-        assert!(is_finished(&checkout));
-        assert_eq!(key_input(&package).unwrap().1, "not filtered");
-        assert_eq!(key_input(&checkout).unwrap().1, "not filtered");
+        let git = |dir: &str, args: &[&str]| {
+            let own = [
+                "user.name=t",
+                "user.email=t@e",
+                "protocol.file.allow=always",
+            ];
+            let own = own.iter().flat_map(|setting| ["-c", setting]);
+            let filter = ["-c", "filter.up.smudge=tr a-z A-Z"];
+            let args: Vec<&str> = own.chain(filter).chain(args.iter().copied()).collect();
+            run_git_as(Some(&temp.path().join(dir)), &args, |_| {}).unwrap();
+        };
+        let attributes = "*.up filter=up\n";
+        for dir in ["inner", "outer"] {
+            fs::create_dir(temp.path().join(dir)).unwrap();
+            fs::write(temp.path().join(dir).join("a.up"), "small\n").unwrap();
+            fs::write(temp.path().join(dir).join(".gitattributes"), attributes).unwrap();
+            git(dir, &["init", "-q"]);
+            if dir == "outer" {
+                git(
+                    dir,
+                    &["submodule", "add", "-q", "../inner", "sub dir/inner"],
+                );
+            }
+            git(dir, &["add", "."]);
+            git(dir, &["commit", "-q", "-m", "one"]);
+        }
+        git("", &["clone", "-q", "--recursive", "outer", "checkout"]);
+        fs::remove_dir_all(temp.path().join("inner")).unwrap();
+        fs::remove_dir_all(temp.path().join("outer")).unwrap();
+        let checkout = temp.path().join("checkout");
+        let files = ["a.up", "sub dir/inner/a.up"].map(|file| checkout.join(file));
+        let text = || {
+            files
+                .each_ref()
+                .map(|file| fs::read_to_string(file).unwrap())
+        };
+        assert_eq!(text(), ["SMALL\n"; 2]);
+        let writer = Checkout::new(temp.path().join("template"), true).unwrap();
+        writer.write_again(&checkout).unwrap();
+        assert_eq!(text(), ["small\n"; 2]);
+        // The repository above is somebody else's.
+        let inside = checkout.join("directory");
+        fs::create_dir(&inside).unwrap();
+        assert!(writer.write_again(&inside).is_err());
     }
 }

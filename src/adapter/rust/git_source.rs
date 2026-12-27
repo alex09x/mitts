@@ -371,18 +371,6 @@ impl GitSourceStore {
             return Ok(dest);
         }
 
-        let db = self.db_dir(src);
-        if !db_has_commit(&db, &src.precise) {
-            if offline {
-                bail!(
-                    "git dependency {} at commit {} is not available locally and offline mode was requested",
-                    src.url,
-                    src.precise
-                );
-            }
-            fetch_into_db(src, &db)?;
-        }
-
         let parent = dest.parent().expect("checkout dir has a parent");
         fs::create_dir_all(parent)?;
         let own = format!("{}-{}", src.short_rev(), std::process::id());
@@ -390,21 +378,21 @@ impl GitSourceStore {
         if staging.exists() {
             fs::remove_dir_all(&staging)?;
         }
-        let checkout = Checkout::new(parent.join(format!(".template-{own}")))?;
-        let (from, to) = (db.to_string_lossy(), staging.to_string_lossy());
-        let written = checkout
-            .run(None, &["clone", "--quiet", "--no-checkout", &from, &to])
-            .and_then(|_| checkout.write_files(&staging, &src.precise, &src.url))
-            .and_then(|()| Ok(git_checkout::finish(&staging)?));
+        let template = parent.join(format!(".template-{own}"));
+        let checkout = Checkout::new(template, offline)?;
+        // One of an older version has all that it takes.
+        let is_there = git_checkout::may_be_filtered(&dest)
+            && fs::rename(&dest, &staging).is_ok()
+            && checkout.write_again(&staging).is_ok();
+        let written = match is_there {
+            true => Ok(()),
+            false => self.write_new(src, &checkout, &staging, offline),
+        };
+        let written = written.and_then(|()| Ok(git_checkout::finish(&staging)?));
         if written.is_err() {
             let _ = fs::remove_dir_all(&staging);
         }
         written?;
-        // One that an older version of Mitts has filtered, or the rest of a failed one.
-        let old = parent.join(format!(".old-{own}"));
-        if fs::rename(&dest, &old).is_ok() {
-            let _ = fs::remove_dir_all(&old);
-        }
         match fs::rename(&staging, &dest) {
             Ok(()) => {}
             Err(_) if git_checkout::is_finished(&dest) => {
@@ -416,6 +404,31 @@ impl GitSourceStore {
             }
         }
         Ok(dest)
+    }
+
+    /// Writes the locked commit into the directory `to`.
+    fn write_new(
+        &self,
+        src: &GitSource,
+        checkout: &Checkout,
+        to: &Path,
+        offline: bool,
+    ) -> Result<()> {
+        let db = self.db_dir(src);
+        if !db_has_commit(&db, &src.precise) {
+            if offline {
+                bail!(
+                    "git dependency {} at commit {} is not available locally and offline mode was requested",
+                    src.url,
+                    src.precise
+                );
+            }
+            fetch_into_db(src, &db)?;
+        }
+        let _ = fs::remove_dir_all(to);
+        let (from, into) = (db.to_string_lossy(), to.to_string_lossy());
+        checkout.run(None, &["clone", "--quiet", "--no-checkout", &from, &into])?;
+        checkout.write_files(to, &src.precise, &src.url)
     }
 }
 

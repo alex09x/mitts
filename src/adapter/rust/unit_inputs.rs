@@ -158,6 +158,10 @@ pub fn format_immutable_pkg_label(
     } else {
         format!("{} {}", unit.package_name, unit.version)
     };
+    let base = match super::git_checkout::key_mark(&unit.package_id) {
+        Some(files) => format!("{base}:{files}"),
+        None => base,
+    };
     match lock_checksum.filter(|c| !c.is_empty()) {
         Some(cksum) => format!("{}:cksum:{}", base, cksum),
         None => base,

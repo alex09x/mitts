@@ -126,6 +126,13 @@ fn fixture() -> Fixture {
     }
 }
 
+/// The message of a command that failed, in one line.
+fn message(output: &Output) -> String {
+    assert!(!output.status.success());
+    let text = String::from_utf8_lossy(&output.stderr).replace('│', "");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl Fixture {
     fn mitts(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_mitts"))
@@ -219,6 +226,11 @@ fn a_branch_and_a_tag_may_have_the_same_name() {
         let said = says(fixture.dir.join("root/bin/tool"));
         assert_eq!(said, expected, "{reference:?}");
     }
+    for (option, name) in [("--branch", "main~1"), ("--tag", "same^{commit}")] {
+        let output = fixture.mitts(&[&install[..], &[option, name]].concat());
+        let text = message(&output);
+        assert!(text.contains(&format!("`{name}` in `")), "{text}");
+    }
 }
 
 /// Mitts before 0.6.13 has run the filters that did not fail.
@@ -229,17 +241,38 @@ fn files_that_an_older_version_has_filtered_are_written_again() {
     let repository = fixture.dir.join("cache/git/checkouts");
     let repository = fs::read_dir(repository).unwrap().next().unwrap().unwrap();
     let checkout = repository.path().join(&fixture.checkouts()[0]);
-    write(checkout.join("b.upper"), "SMALL\n");
-    write(checkout.join(".mitts-ok"), "");
-    // Without a repository to clone from: the mirror in the cache has the files. The submodule
-    // is asked for again.
-    fs::rename(fixture.dir.join("tool"), fixture.dir.join("gone")).unwrap();
-    fixture.succeeds(&["clean"]);
+    // Without a network, the submodule comes from the checkout itself.
+    for repository in ["tool", "data"] {
+        let to = fixture.dir.join(format!("{repository}-gone"));
+        fs::rename(fixture.dir.join(repository), to).unwrap();
+    }
+    for has_mirror in [true, false] {
+        if !has_mirror {
+            fs::remove_dir_all(fixture.dir.join("cache/git/db")).unwrap();
+        }
+        write(checkout.join("b.upper"), "SMALL\n");
+        write(checkout.join("data/c.big"), "content\n");
+        write(checkout.join(".mitts-ok"), "");
+        fixture.succeeds(&["clean"]);
+        fixture.succeeds(&["build", "--offline"]);
+        assert_eq!(says(fixture.dir.join("app/target/debug/app")), EXPECTED);
+        let text = fs::read_to_string(checkout.join("b.upper")).unwrap();
+        assert_eq!(text, "small\n");
+        assert_eq!(fixture.checkouts().len(), 1);
+    }
+}
+
+#[test]
+fn a_submodule_is_not_fetched_when_offline() {
+    let fixture = fixture();
     fixture.succeeds(&["build"]);
-    assert_eq!(says(fixture.dir.join("app/target/debug/app")), EXPECTED);
-    let text = fs::read_to_string(checkout.join("b.upper")).unwrap();
-    assert_eq!(text, "small\n");
-    assert_eq!(fixture.checkouts().len(), 1);
+    fs::remove_dir_all(fixture.dir.join("cache/git/checkouts")).unwrap();
+    fixture.succeeds(&["clean"]);
+    let output = fixture.mitts(&["build", "--offline"]);
+    let text = message(&output);
+    let is_said = text.contains("submodules of") && text.contains("offline mode was requested");
+    assert!(is_said, "{text}");
+    fixture.succeeds(&["build"]);
 }
 
 #[test]
@@ -247,11 +280,8 @@ fn a_checkout_that_fails_leaves_nothing() {
     let fixture = fixture();
     fs::rename(fixture.dir.join("data"), fixture.dir.join("gone")).unwrap();
     let output = fixture.mitts(&["update"]);
-    let text = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success() && text.contains("submodules of"),
-        "{text}"
-    );
+    let text = message(&output);
+    assert!(text.contains("submodules of"), "{text}");
     assert_eq!(fixture.checkouts(), [""; 0]);
     fs::rename(fixture.dir.join("gone"), fixture.dir.join("data")).unwrap();
     fixture.succeeds(&["update"]);
@@ -259,10 +289,7 @@ fn a_checkout_that_fails_leaves_nothing() {
     let root = fixture.dir.join("root").display().to_string();
     fs::rename(fixture.dir.join("data"), fixture.dir.join("gone")).unwrap();
     let output = fixture.mitts(&["install", "--root", &root, "--git", &fixture.url]);
-    let text = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success() && text.contains("submodules of"),
-        "{text}"
-    );
+    let text = message(&output);
+    assert!(text.contains("submodules of"), "{text}");
     assert_eq!(fs::read_dir(fixture.dir.join("temp")).unwrap().count(), 0);
 }
