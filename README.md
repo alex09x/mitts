@@ -73,14 +73,10 @@ Windows and the details: [Quick start](#quick-start).
   <sub>100 open-source projects (90 on Linux x86_64), 12 worktrees each, built at once, on three machines. Cargo and Cargo + sccache as baselines, the cases where Mitts is not faster included: <a href="#performance">Performance</a> · <a href="https://mittsbuild.com/the-hundred/">The Hundred</a></sub>
 </p>
 
-Mitts plans the workspace itself and invokes `rustc` directly. Every
-compile action gets a key derived from all of its inputs. The output is stored
-once in a machine-wide immutable store and restored into every workspace that
-needs it, across projects, worktrees and branches. Your own crates (workspace
-members and path dependencies) change with every edit, so they are built into
-the project's `target/`, as with Cargo; the shared store holds the dependencies.
-
-If an input cannot be accounted for, the action is rebuilt, not guessed.
+Mitts plans the workspace and invokes `rustc` directly. On one machine,
+projects and worktrees can share compiled registry and Git dependencies.
+Workspace members and path dependencies stay in the project's `target/`
+by default. See [what a second checkout reuses](https://mittsbuild.com/docs/#worktrees).
 
 ## The problem
 
@@ -117,7 +113,7 @@ store safely.
   are kept in a store inside the target directory with one version each: a build
   with nothing changed restores them, an edit replaces them, `mitts clean` removes
   them. `MITTS_SHARE_WORKSPACE_CRATES=1` puts them in the shared store too, so a
-  second worktree of the same commit reuses them.
+  second worktree of the same commit can reuse compatible results.
 - **Complete keys.** Toolchain, target, profile, flags, features, source
   contents, dependency keys and tracked environment. Unknown inputs mean a
   rebuild.
@@ -314,11 +310,10 @@ Cargo.toml + Cargo.lock
              miss → lock the key, compile, publish atomically to the store
 ```
 
-A unit's key includes its dependencies' **keys**, not their output bytes, so a
-change anywhere below a unit changes its key. Build scripts run in a staging
-directory; their directives (`rustc-cfg`, `rustc-link-*`, `rustc-env`, …) enter
-the key of the unit they configure, and their `rerun-if-*` declarations decide
-when a cached run can be reused.
+A consumer's key includes its dependencies' result keys and digests of the
+compiler metadata or outputs it used. A workspace build script runs in each
+new checkout. When sharing is enabled, two runs that generate the same files
+and directives can still share the compiled crate if the other inputs match.
 
 After a successful build Mitts records a snapshot of the workspace. If nothing
 in it changed, the next build skips straight to the result. Any mismatch falls
@@ -371,17 +366,16 @@ input, it does not reuse the result.
 | --- | --- |
 | Toolchain | `rustc -vV` output |
 | Target and profile | target triple, profile settings, `RUSTFLAGS` and Cargo config rustflags |
-| Features | the unit's resolved feature set (resolver 1 or 2, as Cargo would) |
+| Features | the unit's resolved feature set |
 | Sources | content hashes of the package files and every file rustc reports reading (`include_str!`, `include_bytes!`, modules) |
-| Dependencies | the action keys of all dependency units |
+| Dependencies | result keys and digests of compiler metadata or outputs |
 | Environment | `CARGO_*` and `RUST_*` settings that change the output, and variables read through `env!` / `option_env!`, with `<unset>` recorded explicitly |
 | Cargo configuration | the `.cargo/config(.toml)` files Cargo would read |
 | Build scripts | their directives, `OUT_DIR`, the content of `rerun-if-changed` paths and of the static libraries they name, and values of `rerun-if-env-changed` variables |
 
-Configured `rustc-wrapper` and `rustc-workspace-wrapper` programs are invoked for
-compilation. Because an arbitrary wrapper can depend on untracked inputs, Mitts
-disables action-cache and build-script-cache reuse while either wrapper is active.
-This can make those builds slower.
+Compiler wrappers can read untracked inputs. Mitts disables cache reuse for
+custom wrappers by default. For a deterministic wrapper, see
+[wrapper settings](https://mittsbuild.com/docs/#wrappers).
 
 Some proc macros read files from your package while they expand: `sqlx` checks
 queries against `.sqlx/`, `askama` compiles `templates/`, `rust-embed` and
@@ -424,14 +418,13 @@ Mitts is pre-release. Know these before you rely on it:
 
 - S3 is off by default. Only grant write access to trusted builders. CMake builds can upload binaries and diagnostics.
 - A crate whose `env!` reads Mitts cannot track is not cached, so it is compiled again when `target/` is gone. `mitts explain` shows which crates these are.
-- **Workspace crates across checkouts.** Your own crates stay in each
-  checkout's `target/` unless `MITTS_SHARE_WORKSPACE_CRATES=1` is set. With it,
-  they are reused across worktrees only when their key can be made path-independent (no
-  `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH` reads, no build script, no declared impure proc macro).
-  Otherwise the key includes the absolute path. On macOS the linker's debug
-  stabs are then written relative to the workspace (`-oso_prefix`), so linked
-  binaries are shared too, and a backtrace names the functions of your own
-  crates without file and line.
+- **Workspace crates.** By default, each checkout keeps its own artifacts in `target/`.
+  Set `MITTS_SHARE_WORKSPACE_CRATES=1` in both checkouts to share eligible crates on one machine.
+  Each checkout runs its own `build.rs`. If its directives, generated files in `OUT_DIR` and
+  other inputs match, Mitts can reuse the compiled crate. Reading `CARGO_MANIFEST_DIR` or
+  `CARGO_MANIFEST_PATH` at compile time, embedding an absolute checkout path or using a
+  declared impure proc macro can tie the result to one checkout. On macOS, leave sharing
+  off if you need file and line numbers for your own crates in backtraces.
 - **Macros that read your files are yours to declare.** A proc macro is treated
   as pure unless the project lists it (see above). A listed macro's dependents
   follow every file in their package; an unlisted macro that reads a file
@@ -446,7 +439,7 @@ Mitts is pre-release. Know these before you rely on it:
   `MITTS_CACHE_DIR` and the workspace `target/` directory to reside on the same
   filesystem mount. Crossing filesystem boundaries safely falls back to standard copy.
 
-**Don't use Mitts yet** if you need a team cache or a stable release. Cargo, optionally with sccache, is the safe choice there.
+For a team cache, use a private S3 bucket with trusted writers. Workspace crates stay local. If you need a stable release, keep using Cargo, optionally with sccache.
 
 ## Performance
 
