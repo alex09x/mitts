@@ -380,29 +380,24 @@ impl GitSourceStore {
         }
         let template = parent.join(format!(".template-{own}"));
         let checkout = Checkout::new(template, offline)?;
-        // One of an older version has all that it takes.
-        let is_there = git_checkout::may_be_filtered(&dest)
-            && fs::rename(&dest, &staging).is_ok()
-            && checkout.write_again(&staging).is_ok();
-        let written = match is_there {
-            true => Ok(()),
-            false => self.write_new(src, &checkout, &staging, offline),
-        };
+        let written = self.write_new(src, &checkout, &staging, offline);
         let written = written.and_then(|()| Ok(git_checkout::finish(&staging)?));
         if written.is_err() {
             let _ = fs::remove_dir_all(&staging);
         }
         written?;
-        match fs::rename(&staging, &dest) {
-            Ok(()) => {}
-            Err(_) if git_checkout::is_finished(&dest) => {
-                let _ = fs::remove_dir_all(&staging);
-            }
-            Err(e) => {
-                let _ = fs::remove_dir_all(&staging);
-                return Err(anyhow!(e)).with_context(|| format!("publishing checkout {:?}", dest));
+        // One of an older version stays until the new one is complete.
+        let old = parent.join(format!(".old-{own}"));
+        let had_old = fs::rename(&dest, &old).is_ok();
+        let published = fs::rename(&staging, &dest);
+        if published.is_err() {
+            let _ = fs::remove_dir_all(&staging);
+            if had_old {
+                let _ = fs::rename(&old, &dest);
             }
         }
+        published.with_context(|| format!("publishing checkout {dest:?}"))?;
+        let _ = fs::remove_dir_all(&old);
         Ok(dest)
     }
 
@@ -425,7 +420,6 @@ impl GitSourceStore {
             }
             fetch_into_db(src, &db)?;
         }
-        let _ = fs::remove_dir_all(to);
         let (from, into) = (db.to_string_lossy(), to.to_string_lossy());
         checkout.run(None, &["clone", "--quiet", "--no-checkout", &from, &into])?;
         checkout.write_files(to, &src.precise, &src.url)

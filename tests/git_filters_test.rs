@@ -161,15 +161,23 @@ impl Fixture {
         assert_eq!(ran.unwrap_or_default(), "");
     }
 
-    /// What is in the directory with the checkouts of `tool`.
+    /// The directory with the checkouts of `tool`.
+    fn of_tool(&self) -> PathBuf {
+        let mut all = fs::read_dir(self.dir.join("cache/git/checkouts")).unwrap();
+        all.next().unwrap().unwrap().path()
+    }
+
+    /// What is in there.
     fn checkouts(&self) -> Vec<String> {
-        let all = self.dir.join("cache/git/checkouts");
-        let of_tool = fs::read_dir(all).unwrap().next().unwrap().unwrap().path();
-        let entries = fs::read_dir(of_tool).unwrap();
+        let entries = fs::read_dir(self.of_tool()).unwrap();
         let name = |entry: std::io::Result<fs::DirEntry>| entry.unwrap().file_name();
         entries
             .map(|entry| name(entry).into_string().unwrap())
             .collect()
+    }
+
+    fn checkout(&self) -> PathBuf {
+        self.of_tool().join(&self.checkouts()[0])
     }
 }
 
@@ -226,53 +234,58 @@ fn a_branch_and_a_tag_may_have_the_same_name() {
         let said = says(fixture.dir.join("root/bin/tool"));
         assert_eq!(said, expected, "{reference:?}");
     }
-    for (option, name) in [("--branch", "main~1"), ("--tag", "same^{commit}")] {
+    for (option, name) in [
+        ("--branch", "main~1"),
+        ("--branch", "HEAD"),
+        ("--tag", "same^{commit}"),
+    ] {
         let output = fixture.mitts(&[&install[..], &[option, name]].concat());
         let text = message(&output);
         assert!(text.contains(&format!("`{name}` in `")), "{text}");
     }
 }
 
-/// Mitts before 0.6.13 has run the filters that did not fail.
+/// Mitts before 0.6.13 has run the filters that did not fail, and has left its marker empty.
 #[test]
 fn files_that_an_older_version_has_filtered_are_written_again() {
     let fixture = fixture();
+    // Without submodules, the mirror in the cache is enough.
+    let tool = fixture.dir.join("tool");
+    git(&tool, &["rm", "-q", "-f", "data"]);
+    write(tool.join("data/c.big"), "pointer\n");
+    git(&tool, &["add", "."]);
+    git(&tool, &["commit", "-q", "-m", "two"]);
     fixture.succeeds(&["build"]);
-    let repository = fixture.dir.join("cache/git/checkouts");
-    let repository = fs::read_dir(repository).unwrap().next().unwrap().unwrap();
-    let checkout = repository.path().join(&fixture.checkouts()[0]);
-    // Without a network, the submodule comes from the checkout itself.
-    for repository in ["tool", "data"] {
-        let to = fixture.dir.join(format!("{repository}-gone"));
-        fs::rename(fixture.dir.join(repository), to).unwrap();
-    }
-    for has_mirror in [true, false] {
-        if !has_mirror {
-            fs::remove_dir_all(fixture.dir.join("cache/git/db")).unwrap();
-        }
-        write(checkout.join("b.upper"), "SMALL\n");
-        write(checkout.join("data/c.big"), "content\n");
-        write(checkout.join(".mitts-ok"), "");
-        fixture.succeeds(&["clean"]);
-        fixture.succeeds(&["build", "--offline"]);
-        assert_eq!(says(fixture.dir.join("app/target/debug/app")), EXPECTED);
-        let text = fs::read_to_string(checkout.join("b.upper")).unwrap();
-        assert_eq!(text, "small\n");
-        assert_eq!(fixture.checkouts().len(), 1);
-    }
+    fs::rename(&tool, fixture.dir.join("gone")).unwrap();
+    let checkout = fixture.checkout();
+    write(checkout.join("b.upper"), "SMALL\n");
+    write(checkout.join(".mitts-ok"), "");
+    fixture.succeeds(&["clean"]);
+    fixture.succeeds(&["build", "--offline"]);
+    assert_eq!(says(fixture.dir.join("app/target/debug/app")), EXPECTED);
+    let text = fs::read_to_string(checkout.join("b.upper")).unwrap();
+    assert_eq!(text, "small\n");
+    assert_eq!(fixture.checkouts().len(), 1);
 }
 
 #[test]
-fn a_submodule_is_not_fetched_when_offline() {
+fn an_older_checkout_stays_until_the_new_one_has_its_submodules() {
     let fixture = fixture();
     fixture.succeeds(&["build"]);
-    fs::remove_dir_all(fixture.dir.join("cache/git/checkouts")).unwrap();
+    let checkout = fixture.checkout();
+    write(checkout.join("b.upper"), "SMALL\n");
+    write(checkout.join(".mitts-ok"), "");
     fixture.succeeds(&["clean"]);
-    let output = fixture.mitts(&["build", "--offline"]);
-    let text = message(&output);
+    let text = message(&fixture.mitts(&["build", "--offline"]));
     let is_said = text.contains("submodules of") && text.contains("offline mode was requested");
     assert!(is_said, "{text}");
+    let old = fs::read_to_string(checkout.join("b.upper")).unwrap();
+    assert_eq!(old, "SMALL\n");
+    assert!(checkout.join("data/c.big").is_file());
+    assert_eq!(fixture.checkouts().len(), 1);
     fixture.succeeds(&["build"]);
+    assert_eq!(says(fixture.dir.join("app/target/debug/app")), EXPECTED);
+    assert_eq!(fixture.checkouts().len(), 1);
 }
 
 #[test]

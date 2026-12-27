@@ -42,6 +42,8 @@ pub(super) fn locate(args: &InstallArgs, url: &str, wanted_name: &str) -> Result
     };
     // As Cargo, the first of these.
     let (reference, rev) = match (&args.branch, &args.tag, &args.rev) {
+        // The clone has a reference of its own with this name.
+        (Some(branch), _, _) if branch == "HEAD" => bail!("no branch `HEAD` in `{url}`"),
         (Some(branch), _, _) => (
             GitReference::Branch(branch.clone()),
             named("branch", branch, "refs/remotes/origin")?,

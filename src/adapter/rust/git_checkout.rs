@@ -18,7 +18,7 @@
 use super::git_progress::{self, GitStep};
 use super::git_source::run_git_as;
 use crate::core::source_store::MITTS_OK_MARKER;
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -57,7 +57,10 @@ impl Checkout {
     pub fn new(template: PathBuf, offline: bool) -> Result<Self> {
         // Git looks for it from the directory that it runs in.
         let template = std::path::absolute(template)?;
-        switch_filters_off(&template)?;
+        let info = template.join("info");
+        fs::create_dir_all(&info)
+            .and_then(|()| fs::write(info.join("attributes"), NO_FILTERS))
+            .with_context(|| format!("writing {}", info.display()))?;
         Ok(Self { template, offline })
     }
 
@@ -99,66 +102,12 @@ impl Checkout {
             }
         })
         .with_context(|| match self.offline {
-            true => "they are not all in the cache, and offline mode was requested",
+            true => "a new checkout has to fetch them, and offline mode was requested",
             false => "fetching them",
         })?;
         let origin = ["remote", "set-url", "origin", origin.trim_end()];
         self.run(Some(repository), &origin).map(drop)
     }
-
-    /// Writes the files of `repository` and of its submodules again. Everything is there.
-    pub fn write_again(&self, repository: &Path) -> Result<()> {
-        // Never looks for a repository in the directories above.
-        let git_dir = repository.join(".git");
-        ensure!(git_dir.exists(), "{} is missing", git_dir.display());
-        let of = [("--git-dir=", &*git_dir), ("--work-tree=", repository)];
-        let [git_dir, work_tree] = of.map(|(option, dir)| format!("{option}{}", dir.display()));
-        let find = [&*git_dir, "rev-parse", "--absolute-git-dir"];
-        let real_dir = PathBuf::from(self.run(None, &find)?.trim_end());
-        switch_filters_off(&real_dir)?;
-        // It says that the files are as they should be.
-        fs::remove_file(real_dir.join("index"))?;
-        let write = ["read-tree", "--reset", "-u", "--no-recurse-submodules"];
-        self.run(
-            None,
-            &[&[&*git_dir, &*work_tree][..], &write, &["HEAD"]].concat(),
-        )?;
-        for path in self.submodules(repository)? {
-            let submodule = repository.join(path);
-            if submodule.join(".git").exists() {
-                self.write_again(&submodule)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn submodules(&self, repository: &Path) -> Result<Vec<String>> {
-        let file = repository.join(".gitmodules");
-        if !file.is_file() {
-            return Ok(Vec::new());
-        }
-        let file = file.display().to_string();
-        let paths = [
-            "config",
-            "-z",
-            "-f",
-            &file,
-            "--get-regexp",
-            r"^submodule\..*\.path$",
-        ];
-        // Git fails if there are none.
-        let found = self.run(None, &paths).unwrap_or_default();
-        let path = |line: &str| line.split_once('\n').map(|(_, path)| path.to_string());
-        Ok(found.split('\0').filter_map(path).collect())
-    }
-}
-
-/// In the repository `git_dir`, or in a template for repositories.
-fn switch_filters_off(git_dir: &Path) -> Result<()> {
-    let info = git_dir.join("info");
-    fs::create_dir_all(&info)
-        .and_then(|()| fs::write(info.join("attributes"), NO_FILTERS))
-        .with_context(|| format!("writing {}", info.display()))
 }
 
 impl Drop for Checkout {
@@ -236,54 +185,5 @@ mod tests {
         ] {
             assert_eq!(without_login(url), (url.to_string(), None));
         }
-    }
-
-    #[test]
-    fn a_checkout_is_written_again_without_filters_and_without_its_origin() {
-        let temp = tempfile::tempdir().unwrap();
-        let git = |dir: &str, args: &[&str]| {
-            let own = [
-                "user.name=t",
-                "user.email=t@e",
-                "protocol.file.allow=always",
-            ];
-            let own = own.iter().flat_map(|setting| ["-c", setting]);
-            let filter = ["-c", "filter.up.smudge=tr a-z A-Z"];
-            let args: Vec<&str> = own.chain(filter).chain(args.iter().copied()).collect();
-            run_git_as(Some(&temp.path().join(dir)), &args, |_| {}).unwrap();
-        };
-        let attributes = "*.up filter=up\n";
-        for dir in ["inner", "outer"] {
-            fs::create_dir(temp.path().join(dir)).unwrap();
-            fs::write(temp.path().join(dir).join("a.up"), "small\n").unwrap();
-            fs::write(temp.path().join(dir).join(".gitattributes"), attributes).unwrap();
-            git(dir, &["init", "-q"]);
-            if dir == "outer" {
-                git(
-                    dir,
-                    &["submodule", "add", "-q", "../inner", "sub dir/inner"],
-                );
-            }
-            git(dir, &["add", "."]);
-            git(dir, &["commit", "-q", "-m", "one"]);
-        }
-        git("", &["clone", "-q", "--recursive", "outer", "checkout"]);
-        fs::remove_dir_all(temp.path().join("inner")).unwrap();
-        fs::remove_dir_all(temp.path().join("outer")).unwrap();
-        let checkout = temp.path().join("checkout");
-        let files = ["a.up", "sub dir/inner/a.up"].map(|file| checkout.join(file));
-        let text = || {
-            files
-                .each_ref()
-                .map(|file| fs::read_to_string(file).unwrap())
-        };
-        assert_eq!(text(), ["SMALL\n"; 2]);
-        let writer = Checkout::new(temp.path().join("template"), true).unwrap();
-        writer.write_again(&checkout).unwrap();
-        assert_eq!(text(), ["small\n"; 2]);
-        // The repository above is somebody else's.
-        let inside = checkout.join("directory");
-        fs::create_dir(&inside).unwrap();
-        assert!(writer.write_again(&inside).is_err());
     }
 }
