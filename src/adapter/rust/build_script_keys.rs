@@ -119,6 +119,9 @@ pub fn compute_build_script_key(
     for (name, value) in super::build_script_tool_env::key_inputs(platform) {
         hasher.update(format!(":tool_env:{name}={value}").as_bytes());
     }
+    for variable in crate::core::build_env::rustc_key_env() {
+        hasher.update(format!(":{variable}").as_bytes());
+    }
     hasher.update(b":rustc:");
     let verbose_rustc = get_rustc_verbose_version()?;
     hasher.update(verbose_rustc.as_bytes());
@@ -222,12 +225,11 @@ pub fn compute_build_script_key(
                 pkg_dir.display()
             )
         })?;
-        // Dev-dependencies and test/bench/example targets never reach a build script, nor does
-        // what Clippy is told.
-        for (path, digest) in base_inputs.into_iter().filter(|(label, _)| {
-            label != super::inputs::MANIFEST_TEST_ONLY_LABEL
-                && !label.starts_with(super::inputs::CLIPPY_LABEL)
-        }) {
+        // Dev-dependencies and test/bench/example targets never reach a build script.
+        for (path, digest) in base_inputs
+            .into_iter()
+            .filter(|(k, _)| k != super::inputs::MANIFEST_TEST_ONLY_LABEL)
+        {
             hasher.update(b":ws_input:");
             hasher.update(path.as_bytes());
             hasher.update(b"=");

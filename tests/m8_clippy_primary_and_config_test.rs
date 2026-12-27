@@ -179,30 +179,19 @@ edition = "2021"
     .unwrap();
     fs::write(member_dir.join("src/lib.rs"), "pub fn test() {}\n").unwrap();
 
-    // 1. Initial base inputs without clippy.toml
-    let base1 = hash_package_base_inputs(&member_dir, None, false).unwrap();
-    assert!(!base1.iter().any(|(lbl, _)| lbl.contains("clippy.toml")));
+    let clippy_input = || mitts::adapter::rust::inputs::clippy_input(&member_dir).unwrap();
+    assert_eq!(clippy_input(), None);
 
-    // 2. Add member-level clippy.toml
-    let clippy_p = member_dir.join("clippy.toml");
-    fs::write(&clippy_p, "disallowed-names = [\"foo\"]\n").unwrap();
+    let config = member_dir.join("clippy.toml");
+    fs::write(&config, "disallowed-names = [\"foo\"]\n").unwrap();
+    let first = clippy_input();
+    assert!(first.is_some(), "member clippy.toml must be hashed");
+    // For rustc it is one of the package's files.
+    let base = hash_package_base_inputs(&member_dir, None, false).unwrap();
+    assert!(!base.iter().any(|(label, _)| label.starts_with("clippy:")));
 
-    let base2 = hash_package_base_inputs(&member_dir, None, false).unwrap();
-    let clippy_entry1 = base2.iter().find(|(lbl, _)| lbl.contains("clippy.toml"));
-    assert!(clippy_entry1.is_some(), "member clippy.toml must be hashed");
-
-    // 3. Edit clippy.toml content -> hash must change
-    fs::write(&clippy_p, "disallowed-names = [\"bar\"]\n").unwrap();
-    let base3 = hash_package_base_inputs(&member_dir, None, false).unwrap();
-    let clippy_entry2 = base3
-        .iter()
-        .find(|(lbl, _)| lbl.contains("clippy.toml"))
-        .unwrap();
-    assert_ne!(
-        clippy_entry1.unwrap().1,
-        clippy_entry2.1,
-        "Modified clippy.toml must change hash"
-    );
+    fs::write(&config, "disallowed-names = [\"bar\"]\n").unwrap();
+    assert_ne!(clippy_input(), first);
 }
 
 #[test]

@@ -237,8 +237,8 @@ pub fn derive_unit_action_key_context(
             .map(|s| s.as_str());
         let mut inputs =
             compute_unit_coarse_inputs_with_checksum(unit, &pkg_dir, pkg_entry, lock_cksum)?;
-        if unit.effective_mode(opt.mode) != crate::adapter::BuildMode::Clippy {
-            inputs.retain(|(label, _)| !label.starts_with(super::inputs::CLIPPY_LABEL));
+        if unit.is_workspace && unit.effective_mode(opt.mode) == crate::adapter::BuildMode::Clippy {
+            inputs.extend(super::inputs::clippy_input(&pkg_dir)?);
         }
         let mut u_flags = compute_unit_flags_with_ws(
             unit,

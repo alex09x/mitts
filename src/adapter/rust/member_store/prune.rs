@@ -290,8 +290,9 @@ fn remove_orphaned_names(
     kept: &HashSet<&str>,
     versions: &HashSet<String>,
 ) {
-    for dir in ["artifacts", "artifacts-meta"].map(|d| cas.root().join(d)) {
-        for path in fs::read_dir(&dir)
+    let dirs = ["artifacts", "artifacts-meta"].map(|d| cas.root().join(d));
+    for dir in dirs.iter().filter(|dir| records::is_own(dir)) {
+        for path in fs::read_dir(dir)
             .into_iter()
             .flatten()
             .flatten()
@@ -306,7 +307,11 @@ fn remove_orphaned_names(
                 .split('.')
                 .next()
                 .and_then(|stem| stem.rsplit_once('-'));
-            let is_old = version.is_some_and(|(_, version)| !versions.contains(version));
+            let is_old = version.is_some_and(|(_, version)| {
+                let is_version =
+                    version.len() == 16 && version.bytes().all(|b| b.is_ascii_hexdigit());
+                is_version && !versions.contains(version)
+            });
             let orphaned = is_old
                 || match fs::read_to_string(&sidecar) {
                     Ok(hash) => !kept.contains(hash.trim()),
@@ -325,15 +330,20 @@ fn remove_orphaned_names(
 fn remove_strays(cas: &ContentAddressedStore, ac: &ActionCache, known: &HashSet<PathBuf>) {
     let now = SystemTime::now();
     let dirs = [
-        cas.root().join("metadata"),
-        ac.root().join("ws_leak"),
-        ac.locks_dir().to_path_buf(),
+        (cas.root().join("metadata"), &["toml"][..]),
+        (ac.root().join("ws_leak"), &[""]),
+        (ac.locks_dir().to_path_buf(), &["lock", "manifest.lock"]),
     ];
-    for dir in dirs {
-        let entries = crate::core::cache_layout::entries(&dir);
-        let files = entries.into_iter().flatten().flatten().map(|e| e.path());
-        for file in files.collect::<Vec<_>>() {
-            if !known.contains(&file) && unused_for(&file, now) {
+    for (dir, ends) in dirs {
+        let entries = records::is_own(&dir).then(|| crate::core::cache_layout::entries(&dir));
+        let files = entries.into_iter().flatten().flatten().flatten();
+        for file in files.map(|e| e.path()).collect::<Vec<_>>() {
+            // A file of somebody else has another name.
+            let name = file.file_name().and_then(|name| name.to_str());
+            let (key, end) =
+                name.map_or(("", ""), |name| name.split_once('.').unwrap_or((name, "")));
+            let is_ours = crate::core::cache_layout::levels(key).is_some() && ends.contains(&end);
+            if is_ours && !known.contains(&file) && unused_for(&file, now) {
                 records::remove(&dir, &file);
             }
         }

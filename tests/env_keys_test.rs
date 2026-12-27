@@ -15,6 +15,7 @@
 mod native_project;
 
 use native_project::*;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const CONFIG: &str = "[source.crates-io]\nreplace-with = \"vendored\"\n\
@@ -177,6 +178,91 @@ fn what_clippy_is_told_is_for_clippy_only() {
     assert_eq!(units(&project, &["build", "-v"], &links), 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_build_does_not_read_what_clippy_is_told() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = project();
+    project.write("ws/clippy.toml", "");
+    let nobody = std::fs::Permissions::from_mode(0o000);
+    std::fs::set_permissions(project.dir.join("ws/clippy.toml"), nobody).unwrap();
+    assert_eq!(units(&project, &["build", "-v"], &[]), 4);
+}
+
+/// As with Cargo: with a named target, `RUSTFLAGS` are for the target, also when it is the host.
+#[test]
+fn what_is_built_for_the_host_has_no_flags_of_a_named_target() {
+    let probe = "pub const PROBE: bool = cfg!(probe);\n";
+    let script = "fn main() {\n\
+                      println!(\"cargo:rerun-if-changed=build.rs\");\n\
+                      println!(\"cargo:rustc-env=SAID={}\", cfg!(probe));\n\
+                  }\n";
+    let app = "[dependencies]\nhelper = { path = \"helper\" }\nreg = \"0.1\"\n\
+               [build-dependencies]\nhelper = { path = \"helper\" }\n\
+               [workspace]\nmembers = [\"helper\"]\n";
+    let project = Project::new(&[
+        ("ws/Cargo.toml", &manifest("app", app)),
+        ("ws/.cargo/config.toml", CONFIG),
+        (
+            "ws/build.rs",
+            &script.replace("cfg!(probe)", "helper::PROBE"),
+        ),
+        (
+            "ws/src/main.rs",
+            "fn main() { println!(\"{} {} {}\", helper::PROBE, env!(\"SAID\"), reg::SAID) }\n",
+        ),
+        ("ws/helper/Cargo.toml", &manifest("helper", "")),
+        ("ws/helper/src/lib.rs", probe),
+        ("vendor/reg/Cargo.toml", &manifest("reg", "")),
+        ("vendor/reg/build.rs", script),
+        (
+            "vendor/reg/src/lib.rs",
+            "pub const SAID: &str = env!(\"SAID\");\n",
+        ),
+    ]);
+    let files = ["Cargo.toml", "build.rs", "src/lib.rs"];
+    vendored(&project.dir.join("vendor/reg"), &files);
+    let host = host();
+    let said = |target: Option<&str>| {
+        // The dependency and its script stay in the cache.
+        project.mitts(&["clean"]);
+        let named = target.map(|target| ["--target", target]);
+        let args: Vec<&str> = ["build"]
+            .into_iter()
+            .chain(named.into_iter().flatten())
+            .collect();
+        project.mitts_with(&args, &[("RUSTFLAGS", "--cfg probe")]);
+        let dir = project.dir.join("ws/target").join(target.unwrap_or(""));
+        let app = format!("debug/app{}", std::env::consts::EXE_SUFFIX);
+        let output = Command::new(dir.join(app)).output().unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(said(None), "true true true");
+    assert_eq!(said(Some(&host)), "true false false");
+    assert_eq!(said(None), "true true true");
+}
+
+#[test]
+fn a_build_script_is_compiled_again_without_unstable_features() {
+    let project = Project::new(&[
+        (
+            "ws/Cargo.toml",
+            &manifest("app", "[dependencies]\nreg = \"0.1\"\n"),
+        ),
+        ("ws/.cargo/config.toml", CONFIG),
+        ("ws/src/main.rs", "fn main() {}\n"),
+        ("vendor/reg/Cargo.toml", &manifest("reg", "")),
+        ("vendor/reg/build.rs", "#![feature(test)]\nfn main() {}\n"),
+        ("vendor/reg/src/lib.rs", ""),
+    ]);
+    let files = ["Cargo.toml", "build.rs", "src/lib.rs"];
+    vendored(&project.dir.join("vendor/reg"), &files);
+    project.mitts_with(&["build"], &[("RUSTC_BOOTSTRAP", "1")]);
+    project.mitts(&["clean"]);
+    let (is_success, text) = project.try_mitts(&["build"], &[]);
+    assert!(is_success == is_nightly(), "{text}");
+}
+
 /// A stable toolchain says that it ignores the setting, so it has been read (issue 440).
 #[test]
 fn a_setting_in_a_directory_above_the_project_is_read() {
@@ -187,32 +273,107 @@ fn a_setting_in_a_directory_above_the_project_is_read() {
         (".cargo/config.toml", "[unstable]\nbuild-std = [\"core\"]\n"),
     ]);
     let text = project.mitts(&["-C", "sub", "build"]);
+    if !is_nightly() {
+        assert!(text.contains("`unstable.build-std` from"), "{text}");
+    }
+}
+
+/// The files in `dir` and the directories below.
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap());
+    let below = |entry: std::fs::DirEntry| match entry.file_type().unwrap().is_dir() {
+        true => files(&entry.path()),
+        false => vec![entry.path()],
+    };
+    entries.flat_map(below).collect()
+}
+
+fn is_nightly() -> bool {
     let version = Command::new("rustc").arg("-V").output().unwrap();
     let version = String::from_utf8(version.stdout).unwrap();
-    if version.contains("nightly") || version.contains("-dev") {
-        return;
-    }
-    assert!(text.contains("`unstable.build-std` from"), "{text}");
+    version.contains("nightly") || version.contains("-dev")
 }
 
 /// Each version of a crate has some small files of its own beside what it compiles to.
 #[test]
 fn an_edit_leaves_no_files_of_the_version_before() {
-    fn files(dir: &std::path::Path) -> usize {
-        let entries = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap());
-        let count = |entry: std::fs::DirEntry| match entry.file_type().unwrap().is_dir() {
-            true => files(&entry.path()),
-            false => 1,
-        };
-        entries.map(count).sum()
-    }
     let project = project();
     let edit = |n: usize| {
         project.write("ws/leaf/src/lib.rs", &format!("pub const A: u32 = {n};\n"));
         project.mitts(&["test", "--no-run"]);
-        files(&project.dir.join("ws/target/debug/.mitts-store"))
+        files(&project.dir.join("ws/target/debug/.mitts-store")).len()
     };
     let first: Vec<usize> = (1..3).map(edit).collect();
     let later: Vec<usize> = (3..6).map(edit).collect();
     assert!(later.iter().all(|n| *n == first[1]), "{first:?} {later:?}");
+}
+
+/// The cleaning of the store stays in the store, and leaves files with other names alone.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_store_leads_the_cleaning_nowhere() {
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+    let project = project();
+    project.mitts(&["build"]);
+    let store = project.dir.join("ws/target/debug/.mitts-store");
+    let elsewhere = project.dir.join("elsewhere");
+    let key = "ab".repeat(32);
+    let old = |file: &Path| {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "text").unwrap();
+        let month_ago = SystemTime::now() - Duration::from_secs(30 * 24 * 3600);
+        let file = fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(month_ago).unwrap();
+    };
+    fs::rename(store.join("cas/metadata"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, store.join("cas/metadata")).unwrap();
+    let manifests = store.join("ac/manifests");
+    let mut moved = Vec::new();
+    for shard in fs::read_dir(&manifests).unwrap() {
+        let shard = shard.unwrap().path();
+        let to = project
+            .dir
+            .join("manifests")
+            .join(shard.file_name().unwrap());
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::rename(&shard, &to).unwrap();
+        std::os::unix::fs::symlink(&to, &shard).unwrap();
+        moved.push(files(&to));
+    }
+    let edit = |n: usize| {
+        project.write("ws/leaf/src/lib.rs", &format!("pub const A: u32 = {n};\n"));
+        project.mitts(&["build"]);
+    };
+    edit(2);
+    for file in moved.iter().flatten() {
+        assert!(file.exists(), "{file:?}");
+    }
+
+    let theirs = [
+        elsewhere.join(format!("{key}.toml")),
+        elsewhere.join("ab/ab/ab").join(format!("{key}.toml")),
+        elsewhere.join("list"),
+        store.join("ac/ws_leak/notes.txt"),
+        store.join("cas/artifacts/notes-of-mine.txt"),
+    ];
+    let ours = store.join("ac/ws_leak").join(&key);
+    theirs.iter().chain([&ours]).for_each(|file| old(file));
+    // This one has two names, as a file of the store that was given a name.
+    fs::hard_link(&theirs[4], store.join("cas/artifacts/notes")).unwrap();
+    let _ = fs::remove_file(store.join("records"));
+    std::os::unix::fs::symlink(&theirs[2], store.join("records")).unwrap();
+    fs::remove_file(store.join(".swept")).unwrap();
+    edit(3);
+    assert!(!ours.exists(), "the store has not been cleaned");
+    for file in theirs {
+        assert_eq!(
+            fs::read_to_string(&file).ok().as_deref(),
+            Some("text"),
+            "{file:?}"
+        );
+    }
+    assert!(fs::symlink_metadata(store.join("records"))
+        .unwrap()
+        .is_file());
 }

@@ -107,8 +107,15 @@ fn is_published_package(package_dir: &Path) -> bool {
         || super::build_std::is_library_package(package_dir)
 }
 
-/// Begins the label of Clippy's configuration, which is an input of a unit that it looks at.
-pub const CLIPPY_LABEL: &str = "clippy:";
+/// Clippy's configuration, an input of the units that it looks at.
+pub fn clippy_input(package_dir: &Path) -> Result<Option<(String, String)>> {
+    let Some(file) = discover_clippy_config(package_dir) else {
+        return Ok(None);
+    };
+    let digest = Sha256::digest_file(&file)
+        .with_context(|| format!("Failed to hash clippy config {file:?}"))?;
+    Ok(Some(("clippy:clippy.toml".to_string(), digest)))
+}
 
 /// Label of a manifest's test-only digest (`[dev-dependencies]`, `[[test]]`, ...).
 pub const MANIFEST_TEST_ONLY_LABEL: &str = "Cargo.toml#test-only";
@@ -244,13 +251,6 @@ pub fn hash_package_common_inputs(
                 .unwrap_or_else(|| "config.toml".to_string())
         };
         inputs.push((label, hash));
-    }
-
-    // 4. Applicable clippy.toml or .clippy.toml files
-    if let Some(cp) = discover_clippy_config(package_dir) {
-        let hash = Sha256::digest_file(&cp)
-            .with_context(|| format!("Failed to hash clippy config {:?}", cp))?;
-        inputs.push((format!("{CLIPPY_LABEL}clippy.toml"), hash));
     }
 
     inputs.sort_by(|a, b| a.0.cmp(&b.0));

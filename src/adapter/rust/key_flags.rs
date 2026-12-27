@@ -95,8 +95,8 @@ pub fn resolve_explicit_target(opt: &RustBuildOptions) -> Option<String> {
 }
 
 /// Returns true if a compilation unit receives target rustflags during compilation.
-/// In Cargo semantics: when cross-compiling (`explicit_target` is Some), host-only units
-/// (proc-macros and build scripts) do NOT receive target rustflags;
+/// In Cargo semantics: with a named target (`explicit_target` is Some), units for the host
+/// (proc-macros, build scripts and what these depend on) do NOT receive target rustflags;
 /// when building natively (`explicit_target` is None), all units receive rustflags.
 pub fn receives_target_rustflags(
     unit: &PlannedCompilationUnit,
@@ -105,7 +105,7 @@ pub fn receives_target_rustflags(
     if explicit_target.is_some() {
         let is_host_kind =
             unit.kind == "proc-macro" || unit.kind == "custom-build" || unit.kind == "build-script";
-        !is_host_kind
+        !is_host_kind && !unit.for_host
     } else {
         true
     }

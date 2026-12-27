@@ -146,7 +146,9 @@ pub fn macro_env_digest() -> String {
     let may_be_read = |name: &str| {
         let is_secret = name.ends_with("_TOKEN") || name.ends_with("_SECRET_KEY");
         let is_other = is_of_the_caller(name) || PACKAGE_VARS.contains(&name);
-        is_of_the_toolchain(name) && !is_secret && !is_other
+        // What Cargo tells build scripts. rustc has what the caller of Mitts has set.
+        let is_of_scripts = ["HOST", "PROFILE", "TARGET"].contains(&name);
+        (is_of_the_toolchain(name) || is_of_scripts) && !is_secret && !is_other
     };
     let vars = std::env::vars().filter(|(name, _)| may_be_read(name));
     let vars: std::collections::BTreeMap<String, String> = vars.collect();

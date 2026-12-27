@@ -262,7 +262,8 @@ come from a macro of another crate or from a generated file. If it has read one 
 Mitts nor its build script sets, the variables are stored as inputs of the result, and it is
 found again only with the same values (`adapter::rust::user_env`). What a procedural macro reads
 while it runs is not known. A crate that depends on a macro declared in `impure-proc-macros` has
-a digest of all variables of Cargo, rustc and Clippy in its key, without those that are secrets.
+a digest of all variables of Cargo, rustc and Clippy in its key, and of `HOST`, `PROFILE` and
+`TARGET`, without those that are secrets.
 
 Mitts notices when somebody has edited a crate in `$CARGO_HOME/registry/src`. It looks at every
 file of the packages for that, unless the last build into the target directory succeeded with

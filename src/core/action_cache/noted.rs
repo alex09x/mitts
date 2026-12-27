@@ -27,6 +27,9 @@ struct Notes {
     /// For each published entry, under which key its unit is looked for, and under which one it
     /// was compiled: other files are named after them.
     unit_keys: BTreeMap<String, [String; 2]>,
+    /// The same of entries that were only found. The build that has published them may not have
+    /// been able to write it down.
+    found: BTreeMap<String, [String; 2]>,
     /// The lock files that were asked for.
     locks: HashSet<PathBuf>,
 }
@@ -60,6 +63,16 @@ impl ActionCache {
 
     pub fn unit_keys(&self) -> BTreeMap<String, [String; 2]> {
         self.noted.notes().unit_keys.clone()
+    }
+
+    /// The entry `entry` was found for the unit under `unit`.
+    pub fn note_found(&self, entry: &str, unit: &str) {
+        let keys = [unit.to_string(), unit.to_string()];
+        self.noted.notes().found.insert(entry.to_string(), keys);
+    }
+
+    pub fn found_unit_keys(&self) -> BTreeMap<String, [String; 2]> {
+        self.noted.notes().found.clone()
     }
 
     /// The lock files this process has asked for since it was asked the last time.

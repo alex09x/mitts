@@ -244,6 +244,10 @@ fn a_declared_macro_may_read_how_the_program_is_run() {
     read_by_a_macro("RUST_LOG", ["info", "debug"], &app);
     read_by_a_macro("CARGO_LOG", ["info", "debug"], &app);
     read_by_a_macro("CARGO_TERM_COLOR", ["always", "never"], &app);
+    // Build scripts have these from Mitts, a macro has them from whoever runs it.
+    for name in ["HOST", "PROFILE", "TARGET"] {
+        read_by_a_macro(name, ["one", "two"], &app);
+    }
 }
 
 fn read_by_a_macro(name: &str, values: [&str; 2], app: &str) {
