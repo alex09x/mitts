@@ -18,6 +18,7 @@ use native_project::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+const MONTH: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
 const STORE: &str = "ws/target/debug/.mitts-store";
 /// The directories of the store with files of one kind each, and how these end.
 const KINDS: [(&str, &str); 9] = [
@@ -53,9 +54,10 @@ fn edit(project: &Project, n: usize, args: &[&str]) {
     project.mitts(args);
 }
 
-/// The files in `dir` and the directories below.
+/// The files in `dir`, if it is there, and the directories below.
 fn files(dir: &Path) -> Vec<PathBuf> {
-    let entries = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap());
+    let entries = fs::read_dir(dir).into_iter().flatten();
+    let entries = entries.map(|entry| entry.unwrap());
     let below = |entry: fs::DirEntry| match entry.file_type().unwrap().is_dir() {
         true => files(&entry.path()),
         false => vec![entry.path()],
@@ -65,10 +67,9 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 
 /// A file that nobody has used for a month.
 fn old(file: PathBuf) -> PathBuf {
-    use std::time::{Duration, SystemTime};
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "text").unwrap();
-    let month_ago = SystemTime::now() - Duration::from_secs(30 * 24 * 3600);
+    let month_ago = std::time::SystemTime::now() - MONTH;
     let opened = fs::File::options().write(true).open(&file).unwrap();
     opened.set_modified(month_ago).unwrap();
     file
@@ -100,6 +101,7 @@ fn a_file_with_another_name_stays() {
         theirs.push(second);
     }
     theirs.push(old(store.join("cas/build_scripts/mine/notes.txt")));
+    theirs.push(old(store.join("cas/artifacts/libnotes-deadbeef.txt")));
     let key = "ab".repeat(32);
     let ours = [
         old(store.join("cas/objects").join(&key)),
@@ -119,6 +121,51 @@ fn a_file_with_another_name_stays() {
     assert!(left.is_empty(), "{left:?}");
     let gone: Vec<_> = theirs.iter().filter(|file| !file.exists()).collect();
     assert!(gone.is_empty(), "{gone:?}");
+}
+
+/// The small files are as old as the last compile of their crate, which is of use all the same.
+#[test]
+fn what_a_stored_result_needs_stays_however_old_it_is() {
+    for has_records in [true, false] {
+        let project = project();
+        project.mitts(&["test", "--no-run"]);
+        let store = project.dir.join(STORE);
+        for file in files(&store) {
+            let month_ago = std::time::SystemTime::now() - MONTH;
+            // Some are read-only.
+            let _ = fs::File::options()
+                .append(true)
+                .open(&file)
+                .map(|file| file.set_modified(month_ago).unwrap());
+        }
+        let small = |kind: &str| files(&store.join(kind)).len();
+        let count = || ["ac/manifests", "ac/ws_leak"].map(small);
+        let before = count();
+        if !has_records {
+            // As a version before 0.6.12 has left it.
+            fs::remove_file(store.join("records")).unwrap();
+        }
+        for n in 1..3 {
+            fs::remove_file(store.join(".swept")).unwrap();
+            let main = format!("fn main() {{ println!(\"{{}} {n}\", leaf::A) }}\n");
+            project.write("ws/src/main.rs", &main);
+            let without_lock = [("MITTS_FAST_LOCK", "0")];
+            let text = project.mitts_with(&["build", "-v"], &without_lock);
+            assert_eq!(compiled(&text), 1, "records: {has_records}\n{text}");
+            assert!(store.join(".swept").is_file());
+        }
+        // The last tests had another version of the program.
+        let after = count();
+        let is_there = before
+            .iter()
+            .zip(&after)
+            .all(|(before, after)| before <= after);
+        assert!(is_there, "records: {has_records}, {before:?} {after:?}");
+        project.write("ws/src/main.rs", "fn main() {}\n");
+        let text = project.mitts(&["test", "--no-run", "-v"]);
+        let is_kept = !text.contains("package=leaf");
+        assert!(is_kept, "records: {has_records}, {text}");
+    }
 }
 
 /// Whatever a link leads to belongs to somebody else, also when it looks like a store.
@@ -158,6 +205,9 @@ fn nothing_behind_a_link_is_removed() {
                 symlink(&elsewhere, &dir).unwrap();
             }
             let theirs = files(&elsewhere);
+            if theirs.is_empty() {
+                continue;
+            }
             // The lists and marks of the store itself are written again with each build.
             let is_list = |file: &PathBuf| kind.is_empty() && file.parent() == Some(&*elsewhere);
             let _ = fs::remove_file(store.join(".swept"));

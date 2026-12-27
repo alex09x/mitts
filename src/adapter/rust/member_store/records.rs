@@ -51,19 +51,17 @@ impl<'a> Records<'a> {
         let before = records.len();
         let noted = ac.unit_keys().into_iter();
         records.extend(noted.map(|(entry, [unit, compiled])| [entry, unit, compiled]));
-        for (entry, unit) in ac.found_units() {
-            // Who finds an entry does not know under which key it was compiled.
-            if !records.iter().any(|of| of[0] == entry && of[1] == unit) {
-                records.insert([entry, unit.clone(), unit]);
-            }
-        }
-        Self {
+        let mut all = Self {
             file,
             cas,
             ac,
             is_changed: records.len() != before,
             records,
+        };
+        for (entry, unit) in ac.found_units() {
+            all.add_found(&entry, &unit);
         }
+        all
     }
 
     /// The files of all entries.
@@ -91,6 +89,31 @@ impl<'a> Records<'a> {
         ]
     }
 
+    /// Adds the entries with the keys `living` that have no record, by what the manifests say. An
+    /// older version of Mitts has written none.
+    pub(super) fn complete(&mut self, living: &HashSet<String>) {
+        let living = of_builds(living);
+        for file in files::named_by_key(&self.ac.manifest_dir(), &[".json"]) {
+            let Ok(Some(manifest)) = ActionManifest::from_file(&file) else {
+                continue;
+            };
+            let unit = manifest.base_key;
+            for entry in self.living(&unit, &living) {
+                self.add_found(entry, &unit);
+            }
+        }
+    }
+
+    /// Who finds an entry does not know under which key it was compiled.
+    fn add_found(&mut self, entry: &str, unit: &str) {
+        let first = [entry, unit, ""].map(str::to_string);
+        let known = self.records.range(first..).next();
+        if !known.is_some_and(|of| of[0] == entry && of[1] == unit) {
+            let record = [entry, unit, unit].map(str::to_string);
+            self.is_changed |= self.records.insert(record);
+        }
+    }
+
     /// Those of `entries` that are found for the unit under `unit`.
     fn living<'e>(&self, unit: &str, entries: &HashSet<&'e str>) -> Vec<&'e str> {
         let manifest = ActionManifest::from_file(&self.ac.manifest_path(unit));
@@ -103,11 +126,7 @@ impl<'a> Records<'a> {
 
     /// Removes the files of the entries that are not among `stay`, and writes the rest down.
     pub(super) fn keep(mut self, stay: &HashSet<String>) {
-        // A check's entry has the name of the build's with an end of its own.
-        let stay: HashSet<&str> = stay
-            .iter()
-            .map(|key| key.strip_suffix(":check").unwrap_or(key))
-            .collect();
+        let stay = of_builds(stay);
         let (kept, gone): (BTreeSet<_>, BTreeSet<_>) = std::mem::take(&mut self.records)
             .into_iter()
             .partition(|of| stay.contains(of[0].as_str()));
@@ -131,6 +150,13 @@ impl<'a> Records<'a> {
             files::write(&self.file, &lines.collect::<String>());
         }
     }
+}
+
+/// The keys without the end that the entry of a check has beside that of a build.
+fn of_builds(keys: &HashSet<String>) -> HashSet<&str> {
+    let keys = keys.iter().map(String::as_str);
+    keys.map(|key| key.strip_suffix(":check").unwrap_or(key))
+        .collect()
 }
 
 /// The key without the checkout whose path is in what was compiled.

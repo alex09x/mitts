@@ -24,7 +24,7 @@ use crate::core::lock::FileLock;
 use crate::core::owned_dir::is_directory;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
@@ -135,8 +135,9 @@ impl MemberStore {
             &keep,
             (!sweep).then_some(&stored),
         );
-        let records = Records::load(&self.root, &self.cas, &self.ac);
+        let mut records = Records::load(&self.root, &self.cas, &self.ac);
         if sweep {
+            records.complete(&pruned.keys);
             remove_strays(&self.cas, &self.ac, &records.files());
             files::write(&swept, "");
             let _ = fs::remove_file(&pending);
@@ -168,8 +169,12 @@ impl MemberStore {
         };
         let kept: HashSet<PathBuf> = pruned.kept.iter().map(|rel| place(rel)).collect();
         let dependencies = crate::adapter::rust::build_deps::lasting_dirs(profile_dir);
+        let is_below = |rel: &&PathBuf| {
+            let mut parts = rel.components();
+            parts.all(|part| matches!(part, Component::Normal(_)))
+        };
         let mut freed = 0;
-        for rel in &pruned.replaced {
+        for rel in pruned.replaced.iter().filter(is_below) {
             let path = place(rel);
             if kept.contains(&path) {
                 continue;
@@ -244,6 +249,7 @@ pub(super) fn prune(
         Some(stored) => outputs(true)
             .map(|o| o.cas_hash.as_str())
             .chain(stored.iter().map(String::as_str))
+            .filter(|hash| crate::core::cache_layout::levels(hash).is_some())
             .collect::<HashSet<_>>()
             .into_iter()
             .map(|hash| cas.object_path(hash))
@@ -272,7 +278,7 @@ pub(super) fn prune(
         remove_orphaned_names(cas, &kept, &stays.filter_map(version).collect());
     }
     if stored.is_none() {
-        remove_unused_records(cas, ac);
+        remove_unused_scripts(cas);
     }
     let stays = entries.iter().zip(&removed).filter(|(_, gone)| !**gone);
     Pruned {
@@ -314,7 +320,8 @@ fn remove_orphaned_names(
 fn remove_strays(cas: &ContentAddressedStore, ac: &ActionCache, known: &HashSet<PathBuf>) {
     let now = SystemTime::now();
     let dirs = [
-        (cas.root().join("metadata"), &[".toml"][..]),
+        (ac.manifest_dir(), &[".json"][..]),
+        (cas.root().join("metadata"), &[".toml"]),
         (ac.root().join("ws_leak"), &[""]),
         (ac.locks_dir().to_path_buf(), &[".lock", ".manifest.lock"]),
     ];
@@ -327,15 +334,9 @@ fn remove_strays(cas: &ContentAddressedStore, ac: &ActionCache, known: &HashSet<
     }
 }
 
-/// Manifests and build-script results are small; those unused for a week go.
-fn remove_unused_records(cas: &ContentAddressedStore, ac: &ActionCache) {
+/// Build-script results are small; those unused for a week go.
+fn remove_unused_scripts(cas: &ContentAddressedStore) {
     let now = SystemTime::now();
-    let manifests = ac.manifest_dir();
-    for path in files::named_by_key(&manifests, &[".json"]) {
-        if unused_for(&path, now) {
-            files::remove(&manifests, &path);
-        }
-    }
     for base in files::scripts(&cas.root().join("build_scripts")) {
         let runs: Vec<PathBuf> = fs::read_dir(&base)
             .into_iter()
