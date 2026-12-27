@@ -634,7 +634,8 @@ panic = "abort"
     let test_out = std::process::Command::new(test_bin).output().unwrap();
     assert!(test_out.status.success(), "Compiled test binary must pass");
 
-    // R3: missing .d or untracked build script marks has_complete_inputs = false in build.lock
+    // R3: without dep-info nobody knows the inputs of a unit; with it, a computed env! name is
+    // one of them
     let empty_stage = dir.path().join("empty_stage");
     fs::create_dir_all(&empty_stage).unwrap();
     let unit_r3 = PlannedCompilationUnit {
@@ -674,38 +675,36 @@ panic = "abort"
     .unwrap();
     let opt_r3 = base_options(r3_dir.join("Cargo.toml"), r3_dir.join("target"));
     let (plan_r3, _) = RustAdapter::build(&opt_r3).unwrap();
-    assert!(
-        plan_r3.inputs_incomplete,
-        "BuildPlan must mark inputs_incomplete = true when unit inputs are incomplete"
-    );
+    // The name of the variable is made by a macro, and rustc reports it.
+    assert!(!plan_r3.inputs_incomplete);
     let lock_bytes = fs::read(FastBuildLock::lock_path_in_target(
         &r3_dir.join("target"),
         "dev",
     ))
     .unwrap();
     let lock: FastBuildLock = serde_json::from_slice(&lock_bytes).unwrap();
+    assert!(lock.has_complete_inputs);
+    assert_eq!(lock.tracked_env_vars.get("DYN_KEY"), Some(&None));
+    let check = || {
+        FastBuildLock::check_freshness_with_options(
+            &mitts::core::FreshnessCheckArgs {
+                project_dir: &r3_dir,
+                profile: "dev",
+                package: &None,
+                features: &[],
+                no_default_features: false,
+                all_features: false,
+                toolchain_version: &lock.toolchain_version,
+            },
+            Some(&r3_dir.join("target")),
+            lock.options_hash.as_deref(),
+            true,
+        )
+    };
+    let fresh = check();
     assert!(
-        !lock.has_complete_inputs,
-        "FastBuildLock must record has_complete_inputs = false"
-    );
-    let fresh = FastBuildLock::check_freshness_with_options(
-        &mitts::core::FreshnessCheckArgs {
-            project_dir: &r3_dir,
-            profile: "dev",
-            package: &None,
-            features: &[],
-            no_default_features: false,
-            all_features: false,
-            toolchain_version: &lock.toolchain_version,
-        },
-        Some(&r3_dir.join("target")),
-        lock.options_hash.as_deref(),
-        true,
-    );
-    assert!(
-        matches!(fresh, mitts::core::FreshnessResult::Stale(ref msg) if msg.contains("Incomplete tracked inputs")),
-        "Expected Stale(Incomplete tracked inputs), got {:?}",
-        fresh
+        matches!(fresh, mitts::core::FreshnessResult::Fresh { .. }),
+        "{fresh:?}"
     );
 }
 

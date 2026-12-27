@@ -141,8 +141,9 @@ pub fn dynamic_env() -> &'static str {
     assert_eq!(explanation.units.len(), 1);
     let u = &explanation.units[0];
     assert!(
-        u.cache_eligibility.contains("Uncached"),
-        "should mark uncached: {}",
+        u.cache_eligibility
+            .contains("the name of an env!/option_env! variable is computed"),
+        "should say that rustc reports the variable: {}",
         u.cache_eligibility
     );
 }

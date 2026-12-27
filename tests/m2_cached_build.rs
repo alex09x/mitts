@@ -1075,8 +1075,8 @@ fn main() {
         .expect("unit");
     assert!(
         unit.cache_eligibility
-            .contains("Uncached (contains untracked dynamic env!/option_env! macro)"),
-        "Dynamic env! invocation must mark unit uncached, got: {}",
+            .contains("the name of an env!/option_env! variable is computed"),
+        "explain must say that rustc reports the variable, got: {}",
         unit.cache_eligibility
     );
 

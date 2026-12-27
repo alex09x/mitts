@@ -11,6 +11,7 @@
 //! Extra compiler flag forwarding and diagnostic format arguments (`--message-format`).
 
 use crate::adapter::rust::compiler::RustcInvocation;
+use crate::adapter::rust::key_flags::is_host_triple;
 use crate::adapter::rust::types::{
     BuildMode, DiagnosticFormat, JSON_DIAGNOSTICS_ARG, JSON_DIAG_ANSI_ARG, JSON_DIAG_SHORT_ARG,
     SHORT_DIAGNOSTICS_ARG,
@@ -67,13 +68,13 @@ pub(crate) fn forwarded_extra_args(
         if arg == "--workspace" || arg == "--all" || is_diagnostic_marker_arg(arg) {
             i += 1;
         } else if arg == "--target" || (arg == "-C" && next == Some("instrument-coverage")) {
-            if !is_host {
+            if !is_host && !(arg == "--target" && next.is_some_and(is_host_triple)) {
                 out.push(arg.clone());
                 out.extend(next.map(String::from));
             }
             i += 2;
         } else if arg.starts_with("--target=") || arg == "-Cinstrument-coverage" {
-            if !is_host {
+            if !is_host && !arg.strip_prefix("--target=").is_some_and(is_host_triple) {
                 out.push(arg.clone());
             }
             i += 1;

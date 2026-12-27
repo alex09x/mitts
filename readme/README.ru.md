@@ -417,7 +417,7 @@ Bazel и Buck2 решают более масштабную задачу — г�
 Mitts находится в статусе предварительного релиза (pre-release). Учитывайте следующее, прежде чем полагаться на него:
 
 - По умолчанию S3 выключен. Давайте права на запись только доверенным сборочным машинам. При сборке через CMake в бакет могут попасть бинарные файлы и сообщения компилятора.
-- Крейт, у которого чтение `env!` невозможно отследить, Mitts не кладёт в кэш и собирает заново, если в `target/` нет его прошлой сборки. Причину покажет `mitts explain`. Для общего кэша локальных крейтов включите `MITTS_SHARE_WORKSPACE_CRATES=1`.
+- Для общего кэша локальных крейтов включите `MITTS_SHARE_WORKSPACE_CRATES=1`.
 - **Крейты воркспейса между чекаутами.** Ваши собственные крейты используются повторно между
   worktree только тогда, когда их ключ можно сделать независимым от пути (нет
   чтений `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`, нет build-скрипта, нет объявленных нечистых proc-макросов).
@@ -550,17 +550,17 @@ Mitts использует те же стандартные пути вывод�
 
 ## Цитирование
 
-Чтобы сослаться на Mitts, используйте архивированный релиз. Концептуальный DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) всегда ведёт к последней версии; DOI версии 0.6.10 — [10.5281/zenodo.25598803](https://doi.org/10.5281/zenodo.25598803). Кнопка GitHub «Cite this repository» читает [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Чтобы сослаться на Mitts, используйте архивированный релиз. Концептуальный DOI [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) всегда ведёт к последней версии; DOI версии 0.6.11 — [10.5281/zenodo.25627670](https://doi.org/10.5281/zenodo.25627670). Кнопка GitHub «Cite this repository» читает [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25598803,
+@software{panasenko_2026_25627670,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.10},
-  doi       = {10.5281/zenodo.25598803},
-  url       = {https://doi.org/10.5281/zenodo.25598803}
+  version   = {0.6.11},
+  doi       = {10.5281/zenodo.25627670},
+  url       = {https://doi.org/10.5281/zenodo.25627670}
 }
 ```
 

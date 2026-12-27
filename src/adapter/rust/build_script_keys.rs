@@ -222,11 +222,12 @@ pub fn compute_build_script_key(
                 pkg_dir.display()
             )
         })?;
-        // Dev-dependencies and test/bench/example targets never reach a build script.
-        for (path, digest) in base_inputs
-            .into_iter()
-            .filter(|(k, _)| k != super::inputs::MANIFEST_TEST_ONLY_LABEL)
-        {
+        // Dev-dependencies and test/bench/example targets never reach a build script, nor does
+        // what Clippy is told.
+        for (path, digest) in base_inputs.into_iter().filter(|(label, _)| {
+            label != super::inputs::MANIFEST_TEST_ONLY_LABEL
+                && !label.starts_with(super::inputs::CLIPPY_LABEL)
+        }) {
             hasher.update(b":ws_input:");
             hasher.update(path.as_bytes());
             hasher.update(b"=");
@@ -315,16 +316,12 @@ pub fn compute_execution_key(
 }
 
 /// The host target triple build scripts see as `TARGET`/`HOST` when no `--target` is given:
-/// the `TARGET` variable, else the active rustc's `host:` (`rustc -vV`, probed once), else
-/// the triple Mitts itself was built for. Without the rustc probe every host outside
+/// the active rustc's `host:` (`rustc -vV`, probed once), else the triple Mitts itself was
+/// built for. Not the `TARGET` of the environment: that is of a build script that has started
+/// Mitts, or of some other program. Without the rustc probe every host outside
 /// x86_64/aarch64 Linux and macOS (riscv64, powerpc64le, s390x, ...) got the placeholder
 /// `host`, which build scripts using cc-rs reject.
 pub fn detect_default_target_triple() -> String {
-    if let Ok(t) = std::env::var("TARGET") {
-        if !t.is_empty() {
-            return t;
-        }
-    }
     if let Ok(probed) = super::compiler_resolve::active_toolchain() {
         return probed.host_triple;
     }
@@ -383,9 +380,6 @@ mod tests {
     /// powerpc64le, ...), not only the four Mitts was compiled with a constant for.
     #[test]
     fn the_default_triple_is_the_rustc_host() {
-        if std::env::var_os("TARGET").is_some() {
-            return;
-        }
         let host = super::super::compiler_resolve::active_toolchain()
             .unwrap()
             .host_triple;

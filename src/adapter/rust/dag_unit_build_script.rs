@@ -392,6 +392,7 @@ fn script_unit(unit: &PlannedCompilationUnit) -> PlannedCompilationUnit {
         target_name: "build_script_build".to_string(),
         src_path: super::build_script::resolve_build_script_path(unit).unwrap_or_default(),
         for_host: true,
+        tested: None,
         ..unit.clone()
     }
 }

@@ -15,8 +15,10 @@
 //! directory or three per object, is read once a day, for what an interrupted build left: read
 //! after every build, it cost up to half a second on macOS.
 
+use super::records::{self, Records};
 use super::{read_entries, remove_file, shape, unused_for, MemberStore};
-use crate::core::action_cache::ActionCache;
+use crate::adapter::rust::dag_unit_publish::artifact_disambiguator;
+use crate::core::action_cache::{ActionCache, ActionCacheEntry};
 use crate::core::cas::ContentAddressedStore;
 use crate::core::lock::FileLock;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -113,6 +115,10 @@ impl MemberStore {
                 keep.extend(text.lines().filter(|l| !l.is_empty()).map(String::from));
             }
         }
+        // Nobody else uses the store, so nobody waits for a unit in it.
+        for lock in self.ac.take_locks() {
+            records::remove(self.ac.locks_dir(), &lock);
+        }
         let swept = self.root.join(SWEPT);
         // Another build's objects are unknown here, so a pending removal reads everything too.
         let sweep = pending.exists() || !swept_recently(&swept, SystemTime::now());
@@ -123,10 +129,13 @@ impl MemberStore {
             &keep,
             (!sweep).then_some(&stored),
         );
+        let records = Records::load(&self.root, &self.cas, &self.ac);
         if sweep {
+            remove_strays(&self.cas, &self.ac, &records.files());
             let _ = fs::write(&swept, "");
             let _ = fs::remove_file(&pending);
         }
+        records.keep(&pruned.keys);
         if let Some(profile_dir) = self.root.parent() {
             crate::adapter::rust::debug_map::objects::prune(profile_dir, &pruned.keys);
         }
@@ -253,8 +262,14 @@ pub(super) fn prune(
             any = true;
         }
     }
-    if any {
-        remove_orphaned_names(cas, &kept);
+    if any || removed.contains(&true) {
+        let stays = entries.iter().zip(&removed).filter(|(_, gone)| !**gone);
+        let version = |((_, entry), _): (&(PathBuf, ActionCacheEntry), _)| {
+            let key = entry.action_key.split(":ws_leak:").next()?;
+            let name = artifact_disambiguator(key.strip_suffix(":check").unwrap_or(key), None);
+            name.get(..16).map(str::to_string)
+        };
+        remove_orphaned_names(cas, &kept, &stays.filter_map(version).collect());
     }
     if stored.is_none() {
         remove_unused_records(cas, ac);
@@ -268,8 +283,13 @@ pub(super) fn prune(
     }
 }
 
-/// Named artifacts whose object is gone.
-fn remove_orphaned_names(cas: &ContentAddressedStore, kept: &HashSet<&str>) {
+/// Named artifacts whose object is gone, or whose name has none of `versions`: a crate that comes
+/// out the same after an edit of another one has a new name for the same object.
+fn remove_orphaned_names(
+    cas: &ContentAddressedStore,
+    kept: &HashSet<&str>,
+    versions: &HashSet<String>,
+) {
     for dir in ["artifacts", "artifacts-meta"].map(|d| cas.root().join(d)) {
         for path in fs::read_dir(&dir)
             .into_iter()
@@ -282,13 +302,39 @@ fn remove_orphaned_names(cas: &ContentAddressedStore, kept: &HashSet<&str>) {
                 continue;
             }
             let sidecar = dir.join(format!(".{name}.cas_hash"));
-            let orphaned = match fs::read_to_string(&sidecar) {
-                Ok(hash) => !kept.contains(hash.trim()),
-                // Without a sidecar the name is a link to its object: alone, it is orphaned.
-                Err(_) => crate::core::file_id::of(&path).is_some_and(|id| id.nlink <= 1),
-            };
+            let version = name
+                .split('.')
+                .next()
+                .and_then(|stem| stem.rsplit_once('-'));
+            let is_old = version.is_some_and(|(_, version)| !versions.contains(version));
+            let orphaned = is_old
+                || match fs::read_to_string(&sidecar) {
+                    Ok(hash) => !kept.contains(hash.trim()),
+                    // Without a sidecar the name is a link to its object: alone, it is orphaned.
+                    Err(_) => crate::core::file_id::of(&path).is_some_and(|id| id.nlink <= 1),
+                };
             if orphaned && remove_file(&path) {
                 let _ = remove_file(&sidecar);
+            }
+        }
+    }
+}
+
+/// The small files of no entry, which an interrupted build or a version before 0.6.12 has left:
+/// after a week, for they may be of a build whose records were not written.
+fn remove_strays(cas: &ContentAddressedStore, ac: &ActionCache, known: &HashSet<PathBuf>) {
+    let now = SystemTime::now();
+    let dirs = [
+        cas.root().join("metadata"),
+        ac.root().join("ws_leak"),
+        ac.locks_dir().to_path_buf(),
+    ];
+    for dir in dirs {
+        let entries = crate::core::cache_layout::entries(&dir);
+        let files = entries.into_iter().flatten().flatten().map(|e| e.path());
+        for file in files.collect::<Vec<_>>() {
+            if !known.contains(&file) && unused_for(&file, now) {
+                records::remove(&dir, &file);
             }
         }
     }

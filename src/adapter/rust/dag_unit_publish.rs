@@ -381,6 +381,8 @@ pub(crate) fn publish_unit_artifacts(args: PublishArgs<'_>) -> Result<Published>
             if is_mutable || !has_inputs {
                 super::remote::upload(ctx, unit, &entry);
             }
+            ctx.ac
+                .note_unit_keys(&entry.action_key, action_key, args.compile_key);
             published.stored_key = Some(entry.action_key);
         }
 
@@ -412,7 +414,7 @@ pub(crate) fn workspace_hash(ws_root: &Path) -> String {
     Sha256::digest(ws_root.to_string_lossy().as_bytes())
 }
 
-fn ws_leak_marker(ac_root: &Path, result_key: &str) -> PathBuf {
+pub(crate) fn ws_leak_marker(ac_root: &Path, result_key: &str) -> PathBuf {
     let digest = Sha256::digest(result_key.as_bytes());
     crate::core::cache_layout::path(&ac_root.join("ws_leak"), &digest, "")
 }

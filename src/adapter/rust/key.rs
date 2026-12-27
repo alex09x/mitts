@@ -136,11 +136,8 @@ pub fn derive_unit_action_key_context(
     }
     let mut unit_keys: HashMap<String, String> = HashMap::new();
 
-    // What the environment changes for every unit (CARGO_*, RUST_*, RUSTFLAGS, etc.)
     let mut effective_flags = opt.effective_compiler_args();
-    for (k, v) in crate::core::build_env::collect_unit_key_env_vars() {
-        effective_flags.push(format!("ENV:{}={}", k, v));
-    }
+    effective_flags.extend(crate::core::build_env::rustc_key_env());
     let macro_env = format!("MACRO_ENV={}", crate::core::build_env::macro_env_digest());
 
     // Target triple and effective Cargo config rustflags
@@ -238,8 +235,11 @@ pub fn derive_unit_action_key_context(
             .get(&unit.package_id)
             .or_else(|| lock_checksums.get(&format!("{} {}", unit.package_name, unit.version)))
             .map(|s| s.as_str());
-        let inputs =
+        let mut inputs =
             compute_unit_coarse_inputs_with_checksum(unit, &pkg_dir, pkg_entry, lock_cksum)?;
+        if unit.effective_mode(opt.mode) != crate::adapter::BuildMode::Clippy {
+            inputs.retain(|(label, _)| !label.starts_with(super::inputs::CLIPPY_LABEL));
+        }
         let mut u_flags = compute_unit_flags_with_ws(
             unit,
             &pkg_dir,

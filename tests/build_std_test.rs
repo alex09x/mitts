@@ -156,6 +156,20 @@ fn the_standard_library_is_built_from_source_and_shared_through_the_cache() {
         .iter()
         .any(|n| n == "core"));
 
+    // The same in a directory above the project, and from one inside of it (issue 440).
+    let outer = root.join("outer");
+    fs::create_dir_all(outer.join(".cargo")).unwrap();
+    fs::copy(
+        c.join(".cargo/config.toml"),
+        outer.join(".cargo/config.toml"),
+    )
+    .unwrap();
+    let inner = project(&outer, "inner");
+    let configured = mitts(&inner.join("src"), &["build", "--target", &host]);
+    assert_eq!(compiled(&configured), 1);
+    let built = libs(&inner.join("target").join(&host).join("debug/deps"));
+    assert!(built.iter().any(|name| name == "core"), "{built:?}");
+
     // `core,alloc` only: no std, as Cargo.
     let n = root.join("n");
     fs::create_dir_all(n.join("src")).unwrap();

@@ -72,6 +72,10 @@ pub enum RustAdapterError {
     MetadataFailed(String),
 }
 
+/// In [`PlannedCompilationUnit::cache_eligibility`] of a unit with `env!(concat!(..))` and the
+/// like: which variables it reads is known when rustc has compiled it.
+pub const COMPUTED_ENV: &str = "the name of an env!/option_env! variable is computed";
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlannedCompilationUnit {
     #[serde(default)]

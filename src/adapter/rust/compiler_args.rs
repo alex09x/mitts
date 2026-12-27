@@ -529,8 +529,11 @@ pub(super) fn build_compiler_command_with(
         .extra_compiler_args
         .iter()
         .any(|a| a == "--target" || a.starts_with("--target="));
-    if let Some(target) = explicit_target.as_ref().filter(|_| !is_host && !has_cli_t) {
-        cmd.args(["--target", target]);
+    let is_named = |target: &&String| !super::key_flags::is_host_triple(target);
+    if let Some(target) = explicit_target.as_ref().filter(is_named) {
+        if !is_host && !has_cli_t {
+            cmd.args(["--target", target]);
+        }
     }
     super::compiler_remap::append_install_name(inv, &mut cmd);
     let is_pipelined_lib = diagnostics::append_extra_and_diagnostic_args(

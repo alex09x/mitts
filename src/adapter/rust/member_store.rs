@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 mod prune;
+mod records;
 pub(crate) use prune::finish as finish_pruning;
 
 /// Set to `1` to keep the project's own crates in the shared cache.
