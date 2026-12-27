@@ -28,12 +28,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use super::git_checkout::Checkout;
+use super::git_checkout::{self, Checkout};
 use super::git_progress::{self, GitStep};
 use super::manifest_models::TomlDetailedDep;
 use crate::core::cache_root::{self, GIT_DIR};
 use crate::core::lock::FileLock;
-use crate::core::source_store::MITTS_OK_MARKER;
 
 /// What the manifest asked for; the lockfile pins the commit regardless.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,7 +314,7 @@ impl GitSourceStore {
     }
 
     pub fn has_checkout(&self, src: &GitSource) -> bool {
-        self.checkout_dir(src).join(MITTS_OK_MARKER).is_file()
+        git_checkout::is_finished(&self.checkout_dir(src))
     }
 
     /// Resolves an abbreviated or symbolic `rev` by fetching every ref into the mirror and
@@ -360,7 +359,7 @@ impl GitSourceStore {
     /// Returns the checkout of the locked commit, cloning or fetching it first unless `offline`.
     pub fn ensure_checkout(&self, src: &GitSource, offline: bool) -> Result<PathBuf> {
         let dest = self.checkout_dir(src);
-        if dest.join(MITTS_OK_MARKER).is_file() {
+        if git_checkout::is_finished(&dest) {
             return Ok(dest);
         }
         let locks = self.root.join(".locks");
@@ -368,7 +367,7 @@ impl GitSourceStore {
         let lock_path = locks.join(format!("{}.lock", src.repo_dir_name()));
         let _lock = FileLock::acquire_exclusive_timeout(&lock_path, Duration::from_secs(1800))
             .with_context(|| format!("waiting for another Mitts fetching {}", src.url))?;
-        if dest.join(MITTS_OK_MARKER).is_file() {
+        if git_checkout::is_finished(&dest) {
             return Ok(dest);
         }
 
@@ -396,14 +395,19 @@ impl GitSourceStore {
         let written = checkout
             .run(None, &["clone", "--quiet", "--no-checkout", &from, &to])
             .and_then(|_| checkout.write_files(&staging, &src.precise, &src.url))
-            .and_then(|()| Ok(fs::write(staging.join(MITTS_OK_MARKER), "")?));
+            .and_then(|()| Ok(git_checkout::finish(&staging)?));
         if written.is_err() {
             let _ = fs::remove_dir_all(&staging);
         }
         written?;
+        // One that an older version of Mitts has filtered, or the rest of a failed one.
+        let old = parent.join(format!(".old-{own}"));
+        if fs::rename(&dest, &old).is_ok() {
+            let _ = fs::remove_dir_all(&old);
+        }
         match fs::rename(&staging, &dest) {
             Ok(()) => {}
-            Err(_) if dest.join(MITTS_OK_MARKER).is_file() => {
+            Err(_) if git_checkout::is_finished(&dest) => {
                 let _ = fs::remove_dir_all(&staging);
             }
             Err(e) => {
@@ -488,6 +492,7 @@ fn git_command(cwd: Option<&Path>) -> Command {
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE");
+    git_checkout::without_hooks(&mut cmd);
     cmd
 }
 

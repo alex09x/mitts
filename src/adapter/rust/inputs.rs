@@ -75,21 +75,8 @@ fn is_published_package(package_dir: &Path) -> bool {
             .take_while(|a| a.starts_with(&cargo_git_checkouts) && *a != cargo_git_checkouts)
             .any(|a| a.join(".cargo-ok").is_file());
 
-    // The package directory itself counts: a repository with one crate at its root is checked
-    // out to `<cache>/git/checkouts/<repo>/<rev>/`, which holds the marker and is the package.
-    let in_mitts_git = package_dir.ancestors().any(|a| {
-        a.join(crate::core::source_store::MITTS_OK_MARKER).is_file()
-            && a.parent()
-                .and_then(|repo| repo.parent())
-                .and_then(|checkouts| {
-                    let parent = checkouts.parent()?;
-                    Some(
-                        checkouts.file_name()? == "checkouts"
-                            && parent.file_name()? == crate::core::cache_root::GIT_DIR,
-                    )
-                })
-                .unwrap_or(false)
-    });
+    // The package directory itself counts: a repository may have one crate, at its root.
+    let in_mitts_git = super::git_checkout::of_package(package_dir).is_some();
 
     // `<cache>/sources/<name>-<version>` (crates.io) or `<cache>/sources/src-<digest>/<name>-<version>`
     // (another registry, a mirror, a vendor directory).
@@ -139,10 +126,12 @@ pub fn hash_package_common_inputs(
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| package_dir.display().to_string());
-        return Ok(vec![
+        let mut inputs = vec![
             ("Cargo.toml".to_string(), hash),
             ("immutable_pkg".to_string(), pkg_label),
-        ]);
+        ];
+        inputs.extend(super::git_checkout::key_input(package_dir));
+        return Ok(inputs);
     }
 
     // 1. Mandatory package manifest: build-relevant part, plus the test-only tables

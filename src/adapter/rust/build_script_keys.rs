@@ -204,6 +204,9 @@ pub fn compute_build_script_key(
             unit.manifest_path.display()
         )
     })?;
+    if let Some((_, files)) = super::git_checkout::key_input(pkg_dir) {
+        hasher.update(format!(":git_files:{files}").as_bytes());
+    }
     if build_script_package_is_mutable(unit, pkg_dir) {
         // A script runs with this checkout's CARGO_MANIFEST_DIR and may write it into its
         // output: Mailcraft's i18n generates `include_str!("<checkout>/po/fr.po")`. In the

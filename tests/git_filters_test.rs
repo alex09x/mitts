@@ -21,6 +21,9 @@ const CONFIG: &str = "[protocol \"file\"]\n\tallow = always\n\
                       [filter \"lfs\"]\n\tsmudge = false\n\tprocess = false\n\trequired = true\n\
                       [filter \"upper\"]\n\tsmudge = tr a-z A-Z\n";
 const ATTRIBUTES: &str = "*.big filter=lfs\n*.upper filter=upper\n*.crlf text eol=crlf\n";
+/// Recent versions of git have hooks in the configuration, too.
+const HOOKS: &str = "[hook \"mine\"]\n\tevent = post-checkout\n\tevent = reference-transaction\n\
+                     \tcommand = echo configured >> <DIR>/hook-ran\n";
 const EXPECTED: &str = "\"pointer\\n\" \"small\\n\" \"line\\r\\n\" \"pointer\\n\"";
 
 struct Fixture {
@@ -83,24 +86,37 @@ fn fixture() -> Fixture {
     write(tool.join("d.crlf"), "line\n");
     git(&tool, &["init", "-q", "-b", "main"]);
     git(&tool, &["submodule", "add", "-q", &url(&data), "data"]);
+    // As it stands next to the package, wherever that is.
+    let relative = [
+        "config",
+        "-f",
+        ".gitmodules",
+        "submodule.data.url",
+        "../data",
+    ];
+    git(&tool, &relative);
     git(&tool, &["add", "."]);
     git(&tool, &["commit", "-q", "-m", "one"]);
 
     let slashes = dir.to_string_lossy().replace('\\', "/");
-    write(dir.join("config"), &CONFIG.replace("<DIR>", &slashes));
-    let hook = dir.join("hooks/post-checkout");
-    let text = format!("#!/bin/sh\necho ran >> \"{slashes}/hook-ran\"\n");
-    write(hook.clone(), &text);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let config = format!("{CONFIG}{HOOKS}").replace("<DIR>", &slashes);
+    write(dir.join("config"), &config);
+    for name in ["post-checkout", "reference-transaction"] {
+        let hook = dir.join("hooks").join(name);
+        let text = format!("#!/bin/sh\necho {name} >> \"{slashes}/hook-ran\"\n");
+        write(hook.clone(), &text);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
     let app = format!(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
          [dependencies]\ntool = {{ git = \"{}\" }}\n",
         url(&tool)
     );
+    fs::create_dir(dir.join("temp")).unwrap();
     write(dir.join("app/Cargo.toml"), &app);
     write(dir.join("app/src/main.rs"), "fn main() { tool::say() }\n");
     Fixture {
@@ -120,6 +136,7 @@ impl Fixture {
             .env("CARGO_HOME", self.dir.join("cargo"))
             .env("GIT_CONFIG_GLOBAL", self.dir.join("config"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(["TMPDIR", "TMP", "TEMP"].map(|name| (name, self.dir.join("temp"))))
             .env_remove("CARGO_TARGET_DIR")
             .env_remove("RUSTFLAGS")
             .output()
@@ -130,6 +147,11 @@ impl Fixture {
         let output = self.mitts(args);
         let text = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "mitts {args:?}\n{text}");
+    }
+
+    fn no_hook_has_run(&self) {
+        let ran = fs::read_to_string(self.dir.join("hook-ran"));
+        assert_eq!(ran.unwrap_or_default(), "");
     }
 
     /// What is in the directory with the checkouts of `tool`.
@@ -156,7 +178,7 @@ fn a_dependency_has_its_files_as_cargo_writes_them() {
     fixture.succeeds(&["update"]);
     fixture.succeeds(&["build"]);
     assert_eq!(says(fixture.dir.join("app/target/debug/app")), EXPECTED);
-    assert!(!fixture.dir.join("hook-ran").exists(), "a hook has run");
+    fixture.no_hook_has_run();
     let checkouts = fixture.checkouts();
     assert_eq!(checkouts.len(), 1, "{checkouts:?}");
 }
@@ -165,12 +187,59 @@ fn a_dependency_has_its_files_as_cargo_writes_them() {
 fn an_installed_package_has_its_files_as_cargo_writes_them() {
     let fixture = fixture();
     let root = fixture.dir.join("root").display().to_string();
-    for reference in [&[][..], &["--branch", "main"], &["--rev", "main"]] {
-        let install = ["install", "--force", "--root", &root, "--git", &fixture.url];
-        fixture.succeeds(&[&install[..], reference].concat());
-        assert_eq!(says(fixture.dir.join("root/bin/tool")), EXPECTED);
+    let install = ["install", "--force", "--root", &root, "--git", &fixture.url];
+    fixture.succeeds(&install);
+    assert_eq!(says(fixture.dir.join("root/bin/tool")), EXPECTED);
+    fixture.no_hook_has_run();
+}
+
+#[test]
+fn a_branch_and_a_tag_may_have_the_same_name() {
+    let fixture = fixture();
+    let tool = fixture.dir.join("tool");
+    git(&tool, &["tag", "-a", "-m", "first", "same"]);
+    for name in ["same", "main"] {
+        git(&tool, &["checkout", "-q", "-B", name]);
+        let main = format!("fn main() {{ println!(\"branch {name}\") }}\n");
+        write(tool.join("src/main.rs"), &main);
+        git(&tool, &["commit", "-q", "-a", "-m", name]);
     }
-    assert!(!fixture.dir.join("hook-ran").exists(), "a hook has run");
+    let root = fixture.dir.join("root").display().to_string();
+    let install = ["install", "--force", "--root", &root, "--git", &fixture.url];
+    // The order when more than one is given is Cargo's.
+    for (reference, expected) in [
+        (&["--tag", "same"][..], EXPECTED),
+        (&["--branch", "same"], "branch same"),
+        (&["--tag", "same", "--branch", "same"], "branch same"),
+        (&["--rev", "main", "--tag", "same"], EXPECTED),
+        (&["--rev", "main"], "branch main"),
+        (&[], "branch main"),
+    ] {
+        fixture.succeeds(&[&install[..], reference].concat());
+        let said = says(fixture.dir.join("root/bin/tool"));
+        assert_eq!(said, expected, "{reference:?}");
+    }
+}
+
+/// Mitts before 0.6.13 has run the filters that did not fail.
+#[test]
+fn files_that_an_older_version_has_filtered_are_written_again() {
+    let fixture = fixture();
+    fixture.succeeds(&["build"]);
+    let repository = fixture.dir.join("cache/git/checkouts");
+    let repository = fs::read_dir(repository).unwrap().next().unwrap().unwrap();
+    let checkout = repository.path().join(&fixture.checkouts()[0]);
+    write(checkout.join("b.upper"), "SMALL\n");
+    write(checkout.join(".mitts-ok"), "");
+    // Without a repository to clone from: the mirror in the cache has the files. The submodule
+    // is asked for again.
+    fs::rename(fixture.dir.join("tool"), fixture.dir.join("gone")).unwrap();
+    fixture.succeeds(&["clean"]);
+    fixture.succeeds(&["build"]);
+    assert_eq!(says(fixture.dir.join("app/target/debug/app")), EXPECTED);
+    let text = fs::read_to_string(checkout.join("b.upper")).unwrap();
+    assert_eq!(text, "small\n");
+    assert_eq!(fixture.checkouts().len(), 1);
 }
 
 #[test]
@@ -186,4 +255,14 @@ fn a_checkout_that_fails_leaves_nothing() {
     assert_eq!(fixture.checkouts(), [""; 0]);
     fs::rename(fixture.dir.join("gone"), fixture.dir.join("data")).unwrap();
     fixture.succeeds(&["update"]);
+
+    let root = fixture.dir.join("root").display().to_string();
+    fs::rename(fixture.dir.join("data"), fixture.dir.join("gone")).unwrap();
+    let output = fixture.mitts(&["install", "--root", &root, "--git", &fixture.url]);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && text.contains("submodules of"),
+        "{text}"
+    );
+    assert_eq!(fs::read_dir(fixture.dir.join("temp")).unwrap().count(), 0);
 }

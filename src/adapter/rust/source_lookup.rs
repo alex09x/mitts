@@ -46,7 +46,7 @@ fn find_in_git_checkouts(
                 continue;
             }
             let commit_path = commit.path();
-            if !commit_path.is_dir() {
+            if !commit_path.is_dir() || super::git_checkout::is_filtered(&commit_path) {
                 continue;
             }
             if let Some(found) = find_package_in_checkout(&commit_path, name, version) {

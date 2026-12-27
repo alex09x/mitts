@@ -13,14 +13,14 @@
 //! the install recorded in Cargo's `.crates.toml` / `.crates2.json`.
 
 use super::registry_api::download_crate;
-use crate::adapter::rust::git_checkout::Checkout;
-use crate::adapter::rust::git_source::{GitReference, GitSource};
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+mod from_git;
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct InstallArgs {
@@ -395,14 +395,21 @@ struct Source {
     version: String,
     /// Cargo's source id for `.crates.toml`.
     source_id: String,
-    temp: Option<PathBuf>,
+    temp: Option<Scratch>,
 }
 
-impl Drop for Source {
+/// A directory of [`scratch`] that goes when it is not needed any more.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(label: &str) -> Result<Self> {
+        scratch(label).map(Self)
+    }
+}
+
+impl Drop for Scratch {
     fn drop(&mut self) {
-        if let Some(t) = &self.temp {
-            let _ = std::fs::remove_dir_all(t);
-        }
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -487,51 +494,7 @@ fn locate(args: &InstallArgs, spec: &str) -> Result<Source> {
         });
     }
     if let Some(url) = &args.git {
-        if args.offline || args.frozen {
-            bail!("cannot install from git `{url}` with --offline: it would need the network");
-        }
-        let temp = scratch("git")?;
-        let checkout = temp.join("repo");
-        let files = Checkout::new(temp.join("template"))?;
-        let mut clone = Command::new(std::env::var("MITTS_GIT").unwrap_or_else(|_| "git".into()));
-        files.prepare(&mut clone);
-        clone.args(["clone", "--quiet", "--no-checkout"]);
-        if let Some(b) = args.branch.as_ref().or(args.tag.as_ref()) {
-            clone.args(["--branch", b]);
-        }
-        clone.arg(url).arg(&checkout);
-        if !clone.status().is_ok_and(|s| s.success()) {
-            bail!("failed to clone `{url}`");
-        }
-        let rev = args.rev.as_deref().unwrap_or("HEAD");
-        files
-            .write_files(&checkout, rev, url)
-            .with_context(|| format!("failed to check out `{rev}` in `{url}`"))?;
-        let head = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(&checkout)
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
-        let (dir, name, version) = package_of(&checkout, Some(wanted_name))?;
-        let git = GitSource {
-            url: url.to_string(),
-            reference: match (&args.branch, &args.tag, &args.rev) {
-                (Some(branch), _, _) => GitReference::Branch(branch.clone()),
-                (_, Some(tag), _) => GitReference::Tag(tag.clone()),
-                (_, _, Some(rev)) => GitReference::Rev(rev.clone()),
-                _ => GitReference::Default,
-            },
-            precise: head,
-        };
-        return Ok(Source {
-            source_id: git.lock_source(),
-            dir,
-            name,
-            version,
-            temp: Some(temp),
-        });
+        return from_git::locate(args, url, wanted_name);
     }
     // A registry package.
     if wanted_name.is_empty() {
@@ -591,8 +554,8 @@ fn locate(args: &InstallArgs, spec: &str) -> Result<Source> {
             Some(r) => format!("could not find `{wanted_name}` in registry with version `{r}`"),
             None => format!("could not find `{wanted_name}` in registry"),
         })?;
-    let temp = scratch(&entry.name)?;
-    let dir = temp.join(format!("{}-{}", entry.name, entry.vers));
+    let temp = Scratch::new(&entry.name)?;
+    let dir = temp.0.join(format!("{}-{}", entry.name, entry.vers));
     if args.offline || args.frozen {
         // Offline: only a copy already unpacked in the source store will do.
         let store = match &args.cache_dir {
@@ -606,7 +569,6 @@ fn locate(args: &InstallArgs, spec: &str) -> Result<Source> {
             Some(&store),
         );
         let Some(cached) = cached else {
-            let _ = std::fs::remove_dir_all(&temp);
             bail!(
                 "cannot install `{} v{}` with --offline: it is not in the local cache",
                 entry.name,
@@ -620,7 +582,7 @@ fn locate(args: &InstallArgs, spec: &str) -> Result<Source> {
             status("Downloaded", &format!("{} v{}", entry.name, entry.vers));
         }
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&bytes[..]));
-        archive.unpack(&temp)?;
+        archive.unpack(&temp.0)?;
     }
     Ok(Source {
         dir,
