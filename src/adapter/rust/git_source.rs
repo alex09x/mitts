@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use super::git_checkout::Checkout;
 use super::git_progress::{self, GitStep};
 use super::manifest_models::TomlDetailedDep;
 use crate::core::cache_root::{self, GIT_DIR};
@@ -385,37 +386,21 @@ impl GitSourceStore {
 
         let parent = dest.parent().expect("checkout dir has a parent");
         fs::create_dir_all(parent)?;
-        let staging = parent.join(format!(
-            ".staging-{}-{}",
-            src.short_rev(),
-            std::process::id()
-        ));
+        let own = format!("{}-{}", src.short_rev(), std::process::id());
+        let staging = parent.join(format!(".staging-{own}"));
         if staging.exists() {
             fs::remove_dir_all(&staging)?;
         }
-        run_git(
-            None,
-            &[
-                "clone",
-                "--quiet",
-                "--no-checkout",
-                &db.to_string_lossy(),
-                &staging.to_string_lossy(),
-            ],
-        )?;
-        run_git(
-            Some(&staging),
-            &["checkout", "--quiet", "--detach", &src.precise],
-        )?;
-        if staging.join(".gitmodules").is_file() {
-            let _step = git_progress::begin(GitStep::Submodules(src.url.clone()));
-            run_git(
-                Some(&staging),
-                &["submodule", "update", "--init", "--recursive", "--quiet"],
-            )
-            .with_context(|| format!("submodules of {}", src.url))?;
+        let checkout = Checkout::new(parent.join(format!(".template-{own}")))?;
+        let (from, to) = (db.to_string_lossy(), staging.to_string_lossy());
+        let written = checkout
+            .run(None, &["clone", "--quiet", "--no-checkout", &from, &to])
+            .and_then(|_| checkout.write_files(&staging, &src.precise, &src.url))
+            .and_then(|()| Ok(fs::write(staging.join(MITTS_OK_MARKER), "")?));
+        if written.is_err() {
+            let _ = fs::remove_dir_all(&staging);
         }
-        fs::write(staging.join(MITTS_OK_MARKER), "")?;
+        written?;
         match fs::rename(&staging, &dest) {
             Ok(()) => {}
             Err(_) if dest.join(MITTS_OK_MARKER).is_file() => {
@@ -507,7 +492,18 @@ fn git_command(cwd: Option<&Path>) -> Command {
 }
 
 fn run_git(cwd: Option<&Path>, args: &[&str]) -> Result<String> {
-    let out = git_command(cwd)
+    run_git_as(cwd, args, |_| {})
+}
+
+/// `prepare` gets the command without `args`.
+pub(super) fn run_git_as(
+    cwd: Option<&Path>,
+    args: &[&str],
+    prepare: impl FnOnce(&mut Command),
+) -> Result<String> {
+    let mut git = git_command(cwd);
+    prepare(&mut git);
+    let out = git
         .args(args)
         .output()
         .with_context(|| format!("running git {}", args.join(" ")))?;

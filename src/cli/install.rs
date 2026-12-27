@@ -13,6 +13,7 @@
 //! the install recorded in Cargo's `.crates.toml` / `.crates2.json`.
 
 use super::registry_api::download_crate;
+use crate::adapter::rust::git_checkout::Checkout;
 use crate::adapter::rust::git_source::{GitReference, GitSource};
 use anyhow::{bail, Context, Result};
 use clap::Args;
@@ -491,8 +492,10 @@ fn locate(args: &InstallArgs, spec: &str) -> Result<Source> {
         }
         let temp = scratch("git")?;
         let checkout = temp.join("repo");
+        let files = Checkout::new(temp.join("template"))?;
         let mut clone = Command::new(std::env::var("MITTS_GIT").unwrap_or_else(|_| "git".into()));
-        clone.args(["clone", "--quiet"]);
+        files.prepare(&mut clone);
+        clone.args(["clone", "--quiet", "--no-checkout"]);
         if let Some(b) = args.branch.as_ref().or(args.tag.as_ref()) {
             clone.args(["--branch", b]);
         }
@@ -500,16 +503,10 @@ fn locate(args: &InstallArgs, spec: &str) -> Result<Source> {
         if !clone.status().is_ok_and(|s| s.success()) {
             bail!("failed to clone `{url}`");
         }
-        if let Some(rev) = &args.rev {
-            let ok = Command::new("git")
-                .args(["checkout", "--quiet", rev])
-                .current_dir(&checkout)
-                .status()
-                .is_ok_and(|s| s.success());
-            if !ok {
-                bail!("failed to check out `{rev}` in `{url}`");
-            }
-        }
+        let rev = args.rev.as_deref().unwrap_or("HEAD");
+        files
+            .write_files(&checkout, rev, url)
+            .with_context(|| format!("failed to check out `{rev}` in `{url}`"))?;
         let head = Command::new("git")
             .args(["rev-parse", "HEAD"])
             .current_dir(&checkout)
