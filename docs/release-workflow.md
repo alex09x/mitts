@@ -56,8 +56,8 @@ builds stay fresh and changed Git/VCS identities invalidate the embedded SHA;
 unknown provenance retains the conservative rebuild behavior.
 
 The first CI adoption found historical rustfmt differences in the already
-published0.3.18 source. `formatting-baseline.json` freezes only those exact file
-hashes, checked against immutable commit8a6ae03. Unchanged legacy files may retain
+published 0.3.18 source. `formatting-baseline.json` freezes only those exact file
+hashes, checked against immutable commit `8a6ae03`. Unchanged legacy files may retain
 that formatting; changed/new files must conform completely. Parse/tool errors
 cannot be waived. The workflow never reformats a released tag or silently adds
 new exceptions. This is a formatting-debt ratchet, not a claim that every legacy
@@ -68,7 +68,7 @@ file already conforms. Clippy and test failures remain unconditional failures.
 Open **Actions → Release → Run workflow**, select **main**, enter a stable
 version matching Cargo.toml and Cargo.lock, then choose:
 
-- **verify** (default): test the exact source and build/install all three native
+- **verify** (default): test the exact source and build/install the release
   archives, and compile/verify the actual registry package. Write CI artifacts
   and checksums only. No remote tag, draft, upload
   or publication. Apple signing and notarization jobs are skipped and no Apple
@@ -78,16 +78,15 @@ version matching Cargo.toml and Cargo.lock, then choose:
   local tag inside the disposable build checkout permits packaging without
   pushing or changing the real tag. Draft/publish resolve an existing tag to its
   immutable source; a new version must already be committed on main.
-- **draft**: after tests, all three native build/install checks and the Apple
-  signing/notarization gates below pass, create an
-  annotated immutable tag and a source-locked draft Release. Attach and verify
-  Linux/macOS archives for ARM64/x86-64 and the
-  complete SHA256SUMS. Keep the Release a draft, excluded from latest.
+- **draft**: after tests, packaging, installer checks and the Apple signing
+  and notarization gates, create an annotated immutable tag and a draft
+  release for that commit. Verify all five archives and SHA256SUMS.
+  Keep the draft excluded from latest.
 - **publish**: perform the same checks and preparation, verify every remote asset,
   then publish the complete draft as latest. Run the actual public installer on
-  all three native targets and require its selected version/source to match this
+  the installer smoke matrix and require its selected version/source to match this
   release. Publish the verified package to crates.io, then install the registry
-  version and Git tag on all three targets and compile a fixture with each CLI.
+  version and Git tag on the source installation matrix and compile a fixture with each CLI.
 
 Example verification of the existing release (no new release):
 
@@ -173,7 +172,7 @@ source distribution before any permanent tag or publication. It checks the
 package version and embedded `.cargo_vcs_info.json` against the selected source
 SHA, then records the exact archive checksum in a CI artifact.
 
-After GitHub publication and all three public binary installs succeed, only
+After GitHub publication and the public binary installation checks succeed, only
 **publish** mode enters the protected **crates-io** Environment. That Environment
 allows main only and does not require a second manual approval. Repository
 write access is required to start the release; currently only the owner has it.
@@ -197,9 +196,18 @@ still installed from the public release and checked on every target before the c
 is published. Source-built binaries are not claimed to have upstream Developer ID
 signatures; Apple signing applies to the directly downloaded prebuilt Mac binaries.
 
-Since0.3.20 the supported native targets are Linux ARM64/x86-64 and macOS
-Apple Silicon. Mac Intel is absent from compilation, notarization and installation
-matrices. Its last prebuilt release remains0.3.19; existing assets stay immutable.
+Prebuilt targets are Linux x86-64, ARM64 and RISC-V 64, macOS on Apple
+Silicon and Windows x86-64 MSVC. Intel macOS last shipped in 0.3.19.
+
+## Website reference after a release
+
+Run `python3 scripts/site/build.py --mitts /path/to/mitts` with the binary
+from the published release. The generator reads the version, commands and
+options from that binary. Review changes in `site/`, especially the worktree
+guide and the hand-written cache rules in `scripts/site/docs_how.py`.
+Check the release number on [the live reference](https://mittsbuild.com/docs/)
+after the website deployment. Keep historical measurements labelled with
+the version used in each study.
 
 ## Release notes
 

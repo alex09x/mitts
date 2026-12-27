@@ -46,37 +46,47 @@ sources:   <sorted (path, content hash) pairs>
 deps:      <sorted (dependency unit, dependency action key) pairs>
 ```
 
-- **Sources.** For a registry dependency, the package files downloaded with the
-  package. For workspace units, input tracking is isolated at the unit level:
-  - *Package common inputs*: manifests (`Cargo.toml`), lockfiles (`Cargo.lock`),
-    applicable configs (`.cargo/config.toml`, `clippy.toml`), and package root files
-    (including `build.rs`).
-  - *Unit coarse inputs*: library and binary units track the `src/` directory;
-    integration tests, benchmarks, and examples track only their declared `src_path`
-    (or `<dir>/**` for multi-file runner suites). Editing an integration test never
-    cascades invalidations to sibling tests or the library crate.
-  - *Extra inputs*: files read by the compiler outside the unit's coarse set
-    (such as `tests/support/`, `#[path]` targets, `include_str!`, `include_bytes!`)
-    are extracted from `rustc` dep-info (`.d`) and recorded in the action manifest,
-    ensuring precise invalidation without over-invalidating unrelated units.
-- **Environment.** `CARGO_*`, `RUST_*`, `RUSTFLAGS`, `RUSTDOCFLAGS`,
-  `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `TARGET`, `HOST` and `PROFILE`
-  enter the flags. Variables read through `env!` / `option_env!` are discovered
-  per unit and keyed with their values, with `<unset>` recorded explicitly.
-- **Dependencies.** A unit's key includes its dependencies' keys, not their
-  output bytes. A change anywhere below a unit changes its key.
+- **Sources.** For a published dependency, Mitts uses the package identity and
+  checksum. For a workspace crate, Mitts starts with the manifest, applicable
+  configuration and the target's source file. Rustc reports the modules and
+  files it actually read in its `.d` file. Mitts records additional inputs such
+  as `include_bytes!` assets in the action manifest. Two tests can therefore
+  share a helper without every edit to one test invalidating the other.
+- **Environment.** Compiler options, profile settings and the toolchain affect
+  the key. For variables read through `env!` or `option_env!`, the value
+  matters, including whether the variable was set. See [sharing boundaries](#10-sharing-boundaries).
+- **Dependencies.** A consumer uses the dependency's result key and a digest
+  of the compiler metadata it used. For units without separate metadata,
+  such as procedural macros, Mitts uses the output digests.
 
-Workspace crates compile with `--remap-path-prefix=<workspace_root>/=` to
-stabilize compiler diagnostics, `file!()`, panic locations, and debuginfo to relative
-paths (e.g. `src/main.rs`), maintaining full Cargo parity and terminal/IDE clickability.
-Units that do not read `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` at compile time, do not have a custom `build.rs`,
-do not depend on a proc macro the project declared impure, and reside within the
-workspace root receive path-independent action keys with `REMAP_PATH_PREFIX=relative`
-and `MANIFEST_DIR_REL=<rel>`. Reuse still requires matching inputs and
-workspace sharing enabled.
-Crates that read `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` via `env!` / `option_env!`, define `build.rs`,
-depend on a declared impure proc macro, or reside outside the workspace root
-(`../shared`) conservatively retain the local absolute path in their action key.
+### Reusing a workspace crate in another checkout
+
+By default, each checkout keeps its own workspace crates in `target/`.
+Set `MITTS_SHARE_WORKSPACE_CRATES=1` in **both** builds to share eligible
+artifacts through the machine-wide store. This setting does not upload
+workspace crates to S3.
+
+Mitts can use a relative key for a crate inside the workspace when the crate
+does not read `CARGO_MANIFEST_DIR` or `CARGO_MANIFEST_PATH` at compile time
+and does not depend on a declared impure proc macro. A dependency outside
+the workspace root, such as `../shared`, keeps its path in the key.
+
+A crate with `build.rs` can qualify. There are two cache lookups.
+
+1. **Run the script.** The key for a workspace script includes its package
+   directory when sharing is enabled. A new checkout runs its own script.
+   An unchanged build in that checkout can reuse the script's result.
+2. **Compile the crate.** Mitts compares the directives that affect rustc,
+   generated files in `OUT_DIR`, native inputs and the other crate inputs.
+   If these match and the result is portable, the second checkout can
+   restore the compiled crate. A generated file that embeds the absolute
+   checkout path can force a local rebuild.
+
+For example, two runs that generate the same version constant can share the
+compiled library. A script that generates an absolute path to a translation
+file can tie the library to one checkout. The
+[worktree tests](../tests/m8_path_pure_build_script_test.rs) exercise both cases.
+
 Proc macros are pure by default. A project lists the ones that read package files or
 the package path while expanding (`sqlx`, `askama`, `rust-embed`, a local derive) under
 `[workspace.metadata.mitts] impure-proc-macros` in the root `Cargo.toml`
@@ -189,15 +199,12 @@ Build scripts are compiled and executed by Mitts and their results are cached.
   It is not an OS-level sandbox: a script that reads undeclared files or
   variables can still produce a stale hit. Declaring inputs is the script
   author's responsibility, as it is with Cargo.
-- **Upfront Execution & Dynamic Keying:** For units declaring build scripts, the
-  script runs upfront in an isolated staging directory before acquiring the action
-  lock or checking the compilation action cache. Compile-affecting directives
-  (`rustc-cfg`, `rustc-check-cfg`, `rustc-flags`, `rustc-link-lib`, `rustc-link-search`,
-  `rustc-link-arg*`, `rustc-env`) are canonicalized and hashed into the unit's dynamic
-  action key (`<base_key>:bd:<directives_hash>`). Concurrent builds of the same unit
-  both execute their build script in separate staging directories (restoring from CAS
-  on a cache hit; harmlessly executing on a cold cache) and serialize only when locking
-  the resulting directive-aware compilation key.
+- **Order of execution.** Mitts obtains the script result before looking up
+  the compilation. On a script miss it takes the script lock and checks again,
+  so another build can supply the result. The subsequent compilation has its
+  own key and lock. That key includes compiler directives such as
+  `rustc-cfg`, `rustc-check-cfg`, `rustc-flags`, `rustc-link-*` and `rustc-env`.
+  See [workspace reuse](#reusing-a-workspace-crate-in-another-checkout).
 - **Files the script points at:** what the script prints does not change when somebody builds
   a new `libssl.a` in the same place, so the same hash also takes the contents of static
   libraries. The name can stand in `rustc-link-lib`, in `#[link]` or in the Rust flags, and the
@@ -215,9 +222,10 @@ Build scripts are compiled and executed by Mitts and their results are cached.
 
 ## 7. No-op fast path
 
-After a successful build Mitts writes `target/mitts/build-<profile>.lock`. It
-records the toolchain, package selection, features and stat snapshots (path,
-size, mtime) of `Cargo.lock`, manifests, source files, source directories and
+After a successful build Mitts writes `target/mitts/build-<profile>.lock`.
+It records the Mitts version and revision, Rust toolchain, package selection,
+features and stat snapshots (path, size, mtime) of `Cargo.lock`, manifests,
+source files, source directories and
 outputs. For the files build scripts watch it has content hashes, and for
 libraries size, times and inode; a library that would be taken if it were there is noted as
 missing.

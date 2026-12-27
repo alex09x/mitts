@@ -305,11 +305,7 @@ Cargo.toml + Cargo.lock
              miss → lock the key, compile, publish atomically to the store
 ```
 
-Der Schlüssel einer Einheit umfasst die **Schlüssel** ihrer Abhängigkeiten, nicht deren Ausgabe-Bytes;
-eine Änderung an beliebiger Stelle unterhalb einer Einheit ändert somit deren Schlüssel. Build-Skripte laufen in einem
-Staging-Verzeichnis; ihre Direktiven (`rustc-cfg`, `rustc-link-*`, `rustc-env`, …) fließen in
-den Schlüssel der von ihnen konfigurierten Einheit ein, und ihre `rerun-if-*`-Deklarationen entscheiden,
-wann ein zwischengespeicherter Lauf wiederverwendet werden kann.
+Jeder neue Checkout führt sein eigenes `build.rs` aus. Stimmen Eingaben, erzeugte Dateien und Anweisungen überein, kann Mitts bei aktivierter Freigabe die kompilierte Crate wiederverwenden. [Gemeinsame Nutzung in Worktrees](https://mittsbuild.com/docs/#worktrees)
 
 Nach einem erfolgreichen Build zeichnet Mitts einen Schnappschuss des Workspace auf. Wenn sich darin
 nichts geändert hat, springt der nächste Build direkt zum Ergebnis. Jede Abweichung greift auf
@@ -363,17 +359,14 @@ Eingabe nicht erfassen, wird das Ergebnis nicht wiederverwendet.
 | --- | --- |
 | Toolchain | Ausgabe von `rustc -vV` |
 | Target und Profil | Target-Triple, Profileinstellungen, `RUSTFLAGS` und rustflags aus der Cargo-Konfiguration |
-| Features | Das aufgelöste Feature-Set der Einheit (Resolver 1 oder 2, wie bei Cargo) |
+| Features | Das aufgelöste Feature-Set der Einheit |
 | Quellcodedateien | Inhaltshashes der Paketdateien und jeder Datei, deren Einlesen rustc meldet (`include_str!`, `include_bytes!`, Module) |
-| Abhängigkeiten | Die Aktionsschlüssel aller Abhängigkeitseinheiten |
+| Abhängigkeiten | Ergebnisschlüssel der Abhängigkeiten und Prüfsummen der Compiler-Metadaten oder Ausgaben |
 | Umgebung | Relevante `CARGO_*`- und `RUST_*`-Einstellungen sowie über `env!` / `option_env!` gelesene Variablen, mit `<unset>` explizit erfasst |
 | Cargo-Konfiguration | Die `.cargo/config(.toml)`-Dateien, die Cargo einlesen würde |
 | Build-Skripte | Deren Direktiven, `OUT_DIR`, der Inhalt von `rerun-if-changed`-Pfaden und der von ihnen genannten statischen Bibliotheken sowie Werte von `rerun-if-env-changed`-Variablen |
 
-Konfigurierte `rustc-wrapper`- und `rustc-workspace-wrapper`-Programme werden für
-die Kompilierung aufgerufen. Da ein beliebiger Wrapper von nicht erfassten Eingaben abhängen kann, deaktiviert
-Mitts die Wiederverwendung des Action-Cache und des Build-Skript-Cache, solange einer der Wrapper aktiv ist.
-Dies kann diese Builds verlangsamen.
+Bei eigenen Compiler-Wrappern deaktiviert Mitts die Wiederverwendung standardmäßig. [Wrapper-Einstellungen](https://mittsbuild.com/docs/#wrappers)
 
 Manche prozeduralen Makros lesen während ihrer Expansion Dateien aus Ihrem Paket: `sqlx` prüft
 Abfragen gegen `.sqlx/`, `askama` kompiliert `templates/`, `rust-embed` und
@@ -416,14 +409,7 @@ Remote-Ausführung –, erfordern jedoch eigene Build-Dateien anstelle von `Carg
 Mitts befindet sich im Pre-Release-Stadium. Beachten Sie Folgendes, bevor Sie darauf aufbauen:
 
 - S3 ist standardmäßig deaktiviert. Gib nur vertrauenswürdigen Build-Systemen Schreibzugriff. CMake-Builds können Binärdateien und Diagnosemeldungen hochladen.
-- Für die gemeinsame Nutzung lokaler Crates setzen Sie `MITTS_SHARE_WORKSPACE_CRATES=1`.
-- **Workspace-Crates über Checkouts hinweg.** Eigene Crates werden über
-  Worktrees hinweg nur dann wiederverwendet, wenn ihr Schlüssel pfadunabhängig gestaltet werden kann (keine
-  `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`-Lesevorgänge, kein Build-Skript, kein deklariertes unreines Proc-Makro).
-  Andernfalls enthält der Schlüssel den absoluten Pfad. Unter macOS werden die Debug-Stabs
-  des Linkers mit `MITTS_SHARE_WORKSPACE_CRATES=1` relativ zum Workspace geschrieben
-  (`-oso_prefix`), sodass auch gelinkte Binärdateien geteilt werden; ein Backtrace nennt
-  dann die Funktionen Ihrer eigenen Crates ohne Datei und Zeile.
+- **Workspace-Crates.** Standardmäßig speichert jeder Checkout seine Artefakte in `target/`. Mit `MITTS_SHARE_WORKSPACE_CRATES=1` in beiden Checkouts können sie geeignete Crates auf demselben Rechner gemeinsam nutzen. Jeder Checkout führt sein eigenes `build.rs` aus. Stimmen Anweisungen, Dateien in `OUT_DIR` und alle weiteren Eingaben überein, kann Mitts die kompilierte Crate wiederverwenden. Zugriffe auf `CARGO_MANIFEST_DIR` oder `CARGO_MANIFEST_PATH` beim Kompilieren, eingebettete absolute Pfade oder als unrein deklarierte Proc-Makros können das Ergebnis an einen Checkout binden. Lassen Sie die gemeinsame Nutzung unter macOS ausgeschaltet, wenn Sie Dateinamen und Zeilennummern im Backtrace benötigen.
 - **Dateien lesende Makros müssen deklariert werden.** Ein prozedurales Makro gilt als rein,
   sofern das Projekt es nicht deklariert (siehe oben). Abhängige Einheiten gelisteter Makros
   folgen jeder Datei ihres Pakets; ein ungelistetes Makro, das eine Datei liest,
@@ -439,8 +425,7 @@ Mitts befindet sich im Pre-Release-Stadium. Beachten Sie Folgendes, bevor Sie da
   dass `MITTS_CACHE_DIR` und das `target/`-Verzeichnis des Workspace auf demselben
   Dateisystem-Mount liegen. Beim Überschreiten von Dateisystemgrenzen greift das System sicher auf standardmäßiges Kopieren zurück.
 
-**Verwenden Sie Mitts noch nicht**, wenn Sie einen Team-Cache oder
-ein stabiles Release benötigen. Cargo (optional mit sccache) ist in diesen Fällen die sichere Wahl.
+Für einen Team-Cache eignet sich ein privater S3-Bucket mit Schreibzugriff nur für vertrauenswürdige Build-Rechner. Workspace-Crates bleiben lokal. Wenn Sie eine stabile Version benötigen, verwenden Sie weiterhin Cargo, bei Bedarf mit sccache.
 
 <a id="performance"></a>
 ## Leistung

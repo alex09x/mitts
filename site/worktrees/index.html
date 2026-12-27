@@ -82,8 +82,9 @@ git worktree add ../myproject-review HEAD
 cd ../myproject-review && mitts build                  # dependencies come from the store</code></pre>
 <ul>
 <li><b>Shared:</b> registry and git dependencies, including build-script runs, proc macros and linked units, whenever their keys match. Builds in several worktrees at once take per-key locks, so a dependency two of them need is compiled once.</li>
-<li><b>Not shared by default:</b> your own crates (workspace members and path dependencies). They stay in each worktree's <code>target/</code>: an unchanged rebuild restores them, an edit replaces them, a second worktree compiles them again. <code>MITTS_SHARE_WORKSPACE_CRATES=1</code> shares them too, when their key can be made path-independent (no <code>CARGO_MANIFEST_DIR</code> or <code>CARGO_MANIFEST_PATH</code> read, no build script, no proc macro declared impure).</li>
-<li><b>Cache eligibility.</b> Run <code>mitts explain</code> to see why a unit builds again, for example when an <code>env!</code> read cannot be tracked.</li>
+<li><b>Workspace crates and path dependencies.</b> Each checkout keeps its own results in <code>target/</code> by default. Set <code>MITTS_SHARE_WORKSPACE_CRATES=1</code> in both builds to share eligible results on this machine.</li>
+<li><b>Crates with <code>build.rs</code>.</b> A new checkout runs its own workspace script. If it generates the same files and compiler directives, Mitts can reuse the compiled crate when its other inputs match. A generated absolute path can prevent reuse. See <a href="../docs/#worktrees">the two-worktree example</a>.</li>
+<li><b>Test fixtures.</b> Read <code>CARGO_MANIFEST_DIR</code> at test run time when you need a file from the current checkout. As a check, change the fixture in the second worktree and run the test with the first worktree unavailable.</li>
 <li><b>Across machines.</b> Enable the <a href="../docs/#s3">S3 cache</a> to share eligible registry and Git libraries. Workspace crates remain local.</li>
 <li><b>Not a sandbox.</b> A build script or proc macro that reads files it does not declare can give a stale result, as with Cargo.</li>
 <li><b>Compare two checkouts.</b> Save <code>mitts explain --snapshot ../before.json</code> in one, then run <code>mitts explain --compare ../before.json</code> in the other.</li>

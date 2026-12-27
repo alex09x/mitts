@@ -235,7 +235,7 @@ Cargo.toml + Cargo.lock
              miss → lock the key, compile, publish atomically to the store
 ```
 
-单元的键包含其依赖项的**键**，而不是它们的输出字节，因此其依赖链中任何位置发生变动，都会改变该单元的键值。Build script 在暂存目录中运行；它们的指令（`rustc-cfg`、`rustc-link-*`、`rustc-env`、…）会进入它们所配置单元的键中，其 `rerun-if-*` 声明决定了何时可以复用缓存的运行结果。
+每个新工作副本都会运行自己的 `build.rs`。启用共享后，如果输入、生成文件和指令一致，Mitts 就能复用编译好的 crate。 [工作副本之间的共享](https://mittsbuild.com/docs/#worktrees)
 
 构建成功后，Mitts 会记录工作区快照。如果其中没有任何内容变动，下一次构建将直接跳到结果。任何不匹配都会回退到全量键控构建，因此快速路径绝不会跳过协议本应执行的工作。
 
@@ -281,14 +281,14 @@ Mitts 是一个语言无关的核心，上层覆盖语言适配器。核心对 C
 | --- | --- |
 | 工具链 | `rustc -vV` 输出 |
 | 目标架构与 profile | 目标三元组（target triple）、profile 配置、`RUSTFLAGS` 以及 Cargo 配置中的 rustflags |
-| 特性 | 该单元解析后的特性集（resolver 1 或 2，与 Cargo 一致） |
+| 特性 | 该单元解析后的特性集 |
 | 源码 | package 文件的内容哈希以及 rustc 报告读取的每个文件（`include_str!`、`include_bytes!`、模块） |
-| 依赖项 | 所有依赖单元的动作键 |
+| 依赖项 | 依赖项的结果键，以及编译器元数据或输出的哈希值 |
 | 环境变量 | 相关的 `CARGO_*` 和 `RUST_*` 设置，以及通过 `env!` / `option_env!` 读取的变量，并显式记录 `<unset>` |
 | Cargo 配置 | Cargo 会读取的 `.cargo/config(.toml)` 文件 |
 | Build script | 它们的指令、`OUT_DIR`、`rerun-if-changed` 路径和所指定的静态库的内容，以及 `rerun-if-env-changed` 变量的值 |
 
-配置的 `rustc-wrapper` 和 `rustc-workspace-wrapper` 程序会被调用以进行编译。由于任意 wrapper 都可能依赖未经追踪的输入，因此只要任一 wrapper 处于激活状态，Mitts 就会禁用动作缓存与 build-script 缓存的复用。这可能会使这些构建变慢。
+使用自定义编译器包装器时，Mitts 默认禁用缓存复用。 [包装器设置](https://mittsbuild.com/docs/#wrappers)
 
 某些 proc macro 在展开期间会从 package 中读取文件：`sqlx` 针对 `.sqlx/` 校验查询，`askama` 编译 `templates/`，`rust-embed` 和 `include_dir` 嵌入整个目录。rustc 仅在宏注册此类读取时才会知晓，因此需在根目录 `Cargo.toml` 中声明这些 crate：
 
@@ -322,14 +322,13 @@ Bazel 和 Buck2 解决的是更广泛的问题——带远程执行的封闭式�
 Mitts 处于预发布阶段。在依赖它之前请先了解以下几点：
 
 - S3 默认关闭。请仅向可信的构建机器授予写入权限。CMake 构建可能会上传二进制文件和诊断信息。
-- 要共享本地 crate，请设置 `MITTS_SHARE_WORKSPACE_CRATES=1`。
-- **跨检出的工作区 crate。** 您自己的 crate 仅在它们的键可以做到路径无关（无 `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH` 读取、无 build script、无声明的非纯 proc macro）时，才能在 worktree 间复用。否则键会包含绝对路径。在 macOS 上设置 `MITTS_SHARE_WORKSPACE_CRATES=1` 时，链接器的调试 stabs 相对于工作区写入（`-oso_prefix`），因此链接生成的二进制文件也可以共享；此时 backtrace 只显示您自己的 crate 的函数名，不显示文件和行号。
+- **工作区 crate。** 默认情况下，每个工作副本都把构建产物保存在各自的 `target/` 中。在两个副本中都设置 `MITTS_SHARE_WORKSPACE_CRATES=1`，即可在同一台机器上共享符合条件的 crate。每个副本独立运行 `build.rs`。如果指令、`OUT_DIR` 中的生成文件和其他输入一致，Mitts 可以复用编译好的 crate。编译时读取 `CARGO_MANIFEST_DIR` 或 `CARGO_MANIFEST_PATH`、嵌入绝对路径或使用声明为非纯的过程宏，都可能使结果依赖特定副本。在 macOS 上，如果需要在调用栈中查看文件名和行号，请保持关闭共享。
 - **读取文件的宏需由您自行声明。** 除非项目将其列入清单（见上文），否则 proc macro 均被视为纯宏。依赖已列出宏的 crate 会追踪其 package 内的每个文件；未列出但读取文件且未向 rustc 注册的宏可能会产生陈旧的结果，这与 Cargo 完全一致。
 - **Build script 未经沙盒化。** 读取未经 `rerun-if-*` 声明的文件或变量的 script 可能会产生陈旧的结果——这与 Cargo 完全一致。
 - **不受支持的 Cargo 特性会明确报错。** 例如 `--profile`，以及 `workspace.members` 中间目录包含通配符的 glob。Mitts 会报告它们，而不是盲目猜测。
 - **同文件系统零拷贝。** 从暂存区进行零拷贝单元提升要求 `MITTS_CACHE_DIR` 与工作区 `target/` 目录位于同一文件系统挂载点上。跨越文件系统边界时会自动安全回退到标准复制。
 
-如果您需要团队缓存或稳定版本，**请暂勿使用 Mitts**。在这些场景下，Cargo（可选用 sccache）是稳妥之选。
+团队缓存请使用私有 S3 存储桶，仅允许可信的构建机器写入。工作区 crate 保留在本机。若需要稳定版，请继续使用 Cargo，也可以搭配 sccache。
 
 <a id="performance"></a>
 ## 性能

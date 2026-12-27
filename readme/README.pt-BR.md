@@ -304,11 +304,7 @@ Cargo.toml + Cargo.lock
              miss → lock the key, compile, publish atomically to the store
 ```
 
-A chave de uma unidade inclui as **chaves** de suas dependências, não seus bytes de saída, portanto uma
-alteração em qualquer lugar abaixo de uma unidade altera sua chave. Scripts de build são executados em um diretório
-de staging; suas diretivas (`rustc-cfg`, `rustc-link-*`, `rustc-env`, …) entram
-na chave da unidade que configuram, e suas declarações `rerun-if-*` decidem
-quando uma execução em cache pode ser reutilizada.
+Cada nova cópia executa seu próprio `build.rs`. Com o compartilhamento ativado, o Mitts pode reutilizar o crate compilado se as entradas, os arquivos gerados e as diretivas coincidirem. [Compartilhamento entre cópias](https://mittsbuild.com/docs/#worktrees)
 
 Após uma compilação bem-sucedida, o Mitts registra um instantâneo do workspace. Se nada
 nele mudou, a próxima compilação salta direto para o resultado. Qualquer incompatibilidade recorre
@@ -362,17 +358,14 @@ entrada, ele não reutiliza o resultado.
 | --- | --- |
 | Toolchain | saída de `rustc -vV` |
 | Target e perfil | tripla do target, configurações de perfil, `RUSTFLAGS` e rustflags da configuração do Cargo |
-| Features | conjunto de features resolvidas da unidade (resolver 1 ou 2, assim como o Cargo faria) |
+| Features | conjunto de features resolvidas da unidade |
 | Fontes | hashes de conteúdo dos arquivos do pacote e de cada arquivo que o rustc informa ler (`include_str!`, `include_bytes!`, módulos) |
-| Dependências | as chaves de ação de todas as unidades de dependência |
+| Dependências | chaves dos resultados das dependências e hashes dos metadados ou das saídas do compilador |
 | Ambiente | Configurações relevantes de `CARGO_*` e `RUST_*`, e variáveis lidas via `env!` / `option_env!`, com `<unset>` gravado explicitamente |
 | Configuração do Cargo | os arquivos `.cargo/config(.toml)` que o Cargo leria |
 | Scripts de build | suas diretivas, `OUT_DIR`, o conteúdo dos caminhos de `rerun-if-changed` e das bibliotecas estáticas que eles indicam, e valores das variáveis de `rerun-if-env-changed` |
 
-Programas configurados como `rustc-wrapper` e `rustc-workspace-wrapper` são invocados para
-compilação. Como um wrapper arbitrário pode depender de entradas não rastreadas, o Mitts
-desativa a reutilização do cache de ações e do cache de scripts de build enquanto qualquer um dos wrappers estiver ativo.
-Isso pode tornar essas compilações mais lentas.
+Por padrão, o Mitts desativa a reutilização com wrappers personalizados do compilador. [Configuração dos wrappers](https://mittsbuild.com/docs/#wrappers)
 
 Algumas proc macros leem arquivos do seu pacote durante sua expansão: `sqlx` verifica
 consultas em relação a `.sqlx/`, `askama` compila `templates/`, `rust-embed` e
@@ -415,14 +408,7 @@ execução remota —, mas exigem seus próprios arquivos de build em vez do `Ca
 O Mitts está em pré-lançamento. Conheça estes pontos antes de confiar nele:
 
 - O S3 vem desativado por padrão. Conceda acesso de gravação apenas a máquinas de compilação confiáveis. Compilações do CMake podem enviar binários e diagnósticos.
-- Para compartilhar crates locais, defina `MITTS_SHARE_WORKSPACE_CRATES=1`.
-- **Crates de workspace entre checkouts.** Seus próprios crates são reutilizados entre
-  worktrees apenas quando sua chave puder se tornar independente de caminho (sem
-  leituras de `CARGO_MANIFEST_DIR` / `CARGO_MANIFEST_PATH`, sem script de build, sem proc macro impura declarada).
-  Caso contrário, a chave inclui o caminho absoluto. No macOS, com `MITTS_SHARE_WORKSPACE_CRATES=1`,
-  as informações de depuração (debug stabs) do linker são gravadas relativas ao workspace
-  (`-oso_prefix`), de modo que binários linkados também são compartilhados; um backtrace mostra
-  então as funções dos seus próprios crates sem arquivo nem linha.
+- **Crates do workspace.** Por padrão, cada cópia guarda seus artefatos em `target/`. Defina `MITTS_SHARE_WORKSPACE_CRATES=1` nas duas cópias para compartilhar crates compatíveis na mesma máquina. Cada cópia executa seu próprio `build.rs`. Se as diretivas, os arquivos em `OUT_DIR` e as demais entradas coincidirem, o Mitts poderá reutilizar o crate compilado. Ler `CARGO_MANIFEST_DIR` ou `CARGO_MANIFEST_PATH` na compilação, incorporar caminhos absolutos ou usar macros procedurais declaradas impuras pode vincular o resultado a uma cópia. No macOS, deixe o compartilhamento desativado para ver arquivos e linhas nos rastreamentos de pilha.
 - **Macros que leem seus arquivos cabem a você declarar.** Uma proc macro é tratada
   como pura a menos que o projeto a liste (veja acima). Os dependentes de uma macro listada
   acompanham cada arquivo em seu pacote; uma macro não listada que lê um arquivo
@@ -438,8 +424,7 @@ O Mitts está em pré-lançamento. Conheça estes pontos antes de confiar nele:
   que o `MITTS_CACHE_DIR` e o diretório `target/` do workspace residam no mesmo
   ponto de montagem de sistema de arquivos. Ultrapassar os limites do sistema de arquivos recorre de forma segura à cópia padrão.
 
-**Não use o Mitts ainda** se você precisar de cache de equipe ou
-uma versão estável. O Cargo, opcionalmente com sccache, é a escolha segura nesses casos.
+Para compartilhar o cache com a equipe, use um bucket S3 privado e permita a gravação apenas em máquinas de compilação confiáveis. Os crates do workspace permanecem locais. Se precisar de uma versão estável, continue usando Cargo, com sccache se quiser.
 
 <a id="performance"></a>
 ## Desempenho

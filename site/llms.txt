@@ -1,4 +1,5 @@
 # Mitts Build
+A new checkout runs its own workspace `build.rs`. With workspace sharing enabled, compatible generated files and directives can allow reuse of the compiled crate. On macOS, leave sharing off for source lines in backtraces of workspace code.
 
 > Mitts is a Rust build system that reads the existing Cargo.toml, Cargo.lock and .cargo/config.toml, plans the workspace itself and calls rustc directly. Eligible dependencies are shared across checkouts. Workspace crates stay in each checkout by default. MITTS_SHARE_WORKSPACE_CRATES=1 enables local sharing for eligible crates. Written in Rust, licensed MIT OR Apache-2.0.
 
@@ -7,6 +8,8 @@ Mitts implements Cargo commands including `build`, `check`, `test`, `doc` and `p
 Install on Linux (x86-64, ARM64, RISC-V 64) or macOS (Apple Silicon): `curl -fsSL https://mittsbuild.com/install.sh | sh`. On Windows (x86-64): `irm https://mittsbuild.com/install.ps1 | iex`. From source: `cargo install mitts --locked`.
 
 ## Documentation
+
+- [Why did this rebuild?](https://mittsbuild.com/docs/#cache-diagnosis) covers a changed key, an upgrade, registry edits and S3 misses.
 
 - [Commands and how the cache works](https://mittsbuild.com/docs/): every command with its options
 - [Cargo commands](https://raw.githubusercontent.com/alex09x/mitts/main/docs/cargo-commands.md): which Cargo commands Mitts has and where they differ

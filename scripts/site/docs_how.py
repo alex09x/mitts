@@ -89,25 +89,31 @@ features:  &lt;sorted feature list&gt;
 sources:   &lt;sorted (path, content hash) pairs&gt;
 deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code></pre>
 <dl class="params">
-<dt>Sources</dt><dd>For a registry dependency: the package files that came with the download. For a workspace unit, tracking is per unit. <i>Package inputs</i> are manifests, lockfiles, applicable <code>.cargo/config.toml</code> and <code>clippy.toml</code>, and root files including <code>build.rs</code>. <i>Unit inputs</i> are the <code>src/</code> tree for libraries and binaries, and only the declared <code>src_path</code> for integration tests, benchmarks and examples, so editing one integration test never invalidates its siblings or the library. <i>Extra inputs</i> (<code>include_str!</code>, <code>include_bytes!</code>, <code>#[path]</code> targets, <code>tests/support/</code>) are read from rustc's dep-info after the first compile and recorded in the manifest.</dd>
-<dt>Environment</dt><dd><code>CARGO_*</code>, <code>RUST_*</code>, <code>RUSTFLAGS</code>, <code>RUSTDOCFLAGS</code>, <code>RUSTC_WRAPPER</code>, <code>RUSTC_WORKSPACE_WRAPPER</code>, <code>TARGET</code>, <code>HOST</code> and <code>PROFILE</code> enter the flags. Variables a crate reads through <code>env!</code> or <code>option_env!</code> are discovered per unit and keyed with their values; an unset variable is recorded as <code>&lt;unset&gt;</code>.</dd>
-<dt>Dependencies</dt><dd>A unit's key contains its dependencies' <i>keys</i>, not their output bytes. A change anywhere below a unit therefore changes every key above it, and nothing else.</dd>
+<dt>Sources</dt><dd>Mitts identifies published crates by package and checksum. For local crates it starts with the target source and applicable manifests and configuration. Rustc's dep-info file records the other modules and assets it reads, including <code>include_str!</code> and <code>include_bytes!</code> inputs.</dd>
+<dt>Environment</dt><dd>Changing a variable read through <code>env!</code> or <code>option_env!</code> can trigger a rebuild, including for a registry dependency. An unset variable and an empty string are different. A registry result that needs a user variable stays local. Changing only a registry token, terminal settings or the job count does not force every dependency to compile again.</dd>
+<dt>Dependencies</dt><dd>Mitts combines each dependency's result key with a digest of the compiler metadata it used. For a unit without separate metadata, such as a proc macro, it uses digests of the outputs.</dd>
 <dt>Anything unknown</dt><dd>An input Mitts cannot account for makes the unit uncached or explicitly unsupported. It is never treated as unchanged.</dd>
 </dl>"""))
     S.append(("worktrees", "What a second checkout reuses", """
-<p><b>Dependencies</b> (registry and git crates, their build-script runs and proc macros) are keyed without any path of yours, so a second clone or worktree restores them from the store. <b>Your own crates</b> (workspace members and path dependencies) change with every edit, so by default they are kept in a store inside each checkout's <code>target/</code>, one version each: a build with nothing changed restores them, an edit replaces them, <code>mitts clean</code> removes them, and a second checkout compiles them again. <code>MITTS_SHARE_WORKSPACE_CRATES=1</code> puts them in the machine-wide store too, under the rules below.</p>
-<p>An absolute path in a key would make every clone a miss. Mitts compiles workspace crates with <code>--remap-path-prefix=&lt;workspace_root&gt;/=</code>, so diagnostics, <code>file!()</code>, panic locations and debug info use relative paths such as <code>src/main.rs</code>. A unit that qualifies receives a <b>path-independent key</b> and hits across independent checkouts, clones and agent worktrees.</p>
-<p>A unit qualifies when it:</p>
-<ul>
-<li>does not read <code>CARGO_MANIFEST_DIR</code> or <code>CARGO_MANIFEST_PATH</code> at compile time through <code>env!</code> or <code>option_env!</code>;</li>
-<li>has no custom <code>build.rs</code>;</li>
-<li>does not depend on a proc macro the project declared impure;</li>
-<li>lives inside the workspace root (not <code>../shared</code>).</li>
-</ul>
-<p>Units that do not qualify keep the local absolute path in their key and are rebuilt per checkout. That is slower, not wrong.</p>
+<p>By default, two worktrees share eligible registry and Git dependencies on the same machine. Each keeps workspace crates and path dependencies under its own <code>target/</code>. You can delete the first worktree without deleting the machine-wide store.</p>
+<p>To share your project's own crates, enable <code>MITTS_SHARE_WORKSPACE_CRATES=1</code> before building <strong>both</strong> worktrees. This uses the local shared store. Workspace crates stay off S3.</p>
+<pre class="term"><code>export MITTS_SHARE_WORKSPACE_CRATES=1
+mitts build -v
+git worktree add --detach ../review HEAD
+cd ../review
+mitts build -v</code></pre>
+<p>Start with a clean checkout and use the same compiler, target, profile, features and flags. Compare the <code>compiled</code> and <code>cached</code> counts. To return to the default in this shell, run <code>unset MITTS_SHARE_WORKSPACE_CRATES</code>.</p>
+<h4>Why did build.rs run on a cache hit?</h4>
+<p>Mitts makes two decisions. A new checkout runs its own workspace <code>build.rs</code>. Then Mitts checks whether it can reuse the compiled crate. A script that generates the same version constant in both checkouts can run twice while the library compiles once.</p>
+<table class="ref"><thead><tr><th>What changed?</th><th>What happens in the second worktree?</th></tr></thead><tbody>
+<tr><td>Only the checkout directory</td><td>Eligible crates can be restored when sharing is on. Mitts remaps workspace paths to relative paths.</td></tr>
+<tr><td>A generated file in <code>OUT_DIR</code>, a compiler directive or a tracked native library</td><td>Mitts checks for a result matching those inputs. A miss compiles the crate again.</td></tr>
+<tr><td>The crate embeds <code>env!("CARGO_MANIFEST_DIR")</code> or <code>env!("CARGO_MANIFEST_PATH")</code></td><td>The absolute path matters. Each checkout gets its own result.</td></tr>
+</tbody></table>
+<p>For a test that opens a fixture in the current checkout, read <code>std::env::var_os("CARGO_MANIFEST_DIR")</code> when the test runs. An <code>env!</code> call embeds the build location in the executable. Dependencies outside the workspace root also keep their absolute path in the key.</p>
 <p><b>Proc macros are pure by default.</b> A project lists the ones that read package files or the package path while expanding (<code>sqlx</code>, <code>askama</code>, <code>rust-embed</code>, a local derive) under <code>[workspace.metadata.mitts] impure-proc-macros</code> in the root <code>Cargo.toml</code>. Their direct dependents are then keyed on the whole package tree and on the absolute path. There is no built-in list.</p>
 <p><b>Defence in depth.</b> Before publishing, Mitts scans every generated artifact for the bytes of the workspace root path. If it finds them, the artifact is never published under the path-independent key.</p>
-<p><b>macOS linking.</b> ld64 records each linked object's absolute path in the output's debug stabs, where <code>--remap-path-prefix</code> does not reach. Mitts passes <code>-Wl,-oso_prefix,&lt;workspace root&gt;/</code> so the stabs read <code>target/debug/deps/lib....rlib</code> in every checkout, and a debugger started in the workspace still resolves them.</p>"""))
+<p><b>macOS.</b> The default local mode keeps object files for source lines and breakpoints. When sharing workspace crates, frames from your own crates can lack file and line information. See <a href="#configuration">debug settings</a>.</p>"""))
     S.append(("store-layout", "Store layout", """
 <p>One resolver picks the root of every store, in this order: <code>--cache-dir</code>, <code>$MITTS_CACHE_DIR</code>, <code>$XDG_CACHE_HOME/mitts</code>, <code>~/.cache/mitts</code>. Setting it relocates all of them together; nothing falls back to the default on its own.</p>
 <pre><code>&lt;cache root&gt;/
@@ -142,15 +148,26 @@ deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code><
     S.append(("build-scripts", "Build scripts", """
 <p>Build scripts are compiled and run by Mitts, and their results are cached too.</p>
 <dl class="params">
-<dt>Base key</dt><dd>The script's sources, package, features, target, profile, tracked environment and build-dependency keys.</dd>
-<dt>Execution entry</dt><dd>The directives it printed (<code>rustc-cfg</code>, <code>rustc-link-lib</code>, <code>rustc-env</code>, ...), its <code>OUT_DIR</code>, and the evidence it declared: content hashes of <code>rerun-if-changed</code> paths and values of <code>rerun-if-env-changed</code> variables.</dd>
-<dt>Reuse rule</dt><dd>A cached run is reused only if every declared path has the same content hash and every declared variable the same value. Otherwise the script runs again.</dd>
-<dt>Dynamic key</dt><dd>The script runs <i>first</i>, in an isolated staging directory, before the unit's lock. The compile-affecting directives are canonicalised and hashed into the unit's key (<code>&lt;base_key&gt;:bd:&lt;directives_hash&gt;</code>), so two builds that obtain different directives never share a compile.</dd>
+<dt>Script inputs</dt><dd>Mitts checks the script, build dependencies, toolchain, target, features, profile and tracked inputs. Use <code>cargo:rerun-if-changed=path</code> for files and <code>cargo:rerun-if-env-changed=NAME</code> for variables read at run time.</dd>
+<dt>Restoring a run</dt><dd>Mitts restores the directives and <code>OUT_DIR</code> together, including symbolic links. If a registry package moves, Mitts can update paths in directives. A generated file tied to the old location or a missing external library named by the script can require a new run.</dd>
+<dt>Compiling the crate</dt><dd>Compiler directives, generated files and tracked native libraries help determine whether the crate needs recompilation. For example, replacing <code>libfoo.a</code> can invalidate the crate even if the script still prints <code>cargo:rustc-link-lib=static=foo</code>. See <a href="#worktrees">the two-worktree example</a>.</dd>
 <dt>Limit</dt><dd>The staging directory is not an OS sandbox. A script that reads files or variables it did not declare can still cause a stale hit. As with Cargo, declaring inputs is the script author's job.</dd>
 </dl>"""))
     S.append(("fast-path", "The no-op fast path", """
-<p>After a successful build Mitts writes <code>target/mitts/build-&lt;profile&gt;.lock</code>: the toolchain, the package selection, the features, and stat snapshots (path, size, mtime) of <code>Cargo.lock</code>, the manifests, the source files and directories, and the outputs.</p>
-<p>On the next build, if every snapshot still matches, Mitts skips planning and keying and returns at once. Directory snapshots catch added and removed files. Any mismatch falls through to the normal keyed build, so the fast path can only skip work the full protocol would also skip. It is local to one workspace and never shared. With an explicit <code>--cache-dir</code> it is off unless <code>MITTS_FAST_LOCK=1</code>.</p>"""))
+<p>After a successful build, Mitts records the toolchain, package selection, features, tracked files, environment and outputs in <code>target/mitts/build-&lt;profile&gt;.lock</code>.</p>
+<p>When the snapshot still matches, a repeat build can skip planning. A change, including an upgrade of Mitts, causes another check of the build plan. Individual crates can still hit the cache. The snapshot stays local. With an explicit <code>--cache-dir</code>, enable this shortcut with <code>MITTS_FAST_LOCK=1</code>.</p>"""))
+    S.append(("cache-diagnosis", "Why did this rebuild?", """
+<p>First compare the same command, compiler, profile and target. Use <code>mitts build -v</code> for the actual run. To see which inputs changed between two checkouts, save the plan outside both trees.</p>
+<pre class="term"><code>mitts explain --snapshot ../before.json
+cd ../review
+mitts explain --compare ../before.json</code></pre>
+<p>A matching plan does not guarantee a hit. The script outputs, compiler-reported inputs and availability of the cached files still matter.</p>
+<dl class="params">
+<dt>First build after upgrading</dt><dd>Version 0.6.11 changed how registry and Git crates record environment inputs. The first build after upgrading from 0.6.10 recompiles dependencies and runs build scripts again. See the <a href="https://github.com/alex09x/mitts/blob/main/docs/releases/0.6.11.md">upgrade notes</a>.</dd>
+<dt>Edited a downloaded crate</dt><dd>A successful build can reuse its previous result after you edit a file under <code>~/.cargo/registry/src</code>. To check an edit, use a new target directory. For ongoing development, use a path dependency or <code>[patch]</code>.</dd>
+<dt>No S3 transfer</dt><dd>A local hit needs no download. Try a fresh local cache on the reader with <code>MITTS_LOG_KEYS=1 mitts build --locked --cache-dir ./reader-cache</code>. Look for <code>[mitts::s3] imported</code>. Check the <a href="#s3">sharing rules</a> and use the same compiler version, target and build settings on both machines.</dd>
+<dt>A test finds a different tool</dt><dd><code>mitts test</code>, <code>run</code> and <code>coverage</code> preserve the order of your PATH. Check which executable your shell finds first. Tests receive an absolute path in <code>CARGO</code>.</dd>
+</dl>"""))
     S.append(("gc", "Size limit and garbage collection", """
 <p>All targets and toolchains share one size limit. Since 0.6.1, the first build that finds the cache idle removes old 0.5 artifacts automatically. It keeps v2 artifacts, downloaded sources and private project stores. It leaves S3 untouched.</p>
 <ul>
