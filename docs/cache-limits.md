@@ -47,9 +47,13 @@ versions that build replaced: the store keeps the last version of each unit for 
 (`build`, `test`, `check`, `clippy`), so switching between them rebuilds nothing, and a build
 with nothing changed restores everything. `mitts clean` removes the store with the target.
 
-`MITTS_SHARE_WORKSPACE_CRATES=1` stores them in the shared cache, as before 0.5.8: a second
-worktree or clone of the same commit then reuses them instead of building them again, at the
-cost of one stored version per edit until the size limit prunes it.
+Set `MITTS_SHARE_WORKSPACE_CRATES=1` for both checkouts to share eligible
+workspace crates on one machine. Each new checkout runs its own `build.rs`.
+Mitts can still reuse the compiled library if the generated files, directives
+and other inputs match and the result is portable. See
+[how Mitts decides](architecture.md#reusing-a-workspace-crate-in-another-checkout).
+The shared store can keep several versions until garbage collection.
+[S3](s3-cache.md) has separate eligibility rules and bucket retention.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |

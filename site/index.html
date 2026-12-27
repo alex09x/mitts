@@ -63,7 +63,7 @@
         <p class="kicker"><span class="dot"></span>Rust first · reads your existing Cargo.toml</p>
         <h1 id="hero-title">Stop rebuilding.<br><span class="accent">Share compiled crates across worktrees.</span></h1>
         <p class="lede"><b>100 Rust projects × 12 worktrees each: 76 min with Cargo, 13 min with Mitts 0.3.17.</b> 90,961 compiler runs down to 6,905, on one machine. Measured on three platforms in <a href="the-hundred/">The Hundred</a>; how to set it up: <a href="worktrees/">sharing a build cache between git worktrees</a>.</p>
-        <p class="lede">Mitts plans a Cargo workspace itself and calls <code>rustc</code> directly. Every compile action is keyed by its full set of inputs, stored once in a machine-wide immutable store, and restored into every workspace that needs it — across projects, worktrees and branches. If an input can't be accounted for, the action is rebuilt, not guessed.</p>
+        <p class="lede">Mitts reads your Cargo workspace and calls <code>rustc</code> directly. Worktrees share compiled dependencies on the same machine. Your own crates stay in each checkout by default. <a href="docs/#worktrees">See what a second checkout can reuse.</a></p>
         <div class="actions">
           <a class="button" href="#how">How it works</a>
           <a class="button ghost" href="#start">Quick start</a>
@@ -151,12 +151,12 @@
         <article class="card">
           <span class="tag">keys</span>
           <h3>Keys chain down the graph</h3>
-          <p>A unit's key includes its dependencies' keys, not their bytes. A change anywhere below a unit changes its key.</p>
+          <p>Each crate records which dependency results it used. Mitts checks those keys and the compiler metadata before reusing the crate.</p>
         </article>
         <article class="card">
           <span class="tag">build scripts</span>
           <h3>Scripts are cached too</h3>
-          <p>Their directives enter the key of the unit they configure; their <code>rerun-if-*</code> declarations decide when a cached run is reused.</p>
+          <p>A new checkout runs its own <code>build.rs</code>. With workspace sharing enabled, matching script outputs can let Mitts reuse the compiled crate. <a href="docs/#build-scripts">How it works</a></p>
         </article>
         <article class="card">
           <span class="tag">fast path</span>
@@ -206,12 +206,12 @@
           <tbody>
             <tr><td>Toolchain</td><td><code>rustc -vV</code> output</td></tr>
             <tr><td>Target &amp; profile</td><td>target triple, profile settings, <code>RUSTFLAGS</code> and Cargo config rustflags</td></tr>
-            <tr><td>Features</td><td>the unit's resolved feature set, resolver 1 or 2 as Cargo would</td></tr>
+            <tr><td>Features</td><td>the features selected for this unit by the workspace resolver</td></tr>
             <tr><td>Sources</td><td>content hashes of package files and every file rustc reports reading</td></tr>
-            <tr><td>Dependencies</td><td>action keys of all dependency units</td></tr>
-            <tr><td>Environment</td><td><code>CARGO_*</code>, <code>RUST_*</code>, wrappers, and every variable read through <code>env!</code> / <code>option_env!</code>, with <code>&lt;unset&gt;</code> recorded</td></tr>
+            <tr><td>Dependencies</td><td>result keys and digests of compiler metadata or outputs</td></tr>
+            <tr><td>Environment</td><td>compiler settings and the values read by <code>env!</code> and <code>option_env!</code>, including whether each variable was set</td></tr>
             <tr><td>Cargo configuration</td><td>the <code>.cargo/config(.toml)</code> files Cargo would read</td></tr>
-            <tr><td>Build scripts</td><td>directives, <code>OUT_DIR</code>, <code>rerun-if-changed</code> contents and <code>rerun-if-env-changed</code> values</td></tr>
+            <tr><td>Build scripts</td><td>directives, generated files in <code>OUT_DIR</code>, native libraries and declared file and environment inputs</td></tr>
           </tbody>
         </table>
       </div>
@@ -255,7 +255,7 @@
       <div class="split">
         <ul class="checklist">
           <li class="yes">Library, binary, test and proc-macro units with matching keys</li>
-          <li class="yes"><span>Build scripts, re-run only when a declared <code>rerun-if</code> input changes</span></li>
+          <li class="yes">Build-script results when tracked inputs match and required outputs are available</li>
           <li class="yes">Concurrent builds compile each shared unit once</li>
           <li class="yes">Eligible workspace crates across checkouts with <code>MITTS_SHARE_WORKSPACE_CRATES=1</code></li>
           <li class="no">Untrackable <code>env!</code> reads</li>
