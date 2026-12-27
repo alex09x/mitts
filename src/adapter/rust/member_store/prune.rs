@@ -153,7 +153,7 @@ impl MemberStore {
     /// version (`libcore-<hash>.rlib`), so each edit would leave one more beside the new one:
     /// unlike Cargo, whose names do not change with the sources. A file is removed once no
     /// remaining entry names it.
-    fn remove_replaced_outputs(&self, pruned: &Pruned) -> u64 {
+    pub(super) fn remove_replaced_outputs(&self, pruned: &Pruned) -> u64 {
         let Some(profile_dir) = self.root.parent() else {
             return 0;
         };
@@ -173,6 +173,11 @@ impl MemberStore {
             let mut parts = rel.components();
             parts.all(|part| matches!(part, Component::Normal(_)))
         };
+        // What a link in the target directory leads to is not the project's.
+        let remove = |path: &Path| {
+            let dir = path.parent();
+            dir.is_some_and(|dir| files::is_within(target_dir, dir)) && remove_file(path)
+        };
         let mut freed = 0;
         for rel in pruned.replaced.iter().filter(is_below) {
             let path = place(rel);
@@ -183,10 +188,10 @@ impl MemberStore {
                 .iter()
                 .filter(|_| rel.components().count() == 1)
             {
-                remove_file(&dir.join(rel));
+                remove(&dir.join(rel));
             }
             let size = fs::metadata(&path).map_or(0, |m| m.len());
-            if remove_file(&path) {
+            if remove(&path) {
                 freed += size;
             }
         }

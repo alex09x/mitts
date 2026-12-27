@@ -202,6 +202,57 @@ mod tests {
         assert!(!super::is_inside(Path::new("/home/u/.cache/mitts/cas")));
     }
 
+    /// A bare name is that of a file in `deps`, another one a path in the target directory.
+    #[test]
+    fn a_replaced_output_is_removed_from_the_target_itself_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("target");
+        let store = MemberStore::open(&target, "debug").unwrap();
+        let names = [
+            "libleaf-0123456789abcdef.rlib",
+            "debug/deps/leaf-0123456789abcdef",
+            "debug/examples/one/two",
+        ];
+        let of = |names: &[&str]| super::prune::Pruned {
+            freed: 0,
+            replaced: names.iter().map(PathBuf::from).collect(),
+            kept: HashSet::new(),
+            keys: HashSet::new(),
+        };
+        let place = || {
+            let bare = target.join("debug/deps").join(names[0]);
+            let files = [bare, target.join(names[1]), target.join(names[2])];
+            for file in &files {
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, "text").unwrap();
+            }
+            files
+        };
+        let files = place();
+        assert_eq!(store.remove_replaced_outputs(&of(&names)), 12);
+        assert!(files.iter().all(|file| !file.exists()));
+
+        let keep = temp.path().join("keep");
+        fs::write(&keep, "text").unwrap();
+        let above = ["../keep", "debug/../../keep", keep.to_str().unwrap()];
+        assert_eq!(store.remove_replaced_outputs(&of(&above)), 0);
+        assert!(keep.exists());
+
+        #[cfg(unix)]
+        for linked in ["debug/deps", "debug/examples", "debug"] {
+            let files = place();
+            let (dir, elsewhere) = (target.join(linked), temp.path().join("elsewhere"));
+            fs::rename(&dir, &elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+            store.remove_replaced_outputs(&of(&names));
+            for file in files {
+                assert_eq!(file.exists(), file.starts_with(&dir), "{linked}: {file:?}");
+            }
+            fs::remove_file(&dir).unwrap();
+            fs::rename(&elsewhere, &dir).unwrap();
+        }
+    }
+
     #[test]
     fn a_build_keeps_the_versions_it_used_and_drops_the_ones_they_replaced() {
         // The whole store, then only what the build replaced and stored.

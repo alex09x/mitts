@@ -79,12 +79,23 @@ fn entries(dir: &Path, is_ours: impl Fn(&DirEntry) -> bool) -> Vec<PathBuf> {
     entries.filter(is_ours).map(|entry| entry.path()).collect()
 }
 
+/// Whether `dir` is `root` or in it, and no link leads there from `root`.
+pub(super) fn is_within(root: &Path, dir: &Path) -> bool {
+    let mut parts = dir
+        .strip_prefix(root)
+        .into_iter()
+        .flat_map(Path::components);
+    let mut between = dir.ancestors().take_while(|above| *above != root);
+    dir.starts_with(root)
+        && parts.all(|part| matches!(part, Component::Normal(_)))
+        && between.all(is_directory)
+}
+
 /// Removes `file` if it is in `dir` or in the directories there by the first letters of its name.
 pub(super) fn remove(dir: &Path, file: &Path) -> bool {
-    let mut between = file.ancestors().skip(1).take_while(|above| *above != dir);
     let is_removed = is_in_place(dir, file)
         && is_own(dir)
-        && between.all(is_directory)
+        && file.parent().is_some_and(|above| is_within(dir, above))
         && is_file(file)
         && crate::core::unlink::removed(file);
     if is_removed {
