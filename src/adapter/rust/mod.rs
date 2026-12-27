@@ -61,6 +61,7 @@ pub mod features_helpers;
 pub mod fetch_targets;
 pub mod fetch_workers;
 pub mod fetcher;
+pub(crate) mod git_checkout;
 pub mod git_index;
 pub mod git_progress;
 pub mod git_source;

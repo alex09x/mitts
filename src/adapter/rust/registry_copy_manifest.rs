@@ -31,13 +31,14 @@ pub(crate) fn with_published_dependencies(
     dir: &Path,
     toml: CargoToml,
     fetcher: Option<&CrateFetcher>,
+    fetch: &FetchOptions,
 ) -> CargoToml {
     if !crate::core::cargo_registry_copy::is_edited(dir) {
         return toml;
     }
     let published = fetcher
         .ok_or_else(|| anyhow::anyhow!("no source store"))
-        .and_then(|f| f.fetch_package(pkg, &FetchOptions::default()))
+        .and_then(|f| f.fetch_package(pkg, fetch))
         .and_then(|found| {
             // The store's copy only: the edited one is never what the store holds.
             let published_dir = found

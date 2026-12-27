@@ -533,17 +533,17 @@ Decisões de arquitetura: [docs/decisions](https://github.com/alex09x/mitts/blob
 
 ## Como citar
 
-Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) sempre aponta para a versão mais recente; o DOI da versão 0.6.11 é [10.5281/zenodo.25627670](https://doi.org/10.5281/zenodo.25627670). A opção «Cite this repository» do GitHub lê o [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
+Para citar o Mitts, use a versão arquivada. O DOI de conceito [10.5281/zenodo.24030067](https://doi.org/10.5281/zenodo.24030067) sempre aponta para a versão mais recente; o DOI da versão 0.6.12 é [10.5281/zenodo.25682947](https://doi.org/10.5281/zenodo.25682947). A opção «Cite this repository» do GitHub lê o [CITATION.cff](https://github.com/alex09x/mitts/blob/main/CITATION.cff).
 
 ```bibtex
-@software{panasenko_2026_25627670,
+@software{panasenko_2026_25682947,
   author    = {Panasenko, Alexander},
   title     = {Mitts Build — Rust-first build system with a machine-wide, content-addressed artifact cache},
   year      = {2026},
   publisher = {Zenodo},
-  version   = {0.6.11},
-  doi       = {10.5281/zenodo.25627670},
-  url       = {https://doi.org/10.5281/zenodo.25627670}
+  version   = {0.6.12},
+  doi       = {10.5281/zenodo.25682947},
+  url       = {https://doi.org/10.5281/zenodo.25682947}
 }
 ```
 

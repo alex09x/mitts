@@ -28,11 +28,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use super::git_checkout::{self, Checkout};
 use super::git_progress::{self, GitStep};
 use super::manifest_models::TomlDetailedDep;
 use crate::core::cache_root::{self, GIT_DIR};
 use crate::core::lock::FileLock;
-use crate::core::source_store::MITTS_OK_MARKER;
+use crate::core::owned_dir::numbered;
 
 /// What the manifest asked for; the lockfile pins the commit regardless.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,7 +315,7 @@ impl GitSourceStore {
     }
 
     pub fn has_checkout(&self, src: &GitSource) -> bool {
-        self.checkout_dir(src).join(MITTS_OK_MARKER).is_file()
+        git_checkout::is_finished(&self.checkout_dir(src))
     }
 
     /// Resolves an abbreviated or symbolic `rev` by fetching every ref into the mirror and
@@ -359,7 +360,7 @@ impl GitSourceStore {
     /// Returns the checkout of the locked commit, cloning or fetching it first unless `offline`.
     pub fn ensure_checkout(&self, src: &GitSource, offline: bool) -> Result<PathBuf> {
         let dest = self.checkout_dir(src);
-        if dest.join(MITTS_OK_MARKER).is_file() {
+        if git_checkout::is_finished(&dest) {
             return Ok(dest);
         }
         let locks = self.root.join(".locks");
@@ -367,10 +368,52 @@ impl GitSourceStore {
         let lock_path = locks.join(format!("{}.lock", src.repo_dir_name()));
         let _lock = FileLock::acquire_exclusive_timeout(&lock_path, Duration::from_secs(1800))
             .with_context(|| format!("waiting for another Mitts fetching {}", src.url))?;
-        if dest.join(MITTS_OK_MARKER).is_file() {
+        if git_checkout::is_finished(&dest) {
             return Ok(dest);
         }
 
+        let parent = dest.parent().expect("checkout dir has a parent");
+        fs::create_dir_all(parent)?;
+        let own = format!("{}-{}", src.short_rev(), std::process::id());
+        let staging = parent.join(format!(".staging-{own}"));
+        if staging.exists() {
+            fs::remove_dir_all(&staging)?;
+        }
+        let template = parent.join(format!(".template-{own}"));
+        let checkout = Checkout::new(template, offline)?;
+        let written = self.write_new(src, &checkout, &staging, offline);
+        let written = written.and_then(|()| Ok(git_checkout::finish(&staging)?));
+        if written.is_err() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        written?;
+        // One of an older version stays until the new one is complete.
+        let free = |n: &usize| !parent.join(numbered(&format!(".old-{own}"), *n)).exists();
+        let old = numbered(&format!(".old-{own}"), (0..).find(free).unwrap_or(0));
+        let old = parent.join(old);
+        let had_old = fs::rename(&dest, &old).is_ok();
+        let published = fs::rename(&staging, &dest);
+        if published.is_err() {
+            let _ = fs::remove_dir_all(&staging);
+            if had_old {
+                let _ = fs::rename(&old, &dest);
+            }
+        }
+        published.with_context(|| format!("publishing checkout {dest:?}"))?;
+        if had_old {
+            let _ = fs::remove_dir_all(&old);
+        }
+        Ok(dest)
+    }
+
+    /// Writes the locked commit into the directory `to`.
+    fn write_new(
+        &self,
+        src: &GitSource,
+        checkout: &Checkout,
+        to: &Path,
+        offline: bool,
+    ) -> Result<()> {
         let db = self.db_dir(src);
         if !db_has_commit(&db, &src.precise) {
             if offline {
@@ -382,51 +425,9 @@ impl GitSourceStore {
             }
             fetch_into_db(src, &db)?;
         }
-
-        let parent = dest.parent().expect("checkout dir has a parent");
-        fs::create_dir_all(parent)?;
-        let staging = parent.join(format!(
-            ".staging-{}-{}",
-            src.short_rev(),
-            std::process::id()
-        ));
-        if staging.exists() {
-            fs::remove_dir_all(&staging)?;
-        }
-        run_git(
-            None,
-            &[
-                "clone",
-                "--quiet",
-                "--no-checkout",
-                &db.to_string_lossy(),
-                &staging.to_string_lossy(),
-            ],
-        )?;
-        run_git(
-            Some(&staging),
-            &["checkout", "--quiet", "--detach", &src.precise],
-        )?;
-        if staging.join(".gitmodules").is_file() {
-            let _step = git_progress::begin(GitStep::Submodules(src.url.clone()));
-            run_git(
-                Some(&staging),
-                &["submodule", "update", "--init", "--recursive", "--quiet"],
-            )
-            .with_context(|| format!("submodules of {}", src.url))?;
-        }
-        fs::write(staging.join(MITTS_OK_MARKER), "")?;
-        match fs::rename(&staging, &dest) {
-            Ok(()) => {}
-            Err(_) if dest.join(MITTS_OK_MARKER).is_file() => {
-                let _ = fs::remove_dir_all(&staging);
-            }
-            Err(e) => {
-                let _ = fs::remove_dir_all(&staging);
-                return Err(anyhow!(e)).with_context(|| format!("publishing checkout {:?}", dest));
-            }
-        }
-        Ok(dest)
+        let (from, into) = (db.to_string_lossy(), to.to_string_lossy());
+        checkout.run(None, &["clone", "--quiet", "--no-checkout", &from, &into])?;
+        checkout.write_files(to, &src.precise, &src.url)
     }
 }
 
@@ -503,11 +504,23 @@ fn git_command(cwd: Option<&Path>) -> Command {
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE");
+    git_checkout::without_hooks(&mut cmd);
     cmd
 }
 
 fn run_git(cwd: Option<&Path>, args: &[&str]) -> Result<String> {
-    let out = git_command(cwd)
+    run_git_as(cwd, args, |_| {})
+}
+
+/// `prepare` gets the command without `args`.
+pub(super) fn run_git_as(
+    cwd: Option<&Path>,
+    args: &[&str],
+    prepare: impl FnOnce(&mut Command),
+) -> Result<String> {
+    let mut git = git_command(cwd);
+    prepare(&mut git);
+    let out = git
         .args(args)
         .output()
         .with_context(|| format!("running git {}", args.join(" ")))?;

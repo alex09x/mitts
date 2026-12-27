@@ -282,6 +282,7 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         &path_dependencies,
         project_dir,
         opt.cache_dir.as_deref(),
+        opt.offline || opt.frozen,
         lockfile.version,
     )?;
     let t_resolve = std::time::Instant::now();

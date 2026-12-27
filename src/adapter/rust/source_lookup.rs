@@ -46,7 +46,7 @@ fn find_in_git_checkouts(
                 continue;
             }
             let commit_path = commit.path();
-            if !commit_path.is_dir() {
+            if !commit_path.is_dir() || super::git_checkout::may_be_filtered(&commit_path) {
                 continue;
             }
             if let Some(found) = find_package_in_checkout(&commit_path, name, version) {
@@ -184,6 +184,7 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
     >,
     project_dir: &Path,
     cache_dir: Option<&Path>,
+    offline: bool,
     lockfile_version: u32,
 ) -> Result<Vec<ResolvedPackageManifest<'a>>> {
     use super::fetcher::{CrateFetcher, FetchOptions};
@@ -191,6 +192,10 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
     use super::manifest::CargoToml;
     use crate::core::source_store::SourceStore;
 
+    let fetch = FetchOptions {
+        offline,
+        ..Default::default()
+    };
     let store = cache_dir
         .and_then(|cd| SourceStore::new(cd.join("sources")).ok())
         .or_else(|| SourceStore::default_store().ok());
@@ -241,12 +246,7 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
                     pkg.version
                 );
             }
-            CrateFetcher::locate_non_crates_io_with(
-                &config,
-                pkg,
-                store.as_ref(),
-                &FetchOptions::default(),
-            )?;
+            CrateFetcher::locate_non_crates_io_with(&config, pkg, store.as_ref(), &fetch)?;
         }
     }
 
@@ -278,7 +278,7 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
                     packages: missing,
                     unused_patches: Vec::new(),
                 },
-                &FetchOptions::default(),
+                &fetch,
             )?;
         }
     }
@@ -304,7 +304,7 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
                 &config,
                 pkg,
                 store.as_ref(),
-                &FetchOptions::default(),
+                &fetch,
             )?
                 {
                     dir
@@ -323,7 +323,7 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
                             pkg.version
                         )
                     })?;
-                    f.fetch_package(pkg, &FetchOptions::default())?
+                    f.fetch_package(pkg, &fetch)?
                         .ok_or_else(|| {
                             anyhow::anyhow!(
                                 "Failed to resolve source directory for {}-{}",
@@ -348,6 +348,7 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
                     &resolved_dir,
                     toml,
                     fetcher.as_ref(),
+                    &fetch,
                 );
                 Ok(Some((*pkg, false, resolved_dir, toml)))
             }
