@@ -33,6 +33,7 @@ use super::git_progress::{self, GitStep};
 use super::manifest_models::TomlDetailedDep;
 use crate::core::cache_root::{self, GIT_DIR};
 use crate::core::lock::FileLock;
+use crate::core::owned_dir::numbered;
 
 /// What the manifest asked for; the lockfile pins the commit regardless.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -387,7 +388,9 @@ impl GitSourceStore {
         }
         written?;
         // One of an older version stays until the new one is complete.
-        let old = parent.join(format!(".old-{own}"));
+        let free = |n: &usize| !parent.join(numbered(&format!(".old-{own}"), *n)).exists();
+        let old = numbered(&format!(".old-{own}"), (0..).find(free).unwrap_or(0));
+        let old = parent.join(old);
         let had_old = fs::rename(&dest, &old).is_ok();
         let published = fs::rename(&staging, &dest);
         if published.is_err() {
@@ -397,7 +400,9 @@ impl GitSourceStore {
             }
         }
         published.with_context(|| format!("publishing checkout {dest:?}"))?;
-        let _ = fs::remove_dir_all(&old);
+        if had_old {
+            let _ = fs::remove_dir_all(&old);
+        }
         Ok(dest)
     }
 

@@ -186,4 +186,40 @@ mod tests {
             assert_eq!(without_login(url), (url.to_string(), None));
         }
     }
+
+    /// Another process with the same number was stopped and has left it.
+    #[test]
+    fn a_directory_that_is_there_already_is_not_removed() {
+        use crate::adapter::rust::git_source::{GitReference, GitSource, GitSourceStore};
+        let temp = tempfile::tempdir().unwrap();
+        let repository = temp.path().join("repository");
+        fs::create_dir(&repository).unwrap();
+        fs::write(repository.join("file"), "text").unwrap();
+        let git = |args: &[&str]| {
+            let author = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+            run_git_as(Some(&repository), &[&author[..], args].concat(), |_| {}).unwrap()
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        let source = GitSource {
+            url: repository.display().to_string(),
+            reference: GitReference::Default,
+            precise: git(&["rev-parse", "HEAD"]).trim().to_string(),
+        };
+        let store = GitSourceStore::new(temp.path().join("git"));
+        let dest = store.checkout_dir(&source);
+        let name = format!(".old-{}-{}", source.short_rev(), std::process::id());
+        let keep = dest.with_file_name(name).join("keep");
+        fs::create_dir_all(keep.parent().unwrap()).unwrap();
+        fs::write(&keep, "").unwrap();
+        for _ in 0..2 {
+            store.ensure_checkout(&source, false).unwrap();
+            assert!(is_finished(&dest) && dest.join("file").is_file() && keep.is_file());
+            let entries = fs::read_dir(dest.parent().unwrap()).unwrap().count();
+            assert_eq!(entries, 2);
+            // As an older version has left it.
+            fs::write(dest.join(MITTS_OK_MARKER), "").unwrap();
+        }
+    }
 }
