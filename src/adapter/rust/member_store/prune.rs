@@ -15,12 +15,13 @@
 //! directory or three per object, is read once a day, for what an interrupted build left: read
 //! after every build, it cost up to half a second on macOS.
 
-use super::records::{self, Records};
-use super::{read_entries, remove_file, shape, unused_for, MemberStore};
+use super::records::Records;
+use super::{files, read_entries, remove_file, shape, unused_for, MemberStore};
 use crate::adapter::rust::dag_unit_publish::artifact_disambiguator;
 use crate::core::action_cache::{ActionCache, ActionCacheEntry};
 use crate::core::cas::ContentAddressedStore;
 use crate::core::lock::FileLock;
+use crate::core::owned_dir::is_directory;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -79,6 +80,11 @@ impl MemberStore {
     /// not rebuild them each time. Skipped while another build uses the store (its next
     /// build prunes). The bytes freed.
     pub fn prune_after_build(mut self, mode: &str) -> u64 {
+        // The entries say what is in use. Behind a link are those of somebody else.
+        let dirs = [&self.root, self.cas.root(), self.ac.root()];
+        if !dirs.into_iter().all(is_directory) {
+            return 0;
+        }
         let used = self.ac.used_keys();
         let stored = self.cas.stored();
         let mode: String = mode.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
@@ -95,10 +101,10 @@ impl MemberStore {
         }
         drop(self.lease.take());
         let Ok(Some(_alone)) = FileLock::try_acquire_exclusive(&self.root.join(".lock")) else {
-            let _ = fs::write(&pending, "");
+            files::write(&pending, "");
             return 0;
         };
-        let _ = fs::write(&list, lines);
+        files::write(&list, &lines);
         let mut keep = used.clone();
         for path in fs::read_dir(&self.root)
             .into_iter()
@@ -117,7 +123,7 @@ impl MemberStore {
         }
         // Nobody else uses the store, so nobody waits for a unit in it.
         for lock in self.ac.take_locks() {
-            records::remove(self.ac.locks_dir(), &lock);
+            files::remove(self.ac.locks_dir(), &lock);
         }
         let swept = self.root.join(SWEPT);
         // Another build's objects are unknown here, so a pending removal reads everything too.
@@ -132,7 +138,7 @@ impl MemberStore {
         let records = Records::load(&self.root, &self.cas, &self.ac);
         if sweep {
             remove_strays(&self.cas, &self.ac, &records.files());
-            let _ = fs::write(&swept, "");
+            files::write(&swept, "");
             let _ = fs::remove_file(&pending);
         }
         records.keep(&pruned.keys);
@@ -242,12 +248,7 @@ pub(super) fn prune(
             .into_iter()
             .map(|hash| cas.object_path(hash))
             .collect(),
-        None => crate::core::cache_layout::entries(&objects)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .collect(),
+        None => files::named_by_key(&objects, &[""]),
     };
     let (mut freed, mut any) = (0, stored.is_none());
     for path in candidates {
@@ -256,8 +257,7 @@ pub(super) fn prune(
             continue;
         }
         let size = fs::metadata(&path).map_or(0, |m| m.len());
-        if remove_file(&path) {
-            crate::core::cache_layout::trim(&objects, &path);
+        if files::remove(&objects, &path) {
             freed += size;
             any = true;
         }
@@ -290,35 +290,19 @@ fn remove_orphaned_names(
     kept: &HashSet<&str>,
     versions: &HashSet<String>,
 ) {
-    let dirs = ["artifacts", "artifacts-meta"].map(|d| cas.root().join(d));
-    for dir in dirs.iter().filter(|dir| records::is_own(dir)) {
-        for path in fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-        {
+    for dir in ["artifacts", "artifacts-meta"].map(|d| cas.root().join(d)) {
+        for path in files::libraries(&dir) {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name.starts_with('.') {
-                continue;
-            }
             let sidecar = dir.join(format!(".{name}.cas_hash"));
-            let version = name
-                .split('.')
-                .next()
-                .and_then(|stem| stem.rsplit_once('-'));
-            let is_old = version.is_some_and(|(_, version)| {
-                let is_version =
-                    version.len() == 16 && version.bytes().all(|b| b.is_ascii_hexdigit());
-                is_version && !versions.contains(version)
-            });
-            let orphaned = is_old
+            let stem = name.split('.').next().unwrap_or("");
+            let version = stem.rsplit_once('-').map_or("", |(_, version)| version);
+            let orphaned = !versions.contains(version)
                 || match fs::read_to_string(&sidecar) {
                     Ok(hash) => !kept.contains(hash.trim()),
                     // Without a sidecar the name is a link to its object: alone, it is orphaned.
                     Err(_) => crate::core::file_id::of(&path).is_some_and(|id| id.nlink <= 1),
                 };
-            if orphaned && remove_file(&path) {
+            if orphaned && files::remove(&dir, &path) {
                 let _ = remove_file(&sidecar);
             }
         }
@@ -330,21 +314,14 @@ fn remove_orphaned_names(
 fn remove_strays(cas: &ContentAddressedStore, ac: &ActionCache, known: &HashSet<PathBuf>) {
     let now = SystemTime::now();
     let dirs = [
-        (cas.root().join("metadata"), &["toml"][..]),
+        (cas.root().join("metadata"), &[".toml"][..]),
         (ac.root().join("ws_leak"), &[""]),
-        (ac.locks_dir().to_path_buf(), &["lock", "manifest.lock"]),
+        (ac.locks_dir().to_path_buf(), &[".lock", ".manifest.lock"]),
     ];
     for (dir, ends) in dirs {
-        let entries = records::is_own(&dir).then(|| crate::core::cache_layout::entries(&dir));
-        let files = entries.into_iter().flatten().flatten().flatten();
-        for file in files.map(|e| e.path()).collect::<Vec<_>>() {
-            // A file of somebody else has another name.
-            let name = file.file_name().and_then(|name| name.to_str());
-            let (key, end) =
-                name.map_or(("", ""), |name| name.split_once('.').unwrap_or((name, "")));
-            let is_ours = crate::core::cache_layout::levels(key).is_some() && ends.contains(&end);
-            if is_ours && !known.contains(&file) && unused_for(&file, now) {
-                records::remove(&dir, &file);
+        for file in files::named_by_key(&dir, ends) {
+            if !known.contains(&file) && unused_for(&file, now) {
+                files::remove(&dir, &file);
             }
         }
     }
@@ -353,22 +330,13 @@ fn remove_strays(cas: &ContentAddressedStore, ac: &ActionCache, known: &HashSet<
 /// Manifests and build-script results are small; those unused for a week go.
 fn remove_unused_records(cas: &ContentAddressedStore, ac: &ActionCache) {
     let now = SystemTime::now();
-    for path in crate::core::cache_layout::entries(ac.manifest_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-    {
-        if unused_for(&path, now) && fs::remove_file(&path).is_ok() {
-            crate::core::cache_layout::trim(&ac.manifest_dir(), &path);
+    let manifests = ac.manifest_dir();
+    for path in files::named_by_key(&manifests, &[".json"]) {
+        if unused_for(&path, now) {
+            files::remove(&manifests, &path);
         }
     }
-    for base in fs::read_dir(cas.root().join("build_scripts"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-    {
+    for base in files::scripts(&cas.root().join("build_scripts")) {
         let runs: Vec<PathBuf> = fs::read_dir(&base)
             .into_iter()
             .flatten()

@@ -32,6 +32,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+mod files;
 mod prune;
 mod records;
 pub(crate) use prune::finish as finish_pruning;

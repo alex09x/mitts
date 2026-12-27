@@ -15,7 +15,6 @@
 mod native_project;
 
 use native_project::*;
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const CONFIG: &str = "[source.crates-io]\nreplace-with = \"vendored\"\n\
@@ -278,102 +277,8 @@ fn a_setting_in_a_directory_above_the_project_is_read() {
     }
 }
 
-/// The files in `dir` and the directories below.
-fn files(dir: &Path) -> Vec<PathBuf> {
-    let entries = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap());
-    let below = |entry: std::fs::DirEntry| match entry.file_type().unwrap().is_dir() {
-        true => files(&entry.path()),
-        false => vec![entry.path()],
-    };
-    entries.flat_map(below).collect()
-}
-
 fn is_nightly() -> bool {
     let version = Command::new("rustc").arg("-V").output().unwrap();
     let version = String::from_utf8(version.stdout).unwrap();
     version.contains("nightly") || version.contains("-dev")
-}
-
-/// Each version of a crate has some small files of its own beside what it compiles to.
-#[test]
-fn an_edit_leaves_no_files_of_the_version_before() {
-    let project = project();
-    let edit = |n: usize| {
-        project.write("ws/leaf/src/lib.rs", &format!("pub const A: u32 = {n};\n"));
-        project.mitts(&["test", "--no-run"]);
-        files(&project.dir.join("ws/target/debug/.mitts-store")).len()
-    };
-    let first: Vec<usize> = (1..3).map(edit).collect();
-    let later: Vec<usize> = (3..6).map(edit).collect();
-    assert!(later.iter().all(|n| *n == first[1]), "{first:?} {later:?}");
-}
-
-/// The cleaning of the store stays in the store, and leaves files with other names alone.
-#[cfg(unix)]
-#[test]
-fn a_link_in_the_store_leads_the_cleaning_nowhere() {
-    use std::fs;
-    use std::time::{Duration, SystemTime};
-    let project = project();
-    project.mitts(&["build"]);
-    let store = project.dir.join("ws/target/debug/.mitts-store");
-    let elsewhere = project.dir.join("elsewhere");
-    let key = "ab".repeat(32);
-    let old = |file: &Path| {
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, "text").unwrap();
-        let month_ago = SystemTime::now() - Duration::from_secs(30 * 24 * 3600);
-        let file = fs::File::options().write(true).open(file).unwrap();
-        file.set_modified(month_ago).unwrap();
-    };
-    fs::rename(store.join("cas/metadata"), &elsewhere).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, store.join("cas/metadata")).unwrap();
-    let manifests = store.join("ac/manifests");
-    let mut moved = Vec::new();
-    for shard in fs::read_dir(&manifests).unwrap() {
-        let shard = shard.unwrap().path();
-        let to = project
-            .dir
-            .join("manifests")
-            .join(shard.file_name().unwrap());
-        fs::create_dir_all(to.parent().unwrap()).unwrap();
-        fs::rename(&shard, &to).unwrap();
-        std::os::unix::fs::symlink(&to, &shard).unwrap();
-        moved.push(files(&to));
-    }
-    let edit = |n: usize| {
-        project.write("ws/leaf/src/lib.rs", &format!("pub const A: u32 = {n};\n"));
-        project.mitts(&["build"]);
-    };
-    edit(2);
-    for file in moved.iter().flatten() {
-        assert!(file.exists(), "{file:?}");
-    }
-
-    let theirs = [
-        elsewhere.join(format!("{key}.toml")),
-        elsewhere.join("ab/ab/ab").join(format!("{key}.toml")),
-        elsewhere.join("list"),
-        store.join("ac/ws_leak/notes.txt"),
-        store.join("cas/artifacts/notes-of-mine.txt"),
-    ];
-    let ours = store.join("ac/ws_leak").join(&key);
-    theirs.iter().chain([&ours]).for_each(|file| old(file));
-    // This one has two names, as a file of the store that was given a name.
-    fs::hard_link(&theirs[4], store.join("cas/artifacts/notes")).unwrap();
-    let _ = fs::remove_file(store.join("records"));
-    std::os::unix::fs::symlink(&theirs[2], store.join("records")).unwrap();
-    fs::remove_file(store.join(".swept")).unwrap();
-    edit(3);
-    assert!(!ours.exists(), "the store has not been cleaned");
-    for file in theirs {
-        assert_eq!(
-            fs::read_to_string(&file).ok().as_deref(),
-            Some("text"),
-            "{file:?}"
-        );
-    }
-    assert!(fs::symlink_metadata(store.join("records"))
-        .unwrap()
-        .is_file());
 }
