@@ -27,7 +27,7 @@ KEY_SVG = """<svg class="diagram" viewBox="0 0 860 300" role="img" aria-label="I
 <rect x="20" y="140" width="360" height="34" rx="4"/><text x="34" y="162">features (sorted)</text>
 <rect x="20" y="182" width="360" height="34" rx="4"/><text x="34" y="204">sources: (path, content hash)</text>
 <rect x="20" y="224" width="360" height="34" rx="4"/><text x="34" y="246">dependency action keys</text>
-<rect x="20" y="266" width="360" height="28" rx="4"/><text x="34" y="285">tracked env: CARGO_*, RUSTFLAGS, env!()</text></g>
+<rect x="20" y="266" width="360" height="28" rx="4"/><text x="34" y="285">effective flags and tracked env!() reads</text></g>
 <path class="d-arrow" d="M380 154 H430"/>
 <rect class="d-store" x="430" y="104" width="170" height="100" rx="8"/><text class="d-t" x="515" y="148" text-anchor="middle">SHA-256</text><text class="d-s" x="515" y="172" text-anchor="middle">canonical text</text>
 <path class="d-arrow" d="M600 154 H680"/>
@@ -90,7 +90,8 @@ sources:   &lt;sorted (path, content hash) pairs&gt;
 deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code></pre>
 <dl class="params">
 <dt>Sources</dt><dd>Mitts identifies published crates by package and checksum. For local crates it starts with the target source and applicable manifests and configuration. Rustc's dep-info file records the other modules and assets it reads, including <code>include_str!</code> and <code>include_bytes!</code> inputs.</dd>
-<dt>Environment</dt><dd>Changing a variable read through <code>env!</code> or <code>option_env!</code> can trigger a rebuild, including for a registry dependency. An unset variable and an empty string are different. A registry result that needs a user variable stays local. Changing only a registry token, terminal settings or the job count does not force every dependency to compile again.</dd>
+<dt>Environment</dt><dd>Mitts keys each crate on the compiler settings that apply to it. For example, changing a release profile setting leaves a dev build alone. Mitts also tracks <code>RUSTC_BOOTSTRAP</code> and <code>RUST_TARGET_PATH</code> directly. Clippy settings such as <code>clippy.toml</code>, <code>CLIPPY_ARGS</code> and <code>CLIPPY_DISABLE_DOCS_LINKS</code> count for Clippy runs only.</dd>
+<dt>Variables read by a crate</dt><dd>Rustc reports reads through <code>env!</code> and <code>option_env!</code>, even for a computed name such as <code>env!(concat!("APP_", "MODE"))</code>. Changing that value can trigger a rebuild. An unset variable differs from an empty string. A registry result that depends on a user variable stays local. For procedural macros that read the environment at run time, see <a href="#configuration">impure proc macros</a>.</dd>
 <dt>Dependencies</dt><dd>Mitts combines each dependency's result key with a digest of the compiler metadata it used. For a unit without separate metadata, such as a proc macro, it uses digests of the outputs.</dd>
 <dt>Anything unknown</dt><dd>An input Mitts cannot account for makes the unit uncached or explicitly unsupported. It is never treated as unchanged.</dd>
 </dl>"""))
@@ -163,7 +164,8 @@ cd ../review
 mitts explain --compare ../before.json</code></pre>
 <p>A matching plan does not guarantee a hit. The script outputs, compiler-reported inputs and availability of the cached files still matter.</p>
 <dl class="params">
-<dt>First build after upgrading</dt><dd>Version 0.6.11 changed how registry and Git crates record environment inputs. The first build after upgrading from 0.6.10 recompiles dependencies and runs build scripts again. See the <a href="https://github.com/alex09x/mitts/blob/main/docs/releases/0.6.11.md">upgrade notes</a>.</dd>
+<dt>First build after upgrading</dt><dd><strong>Keep your 0.6.11 cache.</strong> Mitts 0.6.12 checks the plan again and reuses entries that still match. Some crates may compile once more because of changes to environment keys, a workspace <code>clippy.toml</code> or the combination of <code>--target</code> and <code>RUSTFLAGS</code>. See the <a href="https://github.com/alex09x/mitts/blob/main/docs/releases/0.6.12.md">0.6.12 release notes</a>.</dd>
+<dt>Old files in the target directory</dt><dd>Mitts removes the small cache records for versions it replaces. It also cleans up unreferenced records left by older releases once they are more than a week old. A live manifest stays available even if it is older.</dd>
 <dt>Edited a downloaded crate</dt><dd>A successful build can reuse its previous result after you edit a file under <code>~/.cargo/registry/src</code>. To check an edit, use a new target directory. For ongoing development, use a path dependency or <code>[patch]</code>.</dd>
 <dt>No S3 transfer</dt><dd>A local hit needs no download. Try a fresh local cache on the reader with <code>MITTS_LOG_KEYS=1 mitts build --locked --cache-dir ./reader-cache</code>. Look for <code>[mitts::s3] imported</code>. Check the <a href="#s3">sharing rules</a> and use the same compiler version, target and build settings on both machines.</dd>
 <dt>A test finds a different tool</dt><dd><code>mitts test</code>, <code>run</code> and <code>coverage</code> preserve the order of your PATH. Check which executable your shell finds first. Tests receive an absolute path in <code>CARGO</code>.</dd>
