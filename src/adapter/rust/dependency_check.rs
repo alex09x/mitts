@@ -408,7 +408,7 @@ pub fn is_declared_dependency_cached(
     any_active_manifest_dep(
         pkg_toml,
         dep_name,
-        !build_disabled,
+        !build_disabled || super::target_filter::MetadataGraph::active(),
         is_test,
         false,
         explicit_target,

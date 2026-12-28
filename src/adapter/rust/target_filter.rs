@@ -33,6 +33,11 @@ thread_local! {
 pub struct MetadataGraph(());
 
 impl MetadataGraph {
+    /// Both metadata modes describe declared dependencies, including those a build skips.
+    pub(super) fn active() -> bool {
+        PLATFORMS.get() != Platforms::Built
+    }
+
     /// Without `--filter-platform`: those of every platform.
     pub fn of_every_platform() -> Self {
         PLATFORMS.set(Platforms::Every);

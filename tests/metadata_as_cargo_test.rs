@@ -236,6 +236,57 @@ fn members_and_ids_are_cargos() {
 }
 
 #[test]
+fn metadata_includes_dependencies_unused_by_a_plain_build() {
+    let Some(cargo) = reference() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(temp.path()).unwrap();
+    let base = PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
+    let (theirs, ours) = (base.join("cargo"), base.join("mitts"));
+    for root in [&theirs, &ours] {
+        package(
+            root,
+            "demo",
+            "[dependencies]\nnormal = { path = \"../normal\" }\n\
+             [dev-dependencies]\ndev = { path = \"../dev\", features = [\"extra\"] }\n\
+             [build-dependencies]\nhelper = { path = \"../helper\" }\n",
+            &["src/lib.rs"],
+        );
+        package(
+            root,
+            "dev",
+            "[features]\nextra = [\"dep:leaf\"]\n[dependencies]\n\
+             leaf = { path = \"../leaf\", optional = true }\n",
+            &["src/lib.rs"],
+        );
+        for name in ["normal", "helper", "leaf"] {
+            package(root, name, "", &["src/lib.rs"]);
+        }
+    }
+    for script in ["absent", "present", "disabled"] {
+        for root in [&theirs, &ours] {
+            let demo = root.join("demo");
+            if script == "present" {
+                fs::write(demo.join("build.rs"), "fn main() {}\n").unwrap();
+            } else if script == "disabled" {
+                let path = demo.join("Cargo.toml");
+                let text = fs::read_to_string(&path).unwrap();
+                fs::write(path, text.replace("[package]", "[package]\nbuild = false")).unwrap();
+            }
+        }
+        for args in [
+            &[][..],
+            &["--filter-platform", "x86_64-unknown-linux-gnu"],
+            &["--no-deps"],
+        ] {
+            let expected = document_in(&theirs.join("demo"), &cargo, &theirs, args);
+            let mitts = env!("CARGO_BIN_EXE_mitts");
+            let actual = document_in(&ours.join("demo"), mitts, &ours, args);
+            assert_same(&format!("script={script} {args:?}"), &expected, actual);
+        }
+    }
+}
+
+#[test]
 fn the_document_is_the_one_cargo_prints() {
     let Some(cargo) = reference() else { return };
     let temp = tempfile::tempdir().unwrap();
