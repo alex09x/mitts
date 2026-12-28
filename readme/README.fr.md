@@ -121,9 +121,8 @@ de partager un même magasin en toute sécurité.
   chacun : un build sans changement les restaure, une modification les remplace, `mitts clean`
   les supprime. `MITTS_SHARE_WORKSPACE_CRATES=1` les place aussi dans le magasin partagé, pour
   qu'un second worktree du même commit les réutilise.
-- **Clés complètes.** Chaîne d'outils, cible, profil, drapeaux, fonctionnalités,
-  contenu des sources, clés des dépendances et environnement suivi. Des entrées inconnues entraînent
-  une recompilation.
+- **Clés de cache.** Chaîne d'outils, cible, profil, drapeaux, fonctionnalités,
+  contenu des sources, clés des dépendances et environnement suivi.
 - **Les manifestes Cargo restent le contrat.** Pas de nouveau manifeste, pas de second lockfile.
   Les flux de travail de build, test, lint, couverture et code source de publication de ce dépôt s'exécutent
   via Mitts ; ils n'invoquent pas l'interface CLI de Cargo. L'interopérabilité externe avec Cargo
@@ -352,8 +351,9 @@ associées à des clés.
 
 ## Ce qui invalide le cache
 
-Un succès de cache (cache hit) nécessite la correspondance de chaque entrée ci-dessous. Si Mitts ne peut pas observer une
-entrée, il ne réutilise pas le résultat.
+Mitts compare les entrées suivies ci-dessous. Si un script de compilation ou une macro
+procédurale lit un fichier sans le déclarer, Mitts peut réutiliser un résultat périmé
+après une modification de ce fichier.
 
 | Entrée | Suivie en tant que |
 | --- | --- |
@@ -518,8 +518,7 @@ Exécutez `mitts explain`. La commande détaille chaque unité et la raison pour
 
 - Garder l'orchestration du build et du cache indépendante du langage. La sémantique du langage réside
   dans les adaptateurs ; Rust est le premier.
-- Un succès de cache nécessite des entrées complètes et suivies. Les entrées inconnues sont traitées comme
-  modifiées.
+- Ne réutiliser un résultat en cache que si les entrées suivies correspondent.
 - Les artefacts partagés sont immuables et vérifiés avant utilisation. L'état mutable reste
   dans chaque espace de travail. Pas de liens matériels vers des fichiers modifiables, pas d'astuces sur les horodatages.
 - Le nettoyage ne touche jamais aux artefacts d'un build en cours.

@@ -122,9 +122,8 @@ gemeinsamen Speicher nutzen lassen kann.
   Änderungen stellt sie wieder her, eine Änderung ersetzt sie, `mitts clean` entfernt sie.
   `MITTS_SHARE_WORKSPACE_CRATES=1` legt sie zusätzlich im gemeinsamen Speicher ab, sodass
   ein zweiter Worktree desselben Commits sie wiederverwendet.
-- **Vollständige Schlüssel.** Toolchain, Target, Profil, Flags, Features, Quellcode-Inhalte,
-  Abhängigkeitsschlüssel und erfasste Umgebung. Unbekannte Eingaben bedeuten einen
-  Neubau.
+- **Cache-Schlüssel.** Toolchain, Target, Profil, Flags, Features, Quellcode-Inhalte,
+  Abhängigkeitsschlüssel und erfasste Umgebung.
 - **Cargo-Manifeste bleiben der Vertrag.** Kein neues Manifest, keine zweite Lock-Datei.
   Die Build-, Test-, Lint-, Coverage- und Release-Quellcode-Workflows dieses Repositories laufen
   über Mitts; sie rufen die Cargo-CLI nicht auf. Externe Cargo-Interoperabilität
@@ -352,8 +351,9 @@ Aktionen.
 
 ## Was den Cache invalidiert
 
-Ein Cache-Treffer erfordert die Übereinstimmung jeder einzelnen nachfolgenden Eingabe. Kann Mitts eine
-Eingabe nicht erfassen, wird das Ergebnis nicht wiederverwendet.
+Mitts vergleicht die unten aufgeführten erfassten Eingaben. Liest ein Build-Skript
+oder ein prozedurales Makro eine Datei, ohne sie als Eingabe zu melden, kann Mitts
+nach einer Änderung der Datei ein veraltetes Ergebnis verwenden.
 
 | Eingabe | Erfasst als |
 | --- | --- |
@@ -518,8 +518,7 @@ infrage kam oder nicht.
 
 - Build- und Cache-Orchestrierung bleiben sprachneutral. Die Sprachsemantik liegt
   in Adaptern; Rust ist der erste.
-- Ein Cache-Treffer erfordert vollständige, erfasste Eingaben. Unbekannte Eingaben werden wie
-  geänderte Eingaben behandelt.
+- Ein Ergebnis aus dem Cache darf nur bei übereinstimmenden erfassten Eingaben wiederverwendet werden.
 - Geteilte Artefakte sind unveränderlich und werden vor der Verwendung verifiziert. Veränderlicher Zustand verbleibt
   in jedem Workspace. Keine Hardlinks auf beschreibbare Dateien, keine Zeitstempeltricks.
 - Bereinigungsvorgänge rühren niemals Artefakte eines aktiven Builds an.

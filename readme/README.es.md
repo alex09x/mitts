@@ -111,7 +111,7 @@ Mitts toma un camino diferente: reemplaza el ejecutor de Cargo, no el compilador
 
 - **Reutilización entre espacios de trabajo.** Un único almacén por máquina. Una dependencia compilada para una copia de trabajo se restaura en la siguiente con las mismas entradas.
 - **Tus propios crates se quedan en `target/`.** Los miembros del workspace y las dependencias por ruta se guardan en un almacén dentro del directorio target, una versión de cada uno: una compilación sin cambios los restaura, una edición los reemplaza y `mitts clean` los elimina. `MITTS_SHARE_WORKSPACE_CRATES=1` los guarda también en el almacén compartido, de modo que un segundo worktree del mismo commit los reutiliza.
-- **Claves completas.** Cadena de herramientas (toolchain), destino (target), perfil, opciones, características, contenido de fuentes, claves de dependencias y entorno rastreado. Las entradas desconocidas implican una recompilación.
+- **Claves de caché.** Cadena de herramientas (toolchain), destino (target), perfil, opciones, características, contenido de fuentes, claves de dependencias y entorno rastreado.
 - **Los manifiestos de Cargo siguen siendo el contrato.** Sin nuevos manifiestos, sin un segundo archivo de bloqueo. Los flujos de trabajo de compilación, prueba, lint, cobertura y fuentes de publicación de este repositorio se ejecutan a través de Mitts; no invocan la CLI de Cargo. La interoperabilidad externa con Cargo sigue estando disponible para los consumidores.
 - **Las unidades de enlace y los scripts de compilación se almacenan en caché.** Los ejecutables, pruebas, macros procedimentales y ejecuciones de scripts de compilación se identifican mediante claves y se almacenan, no solo las bibliotecas `rlib`.
 - **Las compilaciones concurrentes cooperan.** Bloqueos por clave: dos terminales o worktrees que necesitan la misma dependencia la compilan una sola vez. Un único servidor de trabajos (jobserver) limita el paralelismo para todos los procesos de Mitts en la máquina.
@@ -283,7 +283,7 @@ Mitts consiste en un núcleo independiente del lenguaje con adaptadores de lengu
 <a id="what-invalidates-the-cache"></a>
 ## Qué invalida la caché
 
-Un acierto de caché requiere que coincidan todas las entradas indicadas a continuación. Si Mitts no puede observar una entrada, no reutiliza el resultado.
+Mitts compara las entradas que rastrea, indicadas a continuación. Si un script de compilación o una macro procedural lee un archivo sin declararlo, Mitts puede reutilizar un resultado obsoleto tras modificar ese archivo.
 
 | Entrada | Rastreado como |
 | --- | --- |
@@ -425,7 +425,7 @@ Ejecuta `mitts explain`. Muestra cada unidad y la razón por la cual es o no apt
 ## Reglas de diseño
 
 - Mantener la orquestación de compilación y caché independiente del lenguaje. La semántica de los lenguajes reside en adaptadores; Rust es el primero.
-- Un acierto de caché requiere entradas completas y rastreadas. Las entradas desconocidas se tratan como modificadas.
+- Reutiliza un resultado de la caché solo si coinciden las entradas rastreadas.
 - Los artefactos compartidos son inmutables y se verifican antes de su uso. El estado mutable permanece en cada espacio de trabajo. Sin enlaces duros a archivos con permisos de escritura, sin trucos de marcas de tiempo.
 - La limpieza nunca toca los artefactos de una compilación activa.
 

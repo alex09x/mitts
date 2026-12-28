@@ -114,9 +114,8 @@ store safely.
   with nothing changed restores them, an edit replaces them, `mitts clean` removes
   them. `MITTS_SHARE_WORKSPACE_CRATES=1` puts them in the shared store too, so a
   second worktree of the same commit can reuse compatible results.
-- **Complete keys.** Toolchain, target, profile, flags, features, source
-  contents, dependency keys and tracked environment. Unknown inputs mean a
-  rebuild.
+- **Cache keys.** Toolchain, target, profile, flags, features, source
+  contents, dependency keys and tracked environment.
 - **Cargo manifests stay the contract.** No new manifest, no second lockfile.
   This repository's build, test, lint, coverage and release-source workflows run
   through Mitts; they do not invoke the Cargo CLI. External Cargo interoperability
@@ -359,8 +358,8 @@ actions.
 
 ## What invalidates the cache
 
-A cache hit requires every input below to match. If Mitts cannot see an
-input, it does not reuse the result.
+Mitts compares the tracked inputs below. If a build script or procedural macro reads
+an undeclared file, changing that file can leave a stale result in the cache.
 
 | Input | Tracked as |
 | --- | --- |
@@ -529,8 +528,7 @@ eligible for the cache.
 
 - Keep build and cache orchestration language-neutral. Language semantics live
   in adapters; Rust is the first one.
-- A cache hit needs complete, tracked inputs. Unknown inputs are treated as
-  changed.
+- Reuse a cached result only when its tracked inputs match.
 - Shared artifacts are immutable and verified before use. Mutable state stays
   in each workspace. No hardlinks to writable files, no timestamp tricks.
 - Cleanup never touches artifacts of an active build.

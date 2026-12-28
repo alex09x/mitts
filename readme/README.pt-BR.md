@@ -120,9 +120,8 @@ que várias compilações compartilhem um único armazenamento com segurança.
   sem mudanças os restaura, uma edição os substitui, `mitts clean` os remove.
   `MITTS_SHARE_WORKSPACE_CRATES=1` os coloca também no armazenamento compartilhado, e um
   segundo worktree do mesmo commit os reutiliza.
-- **Chaves completas.** Toolchain, target, perfil, flags, features, conteúdo do
-  código-fonte, chaves de dependências e ambiente rastreado. Entradas desconhecidas implicam
-  reconstrução.
+- **Chaves de cache.** Toolchain, target, perfil, flags, features, conteúdo do
+  código-fonte, chaves de dependências e ambiente rastreado.
 - **Manifestos do Cargo continuam sendo o contrato.** Nenhum manifesto novo, nenhum segundo lockfile.
   Os fluxos de build, teste, lint, cobertura e código-fonte de lançamento deste repositório
   são executados pelo Mitts; eles não invocam a CLI do Cargo. A interoperabilidade externa
@@ -351,8 +350,9 @@ com chaves.
 
 ## O que invalida o cache
 
-Um acerto de cache requer que todas as entradas abaixo correspondam. Se o Mitts não puder ver uma
-entrada, ele não reutiliza o resultado.
+O Mitts compara as entradas rastreadas abaixo. Se um script de compilação ou uma macro
+procedural ler um arquivo sem declará-lo, o Mitts poderá reutilizar um resultado
+desatualizado após uma alteração nesse arquivo.
 
 | Entrada | Rastreado como |
 | --- | --- |
@@ -517,8 +517,7 @@ elegível para o cache.
 
 - Mantenha a orquestração de build e cache neutra em relação a linguagens. A semântica de linguagem vive
   em adaptadores; Rust é o primeiro deles.
-- Um acerto de cache precisa de entradas completas e rastreadas. Entradas desconhecidas são tratadas como
-  alteradas.
+- Reutilize um resultado do cache somente quando as entradas rastreadas coincidirem.
 - Artefatos compartilhados são imutáveis e verificados antes do uso. O estado mutável permanece
   em cada workspace. Sem hardlinks para arquivos graváveis, sem truques com timestamps.
 - A limpeza nunca toca em artefatos de uma compilação ativa.

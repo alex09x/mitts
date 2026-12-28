@@ -137,7 +137,7 @@
         <span class="num">02</span>
         <div>
           <h2 id="how-title">Reuse follows the inputs.</h2>
-          <p>Five phases, from your manifests to restored outputs. A cache hit counts only when the effective inputs match exactly.</p>
+          <p>Five phases, from your manifests to restored outputs. A cache hit counts only when the tracked inputs match exactly.</p>
         </div>
       </header>
       <ol class="pipeline">
@@ -196,7 +196,7 @@
         <span class="num">04</span>
         <div>
           <h2 id="inputs-title">What invalidates the cache.</h2>
-          <p>Every input below must match for a hit. If Mitts can't see an input, it does not reuse the result.</p>
+          <p>Mitts checks the inputs below before reusing a result. The inputs that matter depend on the build unit.</p>
         </div>
       </header>
       <div class="table-wrap">
@@ -261,7 +261,7 @@
           <li class="no">Inputs a build script reads without declaring them</li>
           <li class="yes"><a href="docs/#s3">Share eligible dependencies through S3</a></li>
         </ul>
-        <p class="note">Unknown inputs are never treated as unchanged. If Mitts can't prove an action is compatible, it builds it — and unsupported Cargo features fail loudly instead of guessing.</p>
+        <p class="note">If a build script or procedural macro reads a file without declaring it, Mitts can reuse an outdated result after the file changes. <a href="docs/#build-scripts">How to declare build script inputs</a>.</p>
       </div>
     </section>
 
