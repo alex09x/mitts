@@ -203,7 +203,8 @@ pub fn select_packages<'a>(
     let mut selected_packages: Vec<(&'a CargoLockPackage, bool)> = Vec::new();
     let mut visited: HashSet<(String, String, Option<String>)> = HashSet::new();
     let mut to_visit: Vec<&'a CargoLockPackage> = root_pkgs;
-    let is_test = opt.mode == crate::adapter::rust::types::BuildMode::Test
+    let is_test = super::target_filter::MetadataGraph::active()
+        || opt.mode == crate::adapter::rust::types::BuildMode::Test
         || opt.all_tests
         || opt.selects_benches()
         || opt.all_examples

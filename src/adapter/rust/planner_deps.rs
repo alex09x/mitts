@@ -177,10 +177,15 @@ pub fn resolve_unit_dependencies_with_manifests(
                 (toml_opt.as_ref(), *has_bs)
             };
 
-        let is_test = matches!(
-            unit.kind.as_str(),
-            "test" | "custom-test" | "test-deps" | "example"
-        );
+        // Metadata follows the package graph even without test targets or a build script.
+        // Only workspace members contribute dev-dependencies (#444).
+        let metadata = super::target_filter::MetadataGraph::active();
+        let has_build_script = has_build_script || metadata;
+        let is_test = (metadata && unit.is_workspace)
+            || matches!(
+                unit.kind.as_str(),
+                "test" | "custom-test" | "test-deps" | "example"
+            );
 
         let mut unit_deps = Vec::new();
         if let Some(pkg) = pkg_match {

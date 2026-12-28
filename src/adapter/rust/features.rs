@@ -81,7 +81,8 @@ pub fn resolve_package_features_with_resolver(
         },
         |r| r == "1",
     );
-    let is_test = opt.mode == crate::adapter::BuildMode::Test
+    let is_test = super::target_filter::MetadataGraph::active()
+        || opt.mode == crate::adapter::BuildMode::Test
         || opt.all_tests
         || opt.selects_benches()
         || opt.all_examples
