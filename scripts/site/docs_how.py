@@ -53,7 +53,7 @@ def sections():
     S.append(("principles", "Principles", """
 <p>The cache follows four rules. Everything else on this page is their consequence.</p>
 <ol>
-<li><b>A cache hit needs a complete key.</b> Every input that can change an output is part of the action key. An input Mitts cannot see is a reason to rebuild, never a reason to reuse.</li>
+<li><b>Cache hits depend on tracked inputs.</b> Mitts compares the inputs it records for each unit. Changes to files that a build script or procedural macro reads without reporting can go unnoticed.</li>
 <li><b>Shared objects are immutable.</b> A published object is read-only and is hashed when it is published (an optional re-hash on restore is described below). Workspaces get their own copy, reflink or read-only hardlink, never a writable alias.</li>
 <li><b>The language core is neutral.</b> The store, the action cache, the locks and the garbage collector know nothing about Cargo. A Rust adapter turns a Cargo workspace into actions.</li>
 <li><b>Cargo stays the contract.</b> <code>Cargo.toml</code> and <code>Cargo.lock</code> are read as they are. Mitts never writes a lockfile of its own. Outputs go to Cargo's usual <code>target/debug</code> and <code>target/release</code>, and Mitts records the files it put there so <code>mitts clean</code> removes only those.</li>
@@ -93,7 +93,7 @@ deps:      &lt;sorted (dependency unit, dependency action key) pairs&gt;</code><
 <dt>Environment</dt><dd>Mitts keys each crate on the compiler settings that apply to it. For example, changing a release profile setting leaves a dev build alone. Mitts also tracks <code>RUSTC_BOOTSTRAP</code> and <code>RUST_TARGET_PATH</code> directly. Clippy settings such as <code>clippy.toml</code>, <code>CLIPPY_ARGS</code> and <code>CLIPPY_DISABLE_DOCS_LINKS</code> count for Clippy runs only.</dd>
 <dt>Variables read by a crate</dt><dd>Rustc reports reads through <code>env!</code> and <code>option_env!</code>, even for a computed name such as <code>env!(concat!("APP_", "MODE"))</code>. Changing that value can trigger a rebuild. An unset variable differs from an empty string. A registry result that depends on a user variable stays local. For procedural macros that read the environment at run time, see <a href="#configuration">impure proc macros</a>.</dd>
 <dt>Dependencies</dt><dd>Mitts combines each dependency's result key with a digest of the compiler metadata it used. For a unit without separate metadata, such as a proc macro, it uses digests of the outputs.</dd>
-<dt>Anything unknown</dt><dd>An input Mitts cannot account for makes the unit uncached or explicitly unsupported. It is never treated as unchanged.</dd>
+<dt>Undeclared files</dt><dd>If <code>build.rs</code> reads <code>schema.sql</code> but only watches <code>src/</code>, editing the schema can leave the generated code out of date. Add <code>println!("cargo:rerun-if-changed=schema.sql");</code> to the script. See <a href="#build-scripts">Build scripts</a>.</dd>
 </dl>"""))
     S.append(("worktrees", "What a second checkout reuses", """
 <p>By default, two worktrees share eligible registry and Git dependencies on the same machine. Each keeps workspace crates and path dependencies under its own <code>target/</code>. You can delete the first worktree without deleting the machine-wide store.</p>
@@ -164,7 +164,7 @@ cd ../review
 mitts explain --compare ../before.json</code></pre>
 <p>A matching plan does not guarantee a hit. The script outputs, compiler-reported inputs and availability of the cached files still matter.</p>
 <dl class="params">
-<dt>First build after upgrading</dt><dd><strong>Keep your 0.6.11 cache.</strong> Mitts 0.6.12 checks the plan again and reuses entries that still match. Some crates may compile once more because of changes to environment keys, a workspace <code>clippy.toml</code> or the combination of <code>--target</code> and <code>RUSTFLAGS</code>. See the <a href="https://github.com/alex09x/mitts/blob/main/docs/releases/0.6.12.md">0.6.12 release notes</a>.</dd>
+<dt>First build after upgrading</dt><dd>Keep your cache. Mitts 0.6.13 checks out Git dependencies again from the local mirror and rebuilds them and their dependents once. If a dependency has submodules, run the first build with network access, without <code>--offline</code> or <code>--frozen</code>. Other cached results remain valid. See the <a href="https://github.com/alex09x/mitts/blob/main/docs/releases/0.6.13.md">0.6.13 release notes</a>.</dd>
 <dt>Old files in the target directory</dt><dd>Mitts removes the small cache records for versions it replaces. It also cleans up unreferenced records left by older releases once they are more than a week old. A live manifest stays available even if it is older.</dd>
 <dt>Edited a downloaded crate</dt><dd>A successful build can reuse its previous result after you edit a file under <code>~/.cargo/registry/src</code>. To check an edit, use a new target directory. For ongoing development, use a path dependency or <code>[patch]</code>.</dd>
 <dt>No S3 transfer</dt><dd>A local hit needs no download. Try a fresh local cache on the reader with <code>MITTS_LOG_KEYS=1 mitts build --locked --cache-dir ./reader-cache</code>. Look for <code>[mitts::s3] imported</code>. Check the <a href="#s3">sharing rules</a> and use the same compiler version, target and build settings on both machines.</dd>

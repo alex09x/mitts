@@ -181,7 +181,7 @@ HEAD = """
 <li><b>No-op rebuild.</b> &ldquo;Build again, nothing changed&rdquo; is Mitts with its fast lock on, as a plain <code>mitts build</code> runs it. The harness passes an explicit <code>--cache-dir</code>, which turns the fast lock off; with it off the same step is still faster than Cargo, but only by four to five times (the figure is in the raw data as <code>noop_cache_dir_ms</code>).</li>
 <li><b>Memory.</b> Memory is the peak resident size of the heaviest compiler or linker process in a worktree, and its sum over the 12 worktrees. A detached <code>sccache</code> server is outside the measured processes.</li>
 <li><b>Disk figures.</b> Device bytes written are whole-device counters and compare tools within one run, not across machines.</li>
-<li><b>Not covered.</b> Windows and cross-compilation (supported in later versions) and a remote or team cache (not supported yet) are not measured.</li>
+<li><b>Scope.</b> These measurements exclude Windows, cross-compilation and remote caches. Current versions of Mitts can <a href="../docs/#s3">share eligible dependencies through S3</a>.</li>
 </ul></section>
 </main>
 <script src="../hundred.js"></script>
