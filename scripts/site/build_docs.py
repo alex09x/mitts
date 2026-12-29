@@ -128,7 +128,7 @@ CONFIG = """
 <dt>Git dependencies</dt><dd>Cloned with the system <code>git</code> (<code>MITTS_GIT</code>) into <code>&lt;cache&gt;/git</code>: a bare mirror under <code>db/</code> and one checkout per locked commit. Authentication is git's own (SSH agent, credential helpers).</dd>
 <dt>Git LFS and submodules</dt><dd>Mitts skips Git filters and hooks when checking out dependencies, submodules and sources for <code>mitts install --git</code>. An LFS file stays a text pointer. If your crate embeds it with <code>include_bytes!</code>, it embeds the pointer. Line endings still follow <code>.gitattributes</code>. Git resolves relative submodule URLs against the original repository.</dd>
 <dt>Offline builds</dt><dd>With <code>mitts build --offline</code>, Mitts stops if a required crate, Git revision or submodule is missing locally, even with a complete <code>Cargo.lock</code>. It downloads nothing. <code>--frozen</code> also prevents changes to the lockfile.</dd>
-<dt>Compiler wrappers</dt><dd>See <a href="#wrappers">Compiler wrappers</a>: any wrapper except <code>sccache</code> disables caching by default, unless <code>MITTS_RUSTC_WRAPPER_CACHE=1</code> is set.</dd>
+<dt>Compiler wrappers</dt><dd>See <a href="#wrappers">Compiler wrappers</a>: any wrapper except <code>sccache</code> disables caching by default, unless <code>MITTS_RUSTC_WRAPPER_CACHE=1</code> is set. On macOS, the signed Mitts CLI passes <code>DYLD_FALLBACK_LIBRARY_PATH</code> to native wrappers that need it to load <code>librustc_driver</code>.</dd>
 </dl></section>
 """
 

@@ -84,6 +84,7 @@ COMMANDS = {
     "build": ("Build", "Compile the package and its dependencies with Mitts' own graph executor. Every unit is looked up in the shared store first; only units whose inputs changed are compiled.",
               [("mitts build", "Debug build of the package in the current directory. The first run compiles; later runs restore."),
                ("mitts build --release -p api", "Optimised build of one workspace member."),
+               ("mitts build -p itoa", "Compile the dependency itself when your project depends on <code>itoa</code>. Use <code>itoa@1.0.19</code> to select a particular version."),
                ("mitts build --locked --offline", "Reproducible CI build: no resolution, no network."),
                ("mitts build -j 4 --message-format short", "At most 4 units at once, one-line diagnostics."),
                ("mitts build --no-cache", "Prove the build works from nothing and keep it out of the shared store.")],
@@ -211,6 +212,7 @@ ENV = [
     ("MITTS_NO_SOURCE_FALLBACK", "1", "<b>Installer.</b> Without it, when GitHub is unreachable or the platform has no prebuilt binary, the installer builds from crates.io with Cargo if Cargo is installed. Set it to fail instead (for CI).", "MITTS_NO_SOURCE_FALLBACK=1 sh install.sh"),
     ("CARGO_TARGET_DIR", "path", "Workspace output root when <code>--target-dir</code> is not given.", "CARGO_TARGET_DIR=/fast/target"),
     ("CARGO_BUILD_TARGET_DIR", "path", "Output root when neither <code>--target-dir</code> nor <code>CARGO_TARGET_DIR</code> is set; wins over <code>build.target-dir</code> in <code>.cargo/config.toml</code>.", "CARGO_BUILD_TARGET_DIR=/fast/target"),
+    ("CARGO_BUILD_WARNINGS", "warn | allow | deny", "Set <code>build.warnings</code>. The default is <code>warn</code>. Use <code>allow</code> to hide compiler warnings or <code>deny</code> to fail with exit code 101, including for cached diagnostics. A build script’s <code>cargo:warning</code> is informational.", "CARGO_BUILD_WARNINGS=deny mitts check"),
     ("CARGO_TERM_COLOR", "auto | always | never", "Coloring of Mitts' output when <code>--color</code> is not given.", "CARGO_TERM_COLOR=never mitts build"),
     ("CARGO_REGISTRY_TOKEN", "token", "Token used by <code>mitts publish</code>.", "(set in the CI secret store)"),
 ]
