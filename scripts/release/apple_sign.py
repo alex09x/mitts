@@ -7,6 +7,7 @@
 import argparse
 import hashlib
 import json
+import plistlib
 import tarfile
 import tempfile
 import zipfile
@@ -40,6 +41,10 @@ def sign_release(source, output, evidence, tag, sha):
                 source / name, root / target, tag, sha, target
             )
             binaries[target] = {n: root / target / n for n in BINARIES}
+        entitlements = root / "mitts.plist"
+        entitlements.write_bytes(
+            plistlib.dumps({"com.apple.security.cs.allow-dyld-environment-variables": True})
+        )
         with credentials() as auth:
             cdhashes = {}
             for target, files in binaries.items():
@@ -56,6 +61,7 @@ def sign_release(source, output, evidence, tag, sha):
                             "com.mittsbuild." + name.replace("-", "_"),
                             "--options",
                             "runtime",
+                            *(["--entitlements", entitlements] if name == "mitts" else []),
                             "--timestamp",
                             binary,
                         ]

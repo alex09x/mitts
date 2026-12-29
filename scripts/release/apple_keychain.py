@@ -35,10 +35,11 @@ def redact(value):
     return value
 
 
-def run(args, timeout=120, check=True):
+def run(args, timeout=120, check=True, env=None):
     try:
         result = subprocess.run(
             [str(a) for a in args],
+            env=env,
             capture_output=True,
             text=True,
             timeout=timeout,
