@@ -19,6 +19,7 @@ pub mod build_script_override;
 pub mod build_script_purity;
 pub mod build_script_tool_env;
 pub mod build_std;
+pub mod build_warnings;
 pub mod builder;
 pub mod cargo_config;
 pub mod cargo_config_cli;

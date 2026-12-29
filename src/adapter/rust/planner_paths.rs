@@ -162,6 +162,132 @@ pub(super) struct PathPackages {
     pub member_reachable: HashSet<PathBuf>,
 }
 
+/// Account for local packages before matching explicit package IDs against the lock.
+pub(super) fn complete_lock(
+    lockfile: &mut super::lockfile::CargoLock,
+    path_dependencies: &HashMap<String, Vec<(PathBuf, CargoToml)>>,
+    workspace_manifests: &HashMap<String, (PathBuf, CargoToml)>,
+) {
+    use super::lockfile::CargoLockPackage;
+
+    // Ensure all path dependencies and workspace packages exist in the lockfile
+    let mut sorted_path_deps: Vec<_> = path_dependencies
+        .iter()
+        .flat_map(|(n, v)| v.iter().map(move |(p, t)| (n, p, t)))
+        .collect();
+    sorted_path_deps.sort_by_key(|(name, _, toml)| {
+        (
+            name.to_string(),
+            toml.package
+                .as_ref()
+                .and_then(|p| p.version.clone())
+                .unwrap_or_default(),
+        )
+    });
+    for (name, _path, dep_toml) in sorted_path_deps {
+        let is_it = |p: &CargoLockPackage| p.name == *name && p.source.is_none();
+        if lockfile.unused_patches.iter().any(is_it) {
+            continue;
+        }
+        let ver = dep_toml
+            .package
+            .as_ref()
+            .and_then(|p| p.version.clone())
+            .unwrap_or_else(|| "0.0.0".to_string());
+        if lockfile
+            .packages
+            .iter()
+            .any(|p| &p.name == name && p.source.is_none() && p.version == ver)
+        {
+            continue;
+        }
+        let local_count = lockfile
+            .packages
+            .iter()
+            .filter(|p| &p.name == name && p.source.is_none())
+            .count();
+        if local_count == 1 {
+            if let Some(existing) = lockfile
+                .packages
+                .iter_mut()
+                .find(|p| &p.name == name && p.source.is_none())
+            {
+                existing.version = ver;
+            }
+        } else {
+            let mut deps: Vec<String> = dep_toml.dependencies.keys().cloned().collect();
+            deps.sort();
+            lockfile.packages.push(CargoLockPackage {
+                name: name.clone(),
+                version: ver,
+                source: None,
+                checksum: None,
+                dependencies: deps,
+            });
+        }
+    }
+
+    let mut sorted_ws_manifests: Vec<_> = workspace_manifests.iter().collect();
+    sorted_ws_manifests.sort_by_key(|(name, _)| *name);
+    for (name, (_dir, manifest)) in sorted_ws_manifests {
+        let ver = manifest
+            .package
+            .as_ref()
+            .and_then(|p| p.version.clone())
+            .unwrap_or_else(|| "0.0.0".to_string());
+        if lockfile
+            .packages
+            .iter()
+            .any(|p| &p.name == name && p.source.is_none() && p.version == ver)
+        {
+            continue;
+        }
+        let local_count = lockfile
+            .packages
+            .iter()
+            .filter(|p| &p.name == name && p.source.is_none())
+            .count();
+        if local_count == 1 {
+            if let Some(existing) = lockfile
+                .packages
+                .iter_mut()
+                .find(|p| &p.name == name && p.source.is_none())
+            {
+                existing.version = ver;
+            }
+        } else {
+            let mut deps = Vec::new();
+            let mut all_deps: Vec<(&String, &super::manifest::TomlDependency)> =
+                manifest.dependencies.iter().collect();
+            for t in manifest.target.values() {
+                all_deps.extend(&t.dependencies);
+            }
+            for (dep_name, dep_val) in all_deps {
+                let real_name = match dep_val {
+                    super::manifest::TomlDependency::Detailed(d) => {
+                        d.package_name.as_deref().unwrap_or(dep_name.as_str())
+                    }
+                    _ => dep_name.as_str(),
+                };
+                if let Some(target) = lockfile.packages.iter().find(|p| p.name == real_name) {
+                    deps.push(target.name.clone());
+                } else if path_dependencies.contains_key(real_name) {
+                    deps.push(real_name.to_string());
+                }
+            }
+            deps.sort();
+            deps.dedup();
+            lockfile.packages.push(CargoLockPackage {
+                name: name.clone(),
+                version: ver,
+                source: None,
+                checksum: None,
+                dependencies: deps,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::normalize_lexically;

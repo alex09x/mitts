@@ -269,6 +269,18 @@ pub fn compile_build_script_binary(args: BuildScriptCompileArgs<'_>) -> Result<(
         crate::adapter::rust::unit_watch::track_build_script(args.unit, &compile_cmd, "compile");
     let compiled = compile_cmd.output().context("Failed to compile build.rs")?;
     drop(running);
+    if compiled.status.success() && args.unit.is_workspace && args.platform.deny_warnings {
+        let messages = String::from_utf8_lossy(&compiled.stderr);
+        if messages
+            .lines()
+            .any(crate::adapter::rust::build_warnings::warning)
+        {
+            bail!(
+                "{messages}\n{}",
+                crate::adapter::rust::build_warnings::DENIED
+            );
+        }
+    }
     if !compiled.status.success() {
         return Err(ScriptNotCompiled {
             package: args.unit.package_name.clone(),

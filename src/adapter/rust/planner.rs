@@ -9,7 +9,7 @@
  */
 
 use super::features::{resolve_package_features_with_resolver, PackageFeatureContext};
-use super::lockfile::{CargoLock, CargoLockPackage};
+use super::lockfile::CargoLock;
 use super::manifest::CargoToml;
 use super::types::{EffectivePlanExplanation, RustBuildOptions};
 use crate::adapter::RustAdapter;
@@ -141,122 +141,7 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
 
     lockfile.warn_of_unused_patches();
 
-    // Ensure all path dependencies and workspace packages exist in the lockfile
-    let mut sorted_path_deps: Vec<_> = path_dependencies
-        .iter()
-        .flat_map(|(n, v)| v.iter().map(move |(p, t)| (n, p, t)))
-        .collect();
-    sorted_path_deps.sort_by_key(|(name, _, toml)| {
-        (
-            name.to_string(),
-            toml.package
-                .as_ref()
-                .and_then(|p| p.version.clone())
-                .unwrap_or_default(),
-        )
-    });
-    for (name, _path, dep_toml) in sorted_path_deps {
-        let is_it = |p: &super::lockfile::CargoLockPackage| p.name == *name && p.source.is_none();
-        if lockfile.unused_patches.iter().any(is_it) {
-            continue;
-        }
-        let ver = dep_toml
-            .package
-            .as_ref()
-            .and_then(|p| p.version.clone())
-            .unwrap_or_else(|| "0.0.0".to_string());
-        if lockfile
-            .packages
-            .iter()
-            .any(|p| &p.name == name && p.source.is_none() && p.version == ver)
-        {
-            continue;
-        }
-        let local_count = lockfile
-            .packages
-            .iter()
-            .filter(|p| &p.name == name && p.source.is_none())
-            .count();
-        if local_count == 1 {
-            if let Some(existing) = lockfile
-                .packages
-                .iter_mut()
-                .find(|p| &p.name == name && p.source.is_none())
-            {
-                existing.version = ver;
-            }
-        } else {
-            let mut deps: Vec<String> = dep_toml.dependencies.keys().cloned().collect();
-            deps.sort();
-            lockfile.packages.push(CargoLockPackage {
-                name: name.clone(),
-                version: ver,
-                source: None,
-                checksum: None,
-                dependencies: deps,
-            });
-        }
-    }
-
-    let mut sorted_ws_manifests: Vec<_> = workspace_manifests.iter().collect();
-    sorted_ws_manifests.sort_by_key(|(name, _)| *name);
-    for (name, (_dir, manifest)) in sorted_ws_manifests {
-        let ver = manifest
-            .package
-            .as_ref()
-            .and_then(|p| p.version.clone())
-            .unwrap_or_else(|| "0.0.0".to_string());
-        if lockfile
-            .packages
-            .iter()
-            .any(|p| &p.name == name && p.source.is_none() && p.version == ver)
-        {
-            continue;
-        }
-        let local_count = lockfile
-            .packages
-            .iter()
-            .filter(|p| &p.name == name && p.source.is_none())
-            .count();
-        if local_count == 1 {
-            if let Some(existing) = lockfile
-                .packages
-                .iter_mut()
-                .find(|p| &p.name == name && p.source.is_none())
-            {
-                existing.version = ver;
-            }
-        } else {
-            let mut deps = Vec::new();
-            let mut all_deps: Vec<(&String, &super::manifest::TomlDependency)> =
-                manifest.dependencies.iter().collect();
-            for t in manifest.target.values() {
-                all_deps.extend(&t.dependencies);
-            }
-            for (dep_name, dep_val) in all_deps {
-                let real_name = match dep_val {
-                    super::manifest::TomlDependency::Detailed(d) => {
-                        d.package_name.as_deref().unwrap_or(dep_name.as_str())
-                    }
-                    _ => dep_name.as_str(),
-                };
-                if let Some(target) = lockfile.packages.iter().find(|p| p.name == real_name) {
-                    deps.push(target.name.clone());
-                } else if path_dependencies.contains_key(real_name) {
-                    deps.push(real_name.to_string());
-                }
-            }
-            deps.sort();
-            deps.dedup();
-            lockfile.packages.push(CargoLockPackage {
-                name: name.clone(),
-                version: ver,
-                source: None,
-                checksum: None,
-                dependencies: deps,
-            });
-        }
-    }
+    super::planner_paths::complete_lock(&mut lockfile, &path_dependencies, &workspace_manifests);
     let t_lockfile = std::time::Instant::now();
     let s_lockfile = super::compiler_resolve::rustc_subproc_stats();
 
@@ -291,7 +176,9 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
     // Determine root packages being targeted by the build
     let (primary_roots, has_all_ws) =
         super::planner_roots::selected_roots(&root_toml, &workspace_manifests, project_dir, opt)?;
-    let is_primary_pkg = |name: &str| primary_roots.contains(name);
+    // An explicit -p can select a dependency. Keep its source and version: a registry
+    // dependency can have the same name as a selected workspace member.
+    let roots = super::planner_roots::root_ids(&selected_packages, &primary_roots, opt)?;
     // Every selected member must be selected as itself, the lock entry without a source. A
     // registry copy of the same name and version (itoa's own 1.0.19 through its
     // dev-dependencies) once stood in for it, and the build compiled nothing "successfully".
@@ -299,6 +186,7 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         .iter()
         .filter(|name| {
             workspace_manifests.contains_key(name.as_str())
+                && opt.requested_version(name).is_none()
                 && !selected_packages
                     .iter()
                     .any(|(p, is_ws)| *is_ws && &p.name == *name)
@@ -317,9 +205,11 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
             version: pkg.version.as_str(),
             source: pkg.source.as_deref(),
             is_workspace: *is_ws,
-            // Only a workspace member can be a root: a registry copy of a member (an
-            // older version pulled in by a dev-dependency) shares the name, not the role.
-            is_root: *is_ws && is_primary_pkg(&pkg.name),
+            is_root: roots.contains(&super::features::format_package_id(
+                &pkg.name,
+                &pkg.version,
+                pkg.source.as_deref(),
+            )),
             toml,
             dependencies: &pkg.dependencies,
         })
@@ -335,7 +225,7 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
         &path_dependencies,
         &package_features,
         opt,
-        is_primary_pkg,
+        |id| roots.contains(id),
         Some(ws_root.as_path()),
     );
     // Features that turn on optional dependencies the lock lacks (`--features slint/mcp`):
@@ -372,7 +262,7 @@ pub(crate) fn explain_plan(opt: &RustBuildOptions) -> Result<EffectivePlanExplan
 
     // Prune compilation units not reachable from active root targets
     for u in &mut units {
-        u.is_primary = u.is_workspace && is_primary_pkg(&u.package_name);
+        u.is_primary = roots.contains(&u.package_id);
     }
 
     crate::adapter::rust::planner_roots::prune_plan_root_units(&mut units, opt, has_all_ws);

@@ -112,8 +112,16 @@ fn project(root: &Path, helper_sum: &str, gadget_sum: &str) {
 }
 
 fn build(root: &Path) -> Output {
+    invoke(root, &["build", "-vv"])
+}
+
+fn invoke(root: &Path, args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mitts"));
-    cmd.args(["build", "-vv", "--offline", "--cache-dir"])
+    cmd.args(args);
+    if args[0] != "explain" {
+        cmd.arg("--offline");
+    }
+    cmd.arg("--cache-dir")
         .arg(root.join("mitts-cache"))
         .current_dir(root.join("app"))
         .env("CARGO_HOME", root.join("cargo-home"))
@@ -132,6 +140,84 @@ fn build(root: &Path) -> Output {
         cmd.env_remove(name);
     }
     cmd.output().expect("run Mitts")
+}
+
+fn registry(root: &Path) -> PathBuf {
+    let home = root.join("cargo-home");
+    let (_, gadget) = publish(
+        &home,
+        "gadget",
+        &[("Cargo.toml", GADGET_MANIFEST), ("src/lib.rs", GADGET_LIB)],
+    );
+    let (dir, helper) = publish(
+        &home,
+        "helper",
+        &[("Cargo.toml", HELPER_MANIFEST), ("src/lib.rs", HELPER_LIB)],
+    );
+    project(root, &helper, &gadget);
+    dir
+}
+
+#[test]
+fn a_selected_registry_dependency_is_a_real_root() {
+    for cmd in ["build", "check"] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        registry(root);
+        write_file(
+            &root.join("app/src/main.rs"),
+            "compile_error!(\"not selected\");",
+        );
+        let out = invoke(root, &[cmd, "-p", "gadget@0.1.0"]);
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && text.contains("compiled=1"),
+            "{text}"
+        );
+        assert!(!invoke(root, &[cmd, "-p", "unknown"]).status.success());
+    }
+}
+
+#[test]
+fn target_debris_is_not_an_edit_but_an_actual_source_change_is() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let helper = registry(root);
+    write_file(&helper.join("target/x/marker.json"), "{}");
+    assert!(invoke(root, &["build"]).status.success());
+    fs::rename(root.join("app"), root.join("first")).unwrap();
+    for name in ["Cargo.toml", "Cargo.lock", "src/main.rs"] {
+        let text = fs::read_to_string(root.join("first").join(name)).unwrap();
+        write_file(&root.join("app").join(name), &text);
+    }
+    let second = invoke(root, &["build"]);
+    let text = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        second.status.success() && text.contains("cached=2"),
+        "{text}"
+    );
+    write_file(&helper.join("src/lib.rs"), EDITED_LIB);
+    let edited = invoke(root, &["build", "--target-dir", "changed"]);
+    let text = String::from_utf8_lossy(&edited.stderr);
+    assert!(
+        edited.status.success() && text.contains("edited copy"),
+        "{text}"
+    );
+    assert!(text.contains("lib.rs"), "{text}");
+    let app = root
+        .join("app/changed/debug/app")
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    let run = Command::new(app).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "helper=2 gadget=7"
+    );
+    let explain = invoke(root, &["explain"]);
+    let text = String::from_utf8_lossy(&explain.stdout);
+    assert!(
+        text.contains("edited copy") && text.contains("lib.rs"),
+        "{text}"
+    );
 }
 
 #[test]

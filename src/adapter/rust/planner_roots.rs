@@ -64,6 +64,37 @@ pub(super) fn selected_roots(
     Ok((names, has_all))
 }
 
+pub(super) fn root_ids(
+    selected: &[(&super::lockfile::CargoLockPackage, bool)],
+    names: &HashSet<String>,
+    opt: &RustBuildOptions,
+) -> anyhow::Result<HashSet<String>> {
+    let explicit: HashSet<_> = opt.selected_package_names().collect();
+    let mut roots = HashMap::new();
+    // Prefer the workspace member over any transitive package with the same name.
+    for member in [true, false] {
+        for &(pkg, ws) in selected {
+            let name = pkg.name.as_str();
+            if member != ws || !names.contains(name) || (!ws && !explicit.contains(name)) {
+                continue;
+            }
+            if let Some(v) = opt.requested_version(name) {
+                if pkg.version != v && !pkg.version.starts_with(&format!("{v}.")) {
+                    continue;
+                }
+            }
+            match roots.get(name) {
+                Some((true, _)) if !ws => continue,
+                Some(_) => anyhow::bail!("package ID specification `{name}` is ambiguous"),
+                None => {}
+            }
+            let id = super::features::format_package_id(name, &pkg.version, pkg.source.as_deref());
+            roots.insert(name, (ws, id));
+        }
+    }
+    Ok(roots.into_values().map(|(_, id)| id).collect())
+}
+
 pub fn prune_plan_root_units(
     units: &mut Vec<PlannedCompilationUnit>,
     opt: &RustBuildOptions,

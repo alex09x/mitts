@@ -95,6 +95,7 @@ impl UnitFailure {
 /// shows it.
 pub fn publish(ctx: &ExecutionContext, unit: &PlannedCompilationUnit, raw: &str) {
     let raw = take_future_incompat(unit, raw, ctx.opt.effective_diagnostic_format());
+    let raw = ctx.opt.build_warnings.apply(raw);
     let shown = shown_text(ctx, unit, &raw);
     if shown.is_empty() {
         return;

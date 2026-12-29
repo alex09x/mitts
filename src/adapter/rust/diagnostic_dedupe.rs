@@ -36,7 +36,7 @@ pub fn first_time(text: &str) -> bool {
         .insert(hasher.finish())
 }
 
-fn strip_ansi(s: &str) -> String {
+pub(super) fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {

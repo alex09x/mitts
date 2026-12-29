@@ -40,13 +40,11 @@ pub fn build_planned_units(
                             == pkg.version
                     })
                 }));
-        // A dependency that shares a member's name (an older published version pulled in
-        // by a dev-dependency) is neither primary nor the `-p` target.
-        let is_target_pkg =
-            *is_workspace && opt.selected_package_names().any(|name| name == pkg.name);
-        let is_primary = *is_workspace && is_primary_pkg(&pkg.name);
+        let pkg_id =
+            super::features::format_package_id(&pkg.name, &pkg.version, pkg.source.as_deref());
+        let is_primary = is_primary_pkg(&pkg_id);
         let mut targets = pkg_toml.discover_targets(pkg_dir);
-        if (is_primary || is_target_pkg) && !opt.crate_types.is_empty() {
+        if is_primary && !opt.crate_types.is_empty() {
             for target in &mut targets {
                 if target.kind == "lib" || target.kind == "proc-macro" {
                     target.crate_types = opt.crate_types.clone();
@@ -54,21 +52,20 @@ pub fn build_planned_units(
             }
         }
         if opt.all_examples || super::test_selection::builds_examples_by_default(opt) {
-            targets.retain(|target| target.kind != "example" || is_primary || is_target_pkg);
+            targets.retain(|target| target.kind != "example" || is_primary);
         } else if opt.example_targets.is_empty() {
             targets.retain(|target| target.kind != "example");
         } else {
             targets.retain(|target| {
                 target.kind != "example"
-                    || ((is_primary || is_target_pkg)
-                        && opt.example_targets.iter().any(|name| name == &target.name))
+                    || (is_primary && opt.example_targets.iter().any(|name| name == &target.name))
             });
         }
         let has_tests = opt.mode == crate::adapter::BuildMode::Test
             || opt.all_tests
             || opt.selects_benches()
             || !opt.test_targets.is_empty();
-        if has_tests && (is_primary || is_target_pkg) {
+        if has_tests && is_primary {
             let mut test_targets = pkg_toml.discover_test_targets(pkg_dir);
             if opt.selects_benches() {
                 test_targets.extend(pkg_toml.discover_bench_targets(pkg_dir));
@@ -109,7 +106,7 @@ pub fn build_planned_units(
             }
             targets.extend(test_targets);
         }
-        if !*is_workspace && !is_target_pkg {
+        if !*is_workspace && !is_primary {
             targets.retain(|t| t.kind != "bin" && t.kind != "test");
         }
 
@@ -124,8 +121,6 @@ pub fn build_planned_units(
             )
         };
         let has_untracked_env = matches!(env_discovery, EnvMacroDiscovery::UntrackedDynamic);
-        let pkg_id =
-            super::features::format_package_id(&pkg.name, &pkg.version, pkg.source.as_deref());
         let is_pm_pkg = pkg_toml.lib.as_ref().is_some_and(|l| {
             l.proc_macro == Some(true) || l.crate_type.iter().any(|k| k == "proc-macro")
         });
@@ -311,6 +306,7 @@ fn create_unit(
             .iter()
             .any(|k| matches!(k.as_str(), "cdylib" | "dylib" | "staticlib"));
 
+    let edit = super::registry_copy_manifest::edited_reason(pkg_dir);
     let (kind_str, eligibility) = if has_untracked_env {
         (
             target.kind.clone(),
@@ -351,6 +347,10 @@ fn create_unit(
         (kind, reason)
     };
 
+    let eligibility = match edit {
+        Some(reason) => format!("Dependency: edited copy ({reason}), not shared"),
+        None => eligibility,
+    };
     PlannedCompilationUnit {
         package_id: pkg_id.to_string(),
         package_name: pkg.name.clone(),

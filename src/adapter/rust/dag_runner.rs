@@ -347,51 +347,31 @@ pub fn run_native_dag_build(
         }
     }
 
-    if !compile_errors.is_empty() {
-        let combined_error = compile_errors.join("\n");
-        let result = ActionResult {
-            action_id: "native-dag".to_string(),
-            exit_code: 101,
-            success: false,
-            stdout: String::new(),
-            stderr: combined_error,
-            cached: false,
-        };
-        return Ok((
-            BuildPlan {
-                actions: recorded_actions.lock().unwrap().clone(),
-                target_directory: target_dir,
-                artifacts: snapshot_map(&completed_artifacts),
-                unit_cfgs: snapshot_map(&completed_cfgs),
-                unit_env: snapshot_map(&completed_env),
-                unit_link_args: snapshot_map(&completed_link_args),
-                tracked_extra_files: tracked_extra_files.lock().unwrap().clone(),
-                tracked_env_vars: tracked_env_vars.lock().unwrap().clone(),
-                inputs_incomplete: true,
-            },
-            result,
-        ));
+    if compile_errors.is_empty() && opt.build_warnings.denied() {
+        compile_errors.push(run_failed(super::build_warnings::DENIED.to_owned()));
     }
-
-    let all_cached = !*any_missed.lock().unwrap();
+    let success = compile_errors.is_empty();
     let actions = recorded_actions.lock().unwrap().clone();
-    let stderr = compiler_messages.lock().unwrap().join("\n");
-
-    let n_tainted = report::report(
-        opt,
-        actions.len(),
-        &compiled_actions,
-        &cached_actions,
-        &resolved_keys,
-    );
-
+    let inputs_incomplete = !success
+        || report::report(
+            opt,
+            actions.len(),
+            &compiled_actions,
+            &cached_actions,
+            &resolved_keys,
+        ) > 0;
+    let stderr = if success {
+        compiler_messages.lock().unwrap().join("\n")
+    } else {
+        compile_errors.join("\n")
+    };
     let result = ActionResult {
         action_id: "native-dag".to_string(),
-        exit_code: 0,
-        success: true,
+        exit_code: if success { 0 } else { 101 },
+        success,
         stdout: String::new(),
         stderr,
-        cached: all_cached,
+        cached: success && !*any_missed.lock().unwrap(),
     };
 
     let extra_files_snap = tracked_extra_files.lock().unwrap().clone();
@@ -406,7 +386,7 @@ pub fn run_native_dag_build(
             unit_link_args: snapshot_map(&completed_link_args),
             tracked_extra_files: extra_files_snap,
             tracked_env_vars: env_vars_snap,
-            inputs_incomplete: n_tainted > 0,
+            inputs_incomplete,
         },
         result,
     ))
