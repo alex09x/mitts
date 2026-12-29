@@ -20,7 +20,15 @@
 use super::fetcher::{CrateFetcher, FetchOptions};
 use super::lockfile::CargoLockPackage;
 use super::manifest::CargoToml;
-use std::path::Path;
+use crate::core::cargo_registry_verify::{difference, Verdict};
+use std::path::{Path, PathBuf};
+
+pub(super) fn edited_reason(dir: &Path) -> Option<String> {
+    match difference(dir)? {
+        Verdict::Published => None,
+        Verdict::Edited(reason) | Verdict::TargetOnly(reason) => Some(reason),
+    }
+}
 
 /// `toml`, read from the copy in `dir`, with the published package's dependency and
 /// feature tables when `dir` is an edited Cargo copy. Everything else (targets, build
@@ -28,7 +36,7 @@ use std::path::Path;
 /// package cannot be had (offline, no archive in Cargo's cache), the copy's own tables.
 pub(crate) fn with_published_dependencies(
     pkg: &CargoLockPackage,
-    dir: &Path,
+    dir: &mut PathBuf,
     toml: CargoToml,
     fetcher: Option<&CrateFetcher>,
     fetch: &FetchOptions,
@@ -44,11 +52,18 @@ pub(crate) fn with_published_dependencies(
             let published_dir = found
                 .filter(|d| d.as_path() != dir)
                 .ok_or_else(|| anyhow::anyhow!("not in the source store"))?;
-            CargoToml::from_file(&published_dir.join("Cargo.toml"))
+            let manifest = CargoToml::from_file(&published_dir.join("Cargo.toml"))?;
+            Ok((published_dir, manifest))
         });
     let verbose = crate::core::verbosity::level() >= 2;
     match published {
-        Ok(published) => {
+        Ok((clean, published)) => {
+            if matches!(difference(dir), Some(Verdict::TargetOnly(_))) {
+                // No files from the unpacked tree, even via include! or build.rs,
+                // may enter a shared result under the published key.
+                *dir = clean;
+                return published;
+            }
             if verbose {
                 eprintln!(
                     "[mitts] {} {}: built from the edited copy {}, with the published dependencies and features",

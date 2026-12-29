@@ -34,6 +34,7 @@ pub struct ScriptPlatform {
     linker: Option<String>,
     /// `target.<host>.linker`: what the build script itself is linked with.
     host_linker: Option<String>,
+    pub(super) deny_warnings: bool,
 }
 
 impl ScriptPlatform {
@@ -77,11 +78,12 @@ pub fn script_platform(
     let host_unit = is_host_unit(unit);
     let env = |name: &str| std::env::var(name).ok();
     let key = format!(
-        "{}\x1e{target_triple:?}\x1e{host_unit}\x1e{:?}\x1e{:?}\x1e{:?}",
+        "{}\x1e{target_triple:?}\x1e{host_unit}\x1e{:?}\x1e{:?}\x1e{:?}\x1e{:?}",
         base_dir.display(),
         env("CARGO_ENCODED_RUSTFLAGS"),
         env("RUSTFLAGS"),
         env("CARGO_BUILD_TARGET"),
+        env("CARGO_BUILD_WARNINGS"),
     );
     if let Some(found) = PLATFORMS
         .lock()
@@ -110,6 +112,10 @@ pub fn script_platform(
             .ok()
             .flatten();
     let platform = ScriptPlatform {
+        deny_warnings: matches!(
+            super::build_warnings::load(&config_dir),
+            Ok(super::build_warnings::Policy::Deny(_))
+        ),
         target,
         host,
         explicit,

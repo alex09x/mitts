@@ -299,7 +299,7 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
                     pkg.version
                 );
             } else {
-                let resolved_dir = if let Some(dir) =
+                let mut resolved_dir = if let Some(dir) =
                     CrateFetcher::locate_non_crates_io_with(
                 &config,
                 pkg,
@@ -345,7 +345,7 @@ pub(crate) fn resolve_selected_package_manifests<'a>(
                 // An edited Cargo copy builds as it is, but plans like the published package.
                 let toml = super::registry_copy_manifest::with_published_dependencies(
                     pkg,
-                    &resolved_dir,
+                    &mut resolved_dir,
                     toml,
                     fetcher.as_ref(),
                     &fetch,

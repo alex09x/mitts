@@ -16,6 +16,7 @@ pub(super) fn for_test(args: &TestArgs) -> RustBuildOptions {
 
     let all_examples = args.examples || args.all_targets;
     RustBuildOptions {
+        build_warnings: Default::default(),
         manifest_path: crate::cli::manifest_discovery::discover_manifest(&args.manifest_path),
         package: args
             .package

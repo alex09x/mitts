@@ -41,8 +41,40 @@ pub struct Entry {
     pub executable: bool,
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Verdict {
+    Published,
+    TargetOnly(String),
+    Edited(String),
+}
+
+static DIFFERENCES: Mutex<Option<HashMap<PathBuf, Verdict>>> = Mutex::new(None);
+
+pub(crate) fn reset() {
+    *DIFFERENCES.lock().unwrap() = None;
+}
+
+pub(crate) fn difference(dir: &Path) -> Option<Verdict> {
+    DIFFERENCES.lock().unwrap().as_ref()?.get(dir).cloned()
+}
+
 /// True when the copy's files are exactly the archive's (signature memo first).
 pub fn matches_published(dir: &Path, entries: &[Entry]) -> bool {
+    match verdict(dir, entries) {
+        Some(Verdict::Published) => true,
+        diff => {
+            let diff = diff.unwrap_or_else(|| Verdict::Edited("verification failed".into()));
+            DIFFERENCES
+                .lock()
+                .unwrap()
+                .get_or_insert_with(HashMap::new)
+                .insert(dir.to_owned(), diff);
+            false
+        }
+    }
+}
+
+fn verdict(dir: &Path, entries: &[Entry]) -> Option<Verdict> {
     // Both verdicts are remembered: an edited copy (a stubbed skia-bindings) would
     // otherwise re-read a large archive on every plan. The signature covers the archive
     // too, so a verdict made without one is not reused once Cargo downloads it.
@@ -50,20 +82,22 @@ pub fn matches_published(dir: &Path, entries: &[Entry]) -> bool {
     let memo = memo_path(dir);
     if let Some(memo) = &memo {
         if let Ok(saved) = fs::read_to_string(memo) {
-            match saved.split_once('\n') {
-                Some(("published", s)) if s == signature => return true,
-                Some(("edited", s)) if s == signature => return false,
-                _ => {}
+            if let Some((word, s)) = saved.split_once('\n') {
+                if s == signature {
+                    if let Ok(found) = serde_json::from_str(word) {
+                        return Some(found);
+                    }
+                }
             }
         }
     }
     let verdict = compare_with_archive(dir, entries);
     // A read that failed proves nothing: not remembered, so the next plan looks again.
-    if let (Some(memo), Some(published)) = (memo, verdict) {
-        let word = if published { "published" } else { "edited" };
+    if let (Some(memo), Some(diff)) = (memo, &verdict) {
+        let word = serde_json::to_string(diff).ok()?;
         write_atomically(&memo, &format!("{word}\n{signature}"));
     }
-    verdict.unwrap_or(false)
+    verdict
 }
 
 fn write_atomically(path: &Path, contents: &str) {
@@ -132,33 +166,36 @@ enum Published {
     Link(PathBuf),
 }
 
-/// `Some(true)` the archive's files exactly, `Some(false)` a difference or no archive to
-/// compare with, `None` a read failed (no verdict).
-fn compare_with_archive(dir: &Path, entries: &[Entry]) -> Option<bool> {
+/// An extra target directory never makes the *copy* safe to share. When that is
+/// the only difference, the planner can use the verified archive instead.
+fn compare_with_archive(dir: &Path, entries: &[Entry]) -> Option<Verdict> {
     let archive = archive_path(dir)?;
     if !archive.is_file() {
-        return Some(false);
+        return Some(Verdict::Edited("no local archive for comparison".into()));
     }
-    let published = read_archive(&archive)?;
-    let mut seen = 0usize;
+    let mut published = read_archive(&archive)?;
+    let mut result = Verdict::Published;
     for e in entries {
-        if e.is_symlink {
-            let target = fs::read_link(&e.path).ok()?;
-            match published.get(&e.rel) {
-                Some(Published::Link(t)) if *t == target => seen += 1,
-                _ => return Some(false),
+        let same = match published.remove(&e.rel) {
+            None if e.rel == Path::new("target") && !e.is_file && !e.is_symlink => {
+                result = Verdict::TargetOnly("extra target/".into());
+                continue;
             }
-        } else if e.is_file {
-            let digest = Sha256::digest_file(&e.path).ok()?;
-            // Cargo unpacks the archive's modes (umask aside); only Unix has the bit.
-            let same_mode = |exec: bool| !cfg!(unix) || exec == e.executable;
-            match published.get(&e.rel) {
-                Some(Published::File(d, exec)) if *d == digest && same_mode(*exec) => seen += 1,
-                _ => return Some(false),
+            None => return Some(Verdict::Edited(format!("extra {}", e.rel.display()))),
+            Some(Published::Link(t)) if e.is_symlink => fs::read_link(&e.path).ok()? == t,
+            Some(Published::File(d, exec)) if e.is_file => {
+                (!cfg!(unix) || exec == e.executable) && Sha256::digest_file(&e.path).ok()? == d
             }
+            _ => false,
+        };
+        if !same {
+            return Some(Verdict::Edited(format!("changed {}", e.rel.display())));
         }
     }
-    Some(seen == published.len())
+    if let Some(path) = published.keys().min() {
+        return Some(Verdict::Edited(format!("missing {}", path.display())));
+    }
+    Some(result)
 }
 
 fn read_archive(path: &Path) -> Option<HashMap<PathBuf, Published>> {

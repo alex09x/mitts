@@ -7,6 +7,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import tarfile
 import tempfile
@@ -162,30 +163,77 @@ def verify_archive(archive, target, tag, sha):
         version = run([binary, "--version"]).stdout.strip()
         if version != f"mitts {tag[1:]} ({sha})":
             raise ValueError("Installed signed binary has wrong version/source")
-        project = root / "project"
-        (project / "src").mkdir(parents=True)
-        (project / "Cargo.toml").write_text(
-            '[package]\nname="signed-smoke"\nversion="0.0.0"\nedition="2021"\n'
-        )
-        (project / "src/lib.rs").write_text(
-            "pub fn answer() -> u8 { 42 }\n#[test] fn ok() { assert_eq!(answer(),42); }\n"
-        )
-        run(
-            [
-                binary,
-                "test",
-                "--no-run",
-                "--manifest-path",
-                project / "Cargo.toml",
-                "--cache-dir",
-                root / "cache",
-            ],
-            timeout=180,
-        )
+        wrapper_smoke(binary, root)
     print(
         "Developer ID, hardened runtime, accepted ticket and signed CLI compiler smoke passed:",
         target,
     )
+
+
+def wrapper_smoke(binary, root):
+    project = root / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "Cargo.toml").write_text(
+        '[package]\nname="signed-smoke"\nversion="0.0.0"\nedition="2021"\n'
+    )
+    (project / "src/lib.rs").write_text(
+        "pub fn answer() -> u8 { 42 }\n#[test] fn ok() { assert_eq!(answer(),42); }\n"
+    )
+    wrapper = build_wrapper(binary, root)
+    run(
+        [
+            binary,
+            "test",
+            "--no-run",
+            "--manifest-path",
+            project / "Cargo.toml",
+            "--cache-dir",
+            root / "cache",
+        ],
+        env={
+            **os.environ,
+            "RUSTC_WRAPPER": str(wrapper),
+            "MITTS_PROBE_DIR": str(root),
+            "DYLD_FALLBACK_LIBRARY_PATH": str(root),
+        },
+        timeout=180,
+    )
+    if not (root / "wrapper-ran").is_file():
+        raise ValueError("The signed CLI did not pass the DYLD path to its compiler wrapper")
+
+
+def build_wrapper(binary, root):
+    # A platform shell can strip DYLD_* by itself. Use a native wrapper and launch
+    # the signed CLI directly from Python in this job, which has no signing keys.
+    project = root / "wrapper"
+    (project / "src").mkdir(parents=True)
+    (project / "Cargo.toml").write_text(
+        '[package]\nname="probe"\nversion="0.0.0"\nedition="2021"\n'
+    )
+    (project / "src/main.rs").write_text(
+        """use std::{env, fs, path::PathBuf, process};
+fn main() {
+    let root = PathBuf::from(env::var_os("MITTS_PROBE_DIR").unwrap());
+    let paths = env::var_os("DYLD_FALLBACK_LIBRARY_PATH").expect("missing DYLD path");
+    assert!(env::split_paths(&paths).any(|p| p == root));
+    let mut args = env::args_os().skip(1);
+    let mut cmd = process::Command::new(args.next().unwrap());
+    let rest: Vec<_> = args.collect();
+    if rest.iter().any(|arg| arg == "--crate-name") {
+        fs::write(root.join("wrapper-ran"), b"ok").unwrap();
+    }
+    process::exit(cmd.args(rest).status().unwrap().code().unwrap_or(1));
+}
+"""
+    )
+    run(
+        [
+            binary, "build", "--offline", "--manifest-path", project / "Cargo.toml",
+            "--target-dir", root / "wrapper-target", "--cache-dir", root / "wrapper-cache",
+        ],
+        timeout=180,
+    )
+    return root / "wrapper-target/debug/probe"
 
 
 def main():

@@ -53,6 +53,14 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
     );
     let wrappers = crate::adapter::rust::compiler_wrappers::compiler_wrappers(&config_dir, true)?;
     let mut uncached_opt = opt.clone();
+    uncached_opt.build_warnings = super::build_warnings::load(&config_dir)?;
+    if matches!(
+        uncached_opt.build_warnings,
+        super::build_warnings::Policy::Deny(_)
+    ) {
+        // A fast lock has no diagnostics. Restore the units and check their messages.
+        uncached_opt.fast_lock = Some(false);
+    }
     if cfg!(windows) && opt.native_linker.is_some() {
         // Linker-read PDBs and manifests are not yet represented in the fast-lock inputs.
         uncached_opt.fast_lock = Some(false);
@@ -292,6 +300,23 @@ pub fn build(opt: &RustBuildOptions) -> Result<(BuildPlan, ActionResult)> {
         }
     })?;
 
+    if !opt.quiet && crate::core::verbosity::level() < 2 {
+        let mut shown = std::collections::HashSet::new();
+        for unit in &explanation.units {
+            if shown.insert(&unit.package_id) {
+                if let Some(reason) = unit
+                    .manifest_path
+                    .parent()
+                    .and_then(super::registry_copy_manifest::edited_reason)
+                {
+                    eprintln!(
+                        "[mitts] {}: edited copy ({reason}), not shared",
+                        unit.package_id
+                    );
+                }
+            }
+        }
+    }
     if is_verbose {
         println!(
             "[mitts::plan] Planned {} units. Deriving action keys...",

@@ -7,6 +7,7 @@
 import io
 import json
 import os
+import plistlib
 import tarfile
 import tempfile
 import unittest
@@ -236,6 +237,16 @@ class ApplePolicyTests(unittest.TestCase):
                 yield {"identity": "fixture", "keychain": "fixture", "auth": []}
 
             def run(args, **kwargs):
+                if args[0] == "codesign":
+                    if Path(args[-1]).name == "mitts":
+                        self.assertIn("--entitlements", args)
+                        path = Path(args[args.index("--entitlements") + 1])
+                        self.assertEqual(
+                            plistlib.loads(path.read_bytes()),
+                            {"com.apple.security.cs.allow-dyld-environment-variables": True},
+                        )
+                    else:
+                        self.assertNotIn("--entitlements", args)
                 if "submit" in args:
                     archive = Path(args[3])
                     with zipfile.ZipFile(archive) as content:

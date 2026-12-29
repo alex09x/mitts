@@ -151,6 +151,7 @@ pub fn confirm(dir: &Path) -> bool {
 
 /// Forgets what earlier plans in this process found; called when a plan starts.
 pub fn reset() {
+    super::cargo_registry_verify::reset();
     *STATES.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
@@ -281,6 +282,20 @@ fn collect(dir: &Path, rel: &Path, out: &mut Vec<super::cargo_registry_verify::E
         };
         let child = rel.join(&name);
         let kind = meta.file_type();
+        // Only the archive can be used for sharing when the unpacked copy has
+        // extra build output. No need to walk gigabytes of it to decide that.
+        if kind.is_dir() && child == Path::new("target") {
+            out.push(super::cargo_registry_verify::Entry {
+                rel: child,
+                path: entry.path(),
+                stamp_ns: stamp(&meta),
+                len: meta.len(),
+                is_file: false,
+                is_symlink: false,
+                executable: false,
+            });
+            continue;
+        }
         if kind.is_dir() {
             if !collect(&entry.path(), &child, out) {
                 return false;
