@@ -11,99 +11,24 @@
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
-fn manifest_matches_package(toml_path: &Path, name: &str, version: &str) -> bool {
-    if !toml_path.is_file() {
-        return false;
-    }
-    let Ok(toml) = super::manifest::CargoToml::from_file(toml_path) else {
-        return false;
-    };
-    toml.package
-        .as_ref()
-        .is_some_and(|pkg| pkg.name == name && pkg.version.as_deref().unwrap_or("0.0.0") == version)
-}
-
-fn find_in_git_checkouts(
-    git_src: &Path,
-    name: &str,
-    version: &str,
-    expected_hash: &str,
-) -> Option<PathBuf> {
-    if !git_src.is_dir() {
-        return None;
-    }
-    for repo in std::fs::read_dir(git_src).ok()?.flatten() {
-        let Ok(commits) = std::fs::read_dir(repo.path()) else {
-            continue;
-        };
-        for commit in commits.flatten() {
-            let commit_dir_name = commit.file_name();
-            let commit_str = commit_dir_name.to_string_lossy();
-            if commit_str.starts_with('.')
-                || (!expected_hash.starts_with(commit_str.as_ref())
-                    && !commit_str.starts_with(expected_hash))
-            {
-                continue;
-            }
-            let commit_path = commit.path();
-            if !commit_path.is_dir() || super::git_checkout::may_be_filtered(&commit_path) {
-                continue;
-            }
-            if let Some(found) = find_package_in_checkout(&commit_path, name, version) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
-/// Finds the package inside one checked-out commit anywhere in the tree, like Cargo's git
-/// source (`ops::read_packages`): every directory is searched except hidden ones and a
-/// `target` directory beside a manifest. zed's livekit dependency has `webrtc-sys-build` in
-/// `webrtc-sys/build`, a package inside another package's directory. Shallower directories
-/// are searched first, so the package nearest the root wins.
-pub(crate) fn find_package_in_checkout(
-    commit_path: &Path,
-    name: &str,
-    version: &str,
-) -> Option<PathBuf> {
-    search_checkout(commit_path, |m| manifest_matches_package(m, name, version))
-}
-
-pub(crate) fn search_checkout(
-    commit_path: &Path,
-    matches: impl Fn(&Path) -> bool,
-) -> Option<PathBuf> {
-    let mut queue = std::collections::VecDeque::from([commit_path.to_path_buf()]);
-    while let Some(dir) = queue.pop_front() {
-        let has_manifest = dir.join("Cargo.toml").is_file();
-        if has_manifest && matches(&dir.join("Cargo.toml")) {
-            return Some(dir);
-        }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut subdirs: Vec<PathBuf> = entries
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .filter(|e| {
-                let n = e.file_name();
-                let n = n.to_string_lossy();
-                !n.starts_with('.') && !(n == "target" && has_manifest)
-            })
-            .map(|e| e.path())
-            .collect();
-        subdirs.sort();
-        queue.extend(subdirs);
-    }
-    None
-}
+mod git;
+use git::find_in_git_checkouts;
+pub(crate) use git::{find_package_in_checkout, search_checkout};
 
 /// Searches standard Mitts source store (`SourceStore::has_source` requiring `.mitts-ok` + `Cargo.toml`),
 /// `RegistryLookup::find_in_src` (`$CARGO_HOME/registry/src/index.crates.io-*` requiring `.cargo-ok`),
 /// or `$CARGO_HOME/git/checkouts` (when `source` is `git+...#<rev>`).
 pub fn find_crate_source_dir(name: &str, version: &str, source: Option<&str>) -> Option<PathBuf> {
-    find_crate_source_dir_with_store(name, version, source, None)
+    find_crate_source_dir_with_store(name, version, source, None).or_else(|| {
+        // This public lookup is read-only. Builds use the store lookup below and
+        // materialize the pinned tree before reading a Cargo checkout (#455).
+        let (_, rev) = source?.strip_prefix("git+")?.split_once('#')?;
+        if rev.is_empty() {
+            return None;
+        }
+        let home = crate::core::SourceStore::active_cargo_home()?;
+        find_in_git_checkouts(&home.join("git/checkouts"), name, version, rev)
+    })
 }
 
 pub(crate) fn find_crate_source_dir_with_store(
@@ -118,7 +43,10 @@ pub(crate) fn find_crate_source_dir_with_store(
 
     match source {
         Some(s) if s.starts_with("git+") || s == "git" => {
-            let expected_hash = s.split('#').nth(1).filter(|h| !h.is_empty())?;
+            let git = super::git_source::GitSource::parse(s)?;
+            if git.precise.is_empty() {
+                return None;
+            }
             let sources_root = store
                 .map(|st| st.root().to_path_buf())
                 .unwrap_or_else(SourceStore::default_root);
@@ -128,14 +56,11 @@ pub(crate) fn find_crate_source_dir_with_store(
             if SourceStore::is_valid_source_dir(&vendored) {
                 return Some(vendored);
             }
-            let mitts_git = GitSourceStore::beside_sources(&sources_root).checkouts_dir();
-            if let Some(dir) = find_in_git_checkouts(&mitts_git, name, version, expected_hash) {
-                return Some(dir);
+            let git_store = GitSourceStore::beside_sources(&sources_root);
+            if !git_store.has_checkout(&git) {
+                return None;
             }
-            let git_src = SourceStore::active_cargo_home()?
-                .join("git")
-                .join("checkouts");
-            find_in_git_checkouts(&git_src, name, version, expected_hash)
+            find_package_in_checkout(&git_store.checkout_dir(&git), name, version)
         }
         Some(s) if CrateFetcher::is_crates_io_registry_source(s) => {
             let store_root = store

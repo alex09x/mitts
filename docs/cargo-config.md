@@ -13,7 +13,7 @@ holds its `.cargo` directory.
 |---|---|---|
 | `build.jobs` | `CARGO_BUILD_JOBS` | Below `-j` and `MITTS_JOBS`. Negative: that many CPUs fewer. `"default"`: all CPUs. |
 | `build.rustc` | `CARGO_BUILD_RUSTC` | `RUSTC` wins over it. |
-| `build.warnings` | `CARGO_BUILD_WARNINGS` | `warn` (default) shows compiler warnings. `allow` hides them. `deny` fails the build with exit code 101, including when a cached crate has warnings. A build script's own `cargo:warning` message does not fail the build. |
+| `build.warnings` | `CARGO_BUILD_WARNINGS` | `warn` (default) shows compiler warnings. `allow` hides them. `deny` fails the build with exit code 101, including when a cached crate has warnings. After a successful build with `deny`, an unchanged build can use the fast lock. Changing the policy forces a fresh check. A build script's own `cargo:warning` message does not fail the build. |
 | `build.rustdoc` | `CARGO_BUILD_RUSTDOC` | `RUSTDOC` wins over it. |
 | `build.rustflags`, `target.<triple>.rustflags`, `target.'cfg(..)'.rustflags` | `CARGO_BUILD_RUSTFLAGS`, `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` | `CARGO_ENCODED_RUSTFLAGS` / `RUSTFLAGS` win. |
 | `build.rustdocflags`, `target.<triple>.rustdocflags` | `CARGO_BUILD_RUSTDOCFLAGS` | `CARGO_ENCODED_RUSTDOCFLAGS` / `RUSTDOCFLAGS` win. Used by doctests. |

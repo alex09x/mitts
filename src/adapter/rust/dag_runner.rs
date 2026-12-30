@@ -355,6 +355,7 @@ pub fn run_native_dag_build(
     let inputs_incomplete = !success
         || report::report(
             opt,
+            &dag,
             actions.len(),
             &compiled_actions,
             &cached_actions,

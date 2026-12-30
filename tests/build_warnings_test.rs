@@ -17,9 +17,9 @@ fn run(dir: &Path, args: &[&str], policy: Option<&str>) -> Output {
     cmd.current_dir(dir)
         .args(args)
         .arg("--offline")
-        .env("MITTS_CACHE_DIR", dir.join("store"))
+        .env("MITTS_CACHE_DIR", dir.parent().unwrap().join("store"))
         .env("MITTS_FAST_LOCK", "1")
-        .env("CARGO_HOME", dir.join("cargo"))
+        .env("CARGO_HOME", dir.parent().unwrap().join("cargo"))
         .env_remove("CARGO_BUILD_WARNINGS")
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("RUSTFLAGS")
@@ -33,8 +33,9 @@ fn run(dir: &Path, args: &[&str], policy: Option<&str>) -> Output {
 
 fn project(src: &str) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    fs::create_dir(dir.join("src")).unwrap();
+    // Keep writes to the cache out of the directories the fast lock watches.
+    let dir = temp.path().join("project");
+    fs::create_dir_all(dir.join("src")).unwrap();
     fs::create_dir(dir.join(".cargo")).unwrap();
     fs::write(
         dir.join("Cargo.toml"),
@@ -49,7 +50,7 @@ fn project(src: &str) -> tempfile::TempDir {
 fn warnings_apply_to_fresh_and_cached_builds() {
     for command in ["build", "check"] {
         let temp = project("pub fn demo() { let unused = 1; }");
-        let dir = temp.path();
+        let dir = &temp.path().join("project");
         let args = &[command];
         assert!(run(dir, args, None).status.success());
         for _ in 0..2 {
@@ -83,9 +84,43 @@ fn warnings_apply_to_fresh_and_cached_builds() {
 }
 
 #[test]
+fn clean_deny_builds_take_the_fast_lock_only_after_checking_warnings() {
+    for command in ["build", "check"] {
+        for config in [true, false] {
+            let temp = project("pub fn clean() {}");
+            let dir = &temp.path().join("project");
+            let setting = if config {
+                fs::write(dir.join(".cargo/config.toml"), "[build]\nwarnings='deny'").unwrap();
+                None
+            } else {
+                Some("deny")
+            };
+            let args = &[command, "--workspace"];
+            for fast in [false, true, true] {
+                let out = run(dir, args, setting);
+                let text = String::from_utf8_lossy(&out.stderr);
+                assert!(out.status.success(), "{text}");
+                assert_eq!(text.contains("fast_lock=1"), fast, "{command}: {text}");
+            }
+            let src = dir.join("src/lib.rs");
+            fs::write(&src, "pub fn edited() { let unused = 1; }").unwrap();
+            assert_eq!(run(dir, args, setting).status.code(), Some(101));
+            for policy in ["allow", "warn"] {
+                assert!(run(dir, args, Some(policy)).status.success());
+                assert_eq!(run(dir, args, setting).status.code(), Some(101));
+            }
+            fs::write(src, "pub fn fixed() {}").unwrap();
+            assert!(run(dir, args, setting).status.success());
+            let out = run(dir, args, setting);
+            assert!(String::from_utf8_lossy(&out.stderr).contains("fast_lock=1"));
+        }
+    }
+}
+
+#[test]
 fn warnings_in_build_script_code_are_distinct_from_script_messages() {
     let temp = project("");
-    let dir = temp.path();
+    let dir = &temp.path().join("project");
     let path = dir.join("build.rs");
     fs::write(&path, r#"fn main(){println!("cargo:warning=notice");}"#).unwrap();
     assert!(run(dir, &["build"], Some("deny")).status.success());
