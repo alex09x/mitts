@@ -64,6 +64,15 @@ pub fn compute_options_hash(
         opt.effective_diagnostic_format(),
         opt.cache_dir,
     );
+    // Only successful builds record a fast lock. In deny mode that proves all
+    // diagnostics (including cache hits) passed the policy. Never borrow a lock
+    // from a more permissive run. The unit keys themselves can still be reused.
+    use super::super::build_warnings::Policy;
+    payload.push_str(match &opt.build_warnings {
+        Policy::Deny(_) => "|warnings=deny",
+        Policy::Warn => "|warnings=warn",
+        Policy::Allow => "|warnings=allow",
+    });
     if super::super::remote::enabled() {
         payload.push_str("|s3_source_remap_v2");
     }
