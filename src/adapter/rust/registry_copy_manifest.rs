@@ -41,7 +41,9 @@ pub(crate) fn with_published_dependencies(
     fetcher: Option<&CrateFetcher>,
     fetch: &FetchOptions,
 ) -> CargoToml {
-    if !crate::core::cargo_registry_copy::is_edited(dir) {
+    if pkg.source.as_deref().is_some_and(|s| s.starts_with("git+"))
+        || !crate::core::cargo_registry_copy::is_edited(dir)
+    {
         return toml;
     }
     let published = fetcher

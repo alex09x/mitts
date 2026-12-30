@@ -159,11 +159,12 @@ pub(super) fn may_be_filtered(checkout: &Path) -> bool {
     fs::read(checkout.join(MITTS_OK_MARKER)).is_ok_and(|text| text.is_empty())
 }
 
-/// What the keys of the package `id` have if it comes from a Git repository: an older version of
-/// Mitts may have compiled what a filter made of its files.
+/// The checkout policy is an input to Git crates and their build scripts.
 pub(super) fn key_mark(id: &str) -> Option<&'static str> {
     let source = super::features::parse_package_id_source(id)?;
-    source.starts_with("git+").then_some("files:as-committed")
+    // Earlier releases could build from mutable Cargo worktrees, including a
+    // nested package whose own directory had no marker. Retire those entries.
+    source.starts_with("git+").then_some("files:pinned-tree-v2")
 }
 
 #[cfg(test)]
