@@ -15,6 +15,9 @@
 
 #![cfg(unix)]
 
+#[path = "support/mock_registry.rs"]
+mod mock_registry;
+
 use std::fs;
 use std::io::Read;
 use std::os::fd::FromRawFd;
@@ -72,6 +75,10 @@ fn open_pty() -> (i32, i32) {
 
 /// Runs `mitts build` with stdin and stderr on a terminal; returns (success, stderr bytes).
 fn build_on_terminal(dir: &Path, env: &[(&str, &str)]) -> (bool, String) {
+    on_terminal(dir, &["build", "--offline"], env)
+}
+
+fn on_terminal(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (bool, String) {
     let cache = TempDir::new().unwrap();
     let (master, slave) = open_pty();
     let (stdin, stderr) = unsafe {
@@ -82,7 +89,8 @@ fn build_on_terminal(dir: &Path, env: &[(&str, &str)]) -> (bool, String) {
     };
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mitts"));
     cmd.current_dir(dir)
-        .args(["build", "--offline", "--cache-dir"])
+        .args(args)
+        .arg("--cache-dir")
         .arg(cache.path())
         .env("CARGO_HOME", dir.join("cargo-home"))
         .env("TERM", "xterm-256color")
@@ -118,6 +126,93 @@ fn build_on_terminal(dir: &Path, env: &[(&str, &str)]) -> (bool, String) {
 
 fn shown(out: &str) -> String {
     out.replace('\x1b', "\\e")
+}
+
+#[test]
+fn the_suggestion_pass_does_not_repeat_the_final_error() {
+    let pkg = package("");
+    let file = pkg.path().join("Cargo.toml");
+    let manifest = fs::read_to_string(&file).unwrap();
+    fs::write(
+        file,
+        format!("{manifest}[dependencies]\nmissingterminalprobe = \"1\"\n"),
+    )
+    .unwrap();
+    let (ok, out) = on_terminal(
+        pkg.path(),
+        &["clippy", "--fix", "--allow-no-vcs", "--offline"],
+        &[],
+    );
+    assert!(!ok);
+    let errors = out
+        .lines()
+        .filter(|line| line.contains("missingterminalprobe"))
+        .count();
+    assert_eq!(errors, 1, "{}", shown(&out));
+}
+
+#[test]
+fn clippy_fix_shows_the_download_during_the_suggestion_pass() {
+    let dep = mock_registry::version("termprobe", "1.0.0");
+    let (_, checksum) = mock_registry::archive(&dep);
+    let registry = mock_registry::serve(vec![dep]);
+    for (extra, when, visible) in [
+        (&[][..], "auto", true),
+        (&["--fix", "--allow-no-vcs"][..], "auto", true),
+        (&["--fix", "--allow-no-vcs", "--quiet"][..], "always", false),
+        (&["--fix", "--allow-no-vcs"][..], "never", false),
+    ] {
+        let pkg = package("pub fn answer() -> u32 { 42 }\n");
+        let file = pkg.path().join("Cargo.toml");
+        let manifest = fs::read_to_string(&file).unwrap();
+        fs::write(
+            file,
+            format!("{manifest}[dependencies]\ntermprobe = \"1\"\n"),
+        )
+        .unwrap();
+        fs::write(
+            pkg.path().join("Cargo.lock"),
+            format!(
+                r#"version = 4
+[[package]]
+name = "osc"
+version = "0.1.0"
+dependencies = ["termprobe"]
+[[package]]
+name = "termprobe"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "{checksum}"
+"#
+            ),
+        )
+        .unwrap();
+        let before = registry.requests().len();
+        let (ok, out) = on_terminal(
+            pkg.path(),
+            &[&["clippy"][..], extra].concat(),
+            &[
+                ("MITTS_SPARSE_INDEX_URL", "http://127.0.0.1:9"),
+                ("MITTS_CRATES_IO_URL", &registry.url),
+                ("CARGO_TERM_PROGRESS_WHEN", when),
+                ("MITTS_NET_RETRY", "0"),
+            ],
+        );
+        assert!(ok, "{}", shown(&out));
+        assert!(registry.requests()[before..]
+            .iter()
+            .any(|r| r.path.ends_with(".crate")));
+        assert_eq!(
+            out.contains("Fetching"),
+            visible,
+            "{extra:?} {}",
+            shown(&out)
+        );
+        if visible {
+            assert!(out.contains("0/1"), "{}", shown(&out));
+        }
+        assert!(!out.contains("compiler-artifact"), "{}", shown(&out));
+    }
 }
 
 #[test]

@@ -19,6 +19,10 @@ use std::process::Command;
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct FmtArgs {
+    /// Print the selected rustfmt version
+    #[arg(long)]
+    pub version: bool,
+
     /// Path to Cargo.toml
     #[arg(long)]
     pub manifest_path: Option<PathBuf>,
@@ -146,6 +150,9 @@ fn collect_package_source_files(pkg_dir: &Path, toml: &CargoToml, files: &mut Ve
 }
 
 pub fn handle_fmt(args: &FmtArgs) -> i32 {
+    if args.version {
+        return super::project_info::tool_version(&resolve_rustfmt());
+    }
     let start = std::time::Instant::now();
     let mut opt = RustBuildOptions {
         manifest_path: crate::cli::manifest_discovery::discover_manifest(&args.manifest_path),

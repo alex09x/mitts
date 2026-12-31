@@ -39,6 +39,10 @@ pub(super) fn apply_linker(
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct BuildFlags {
+    /// Private progress records for the parent running the fix loop.
+    #[arg(long, hide = true)]
+    pub mitts_fix_progress: bool,
+
     /// Write a per-unit timing report to target/cargo-timings (html by default; html,json)
     #[arg(long, value_name = "FMTS", num_args = 0..=1, require_equals = true, default_missing_value = "html")]
     pub timings: Option<String>,

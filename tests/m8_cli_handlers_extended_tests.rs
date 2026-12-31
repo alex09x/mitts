@@ -173,6 +173,7 @@ fn test_m8_cli_fmt_and_run_library() {
     fs::write(src_dir.join("lib.rs"), "pub fn ok() {}\n").unwrap();
 
     let fmt_args = FmtArgs {
+        version: false,
         manifest_path: Some(cargo_toml.clone()),
         package: None,
         check: true,

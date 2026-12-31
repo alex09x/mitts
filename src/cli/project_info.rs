@@ -249,6 +249,17 @@ pub fn local_package_dirs(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(members.into_iter().map(|m| (m.name, m.dir)).collect())
 }
 
+/// Probes should work outside a project and use the same executable as the command.
+pub(super) fn tool_version(tool: &std::path::Path) -> i32 {
+    match std::process::Command::new(tool).arg("--version").status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => {
+            eprintln!("error: could not run {} --version: {error}", tool.display());
+            1
+        }
+    }
+}
+
 pub fn handle_version(args: &VersionArgs) -> i32 {
     println!("mitts {}", super::version_string());
     if args.verbose > 0 {

@@ -144,6 +144,7 @@ pub enum Commands {
     Update(lock_cmds::UpdateArgs),
 
     /// Display a tree visualization of a dependency graph
+    #[command(version = MITTS_VERSION, display_name = "mitts")]
     Tree(tree::TreeArgs),
 
     /// Add dependencies to a Cargo.toml manifest file

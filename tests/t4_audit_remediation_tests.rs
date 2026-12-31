@@ -273,6 +273,7 @@ fn test_b3_nb3_fmt_discovers_only_target_roots_and_ignores_fixture_rs() {
     write_file(&proj, "tests/ui/broken.rs", broken_contents);
 
     let fmt_args = FmtArgs {
+        version: false,
         manifest_path: Some(proj.join("Cargo.toml")),
         package: None,
         check: false,
