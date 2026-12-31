@@ -48,16 +48,17 @@ pub fn load(manifest: &[u8], dir: &Path) -> Result<Table> {
     if let Some(package) = table.get_mut("package").and_then(Value::as_table_mut) {
         let shared = workspace.get("package").and_then(Value::as_table);
         for (key, value) in package.iter_mut().filter(|(_, value)| inherits(value)) {
-            let found = shared
-                .and_then(|shared| shared.get(key))
-                .with_context(|| format!("`workspace.package.{key}` was not defined"))?;
-            *value = match (key.as_str(), found.as_str()) {
+            use crate::adapter::rust::manifest_inherit::{from_package, readme};
+            let found = shared.and_then(|shared| shared.get(key));
+            *value = match (key.as_str(), found) {
                 // Declared relative to the workspace root.
-                ("readme" | "license-file", Some(path)) => {
-                    crate::adapter::rust::manifest_inherit::from_package(dir, root_dir, path).into()
+                ("readme", _) => readme::inherited(dir, root_dir, found).map(Value::String),
+                ("license-file", Some(Value::String(path))) => {
+                    Some(from_package(dir, root_dir, path).into())
                 }
-                _ => found.clone(),
-            };
+                _ => found.cloned(),
+            }
+            .with_context(|| format!("`workspace.package.{key}` was not defined"))?;
         }
     }
     let member_disables_defaults = table

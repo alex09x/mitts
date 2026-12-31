@@ -69,9 +69,7 @@ fn dependencies(table: &toml::Table, target: Option<&str>, out: &mut Vec<Value>)
 /// The package's readme: the declared one, else the first default name that exists.
 pub fn readme<'a>(package: &'a toml::Table, package_dir: &Path) -> Result<Option<&'a str>> {
     Ok(match package.get("readme") {
-        None => ["README.md", "README.txt", "README"]
-            .into_iter()
-            .find(|name| package_dir.join(name).is_file()),
+        None => crate::adapter::rust::manifest_inherit::readme::default_name(package_dir),
         Some(toml::Value::Boolean(false)) => None,
         Some(toml::Value::Boolean(true)) => Some("README.md"),
         Some(toml::Value::String(value)) => Some(value.as_str()),

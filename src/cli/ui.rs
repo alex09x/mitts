@@ -11,6 +11,8 @@
 use anstream::{eprintln, println};
 use indicatif::{ProgressBar, ProgressStyle};
 
+pub mod download;
+
 pub struct Ui;
 
 impl Ui {

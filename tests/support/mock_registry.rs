@@ -163,6 +163,7 @@ pub fn serve(published: Vec<Published>) -> Registry {
     let mut search: Vec<serde_json::Value> = Vec::new();
     for p in &published {
         let (bytes, sum) = archive(p);
+        routes.insert(format!("/{0}/{0}-{1}.crate", p.name, p.vers), bytes.clone());
         routes.insert(format!("/dl/{}/{}/download", p.name, p.vers), bytes);
         let mut more = p
             .rust_version

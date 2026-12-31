@@ -89,7 +89,13 @@ pub struct UpdateArgs {
 }
 
 pub fn status(word: &str, message: &str) {
-    eprintln!("{word:>12} {message}");
+    use crate::cli::Ui;
+    let style = if word == "Removing" {
+        Ui::BOLD_RED
+    } else {
+        Ui::BOLD_GREEN
+    };
+    anstream::eprintln!("{style}{word:>12}{} {message}", Ui::RESET);
 }
 
 fn report(result: Result<()>) -> i32 {
@@ -386,48 +392,4 @@ fn print_changes(changes: &[Change], show_adding: bool) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn lock(pkgs: &[(&str, &str)]) -> CargoLock {
-        CargoLock {
-            version: 4,
-            packages: pkgs
-                .iter()
-                .map(|(n, v)| CargoLockPackage {
-                    name: n.to_string(),
-                    version: v.to_string(),
-                    source: Some("registry+https://github.com/rust-lang/crates.io-index".into()),
-                    checksum: None,
-                    dependencies: Vec::new(),
-                })
-                .collect(),
-            unused_patches: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn changes_are_named_like_cargo() {
-        let old = lock(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")]);
-        let new = lock(&[("a", "1.0.1"), ("c", "1.0.0"), ("d", "2.0.0")]);
-        assert_eq!(
-            diff(Some(&old), &new),
-            [
-                Change::Updating("a".into(), "1.0.0".into(), "1.0.1".into()),
-                Change::Removing("b".into(), "1.0.0".into()),
-                Change::Adding("d".into(), "2.0.0".into()),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_selected_package_and_with_recursive_its_dependencies_are_freed() {
-        let mut old = lock(&[("a", "1.0.0"), ("b", "1.0.0"), ("c", "1.0.0")]);
-        old.packages[0].dependencies = vec!["b".into()];
-        let kept = without(&old, &["a".into()], false).unwrap();
-        assert_eq!(kept.packages.len(), 2);
-        let kept = without(&old, &["a".into()], true).unwrap();
-        assert_eq!(kept.packages.len(), 1);
-        assert!(without(&old, &["zzz".into()], false).is_err());
-    }
-}
+mod tests;

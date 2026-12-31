@@ -235,7 +235,7 @@ impl CrateFetcher {
         if pkgs.is_empty() {
             return Ok(0);
         }
-        let pb = crate::cli::Ui::create_progress_bar(pkgs.len() as u64, "📥 Cloning");
+        let pb = crate::cli::ui::download::Download::new(pkgs.len() as u64, "📥 Cloning");
         let next = AtomicUsize::new(0);
         let first_error = Mutex::new(None::<anyhow::Error>);
         std::thread::scope(|s| {
@@ -409,7 +409,7 @@ impl CrateFetcher {
             });
         }
 
-        let pb = Arc::new(crate::cli::Ui::create_progress_bar(
+        let pb = Arc::new(crate::cli::ui::download::Download::new(
             to_fetch.len() as u64,
             "📦 Fetching",
         ));

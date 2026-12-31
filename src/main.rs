@@ -70,6 +70,9 @@ fn main() -> ExitCode {
     mitts::core::verbosity::set(cli.command.verbose());
     // `--timings`, `--slow-units`, ...: options of the commands that compile.
     let flags = cli.command.build_flags().cloned().unwrap_or_default();
+    if flags.mitts_fix_progress {
+        mitts::cli::ui::download::relay_to_parent();
+    }
     mitts::adapter::rust::rust_version::set_ignored(cli.command.ignore_rust_version());
     if std::env::var("MITTS_LINK_TIMING").as_deref() != Ok("0") {
         mitts::adapter::rust::link_timing::enable();

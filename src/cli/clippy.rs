@@ -19,6 +19,10 @@ use std::path::PathBuf;
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct ClippyArgs {
+    /// Print the selected Clippy driver's version
+    #[arg(short = 'V', long)]
+    pub version: bool,
+
     /// Path to Cargo.toml
     #[arg(long)]
     pub manifest_path: Option<PathBuf>,
@@ -189,6 +193,11 @@ pub struct ClippyArgs {
 mod fix;
 
 pub fn handle_clippy(args: &ClippyArgs) -> i32 {
+    if args.version {
+        return super::project_info::tool_version(
+            &crate::adapter::rust::compiler_resolve::resolve_clippy_driver(),
+        );
+    }
     if let Err(error) = crate::adapter::rust::cargo_config_cli::set(&args.config) {
         eprintln!("error: {error:#}");
         return 101;

@@ -13,7 +13,8 @@
 
 use super::FixArgs;
 use anyhow::{Context, Result};
-use std::process::{Command, Output, Stdio};
+use std::io::IsTerminal;
+use std::process::{Command, Output};
 
 /// With `json` the diagnostics are for `mitts fix` to read. Without it the user sees the run, and
 /// everything asked of the command holds: how much it prints, in which format, the reports.
@@ -26,8 +27,15 @@ pub(super) fn run_check(args: &FixArgs, lint_flags: &[String], json: bool) -> Re
         "check"
     });
     cmd.args(crate::cli::child_args::child_args());
+    let relay = json
+        && !args.quiet
+        && std::io::stderr().is_terminal()
+        && crate::cli::progress_when::progress_shown();
     if json {
         cmd.args(["--message-format", "json"]);
+        if relay {
+            cmd.arg("--mitts-fix-progress");
+        }
     } else {
         if let Some(format) = &args.message_format {
             cmd.args(["--message-format", format]);
@@ -122,8 +130,9 @@ pub(super) fn run_check(args: &FixArgs, lint_flags: &[String], json: bool) -> Re
         cmd.arg("--");
         cmd.args(clippy_args);
     }
-    if json {
-        cmd.stderr(Stdio::piped());
+    if relay {
+        crate::cli::ui::download::capture(cmd).context("run mitts check")
+    } else if json {
         cmd.output().context("run mitts check")
     } else {
         let status = cmd.status().context("run mitts check")?;

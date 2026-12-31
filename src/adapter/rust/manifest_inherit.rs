@@ -13,6 +13,8 @@ use super::manifest_models::TomlDependency;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod readme;
+
 /// The `[package]` keys a manifest marks `{ workspace = true }` (`edition.workspace = true`
 /// or `edition = { workspace = true }`), the only ones Cargo fills from
 /// `[workspace.package]`. The typed manifest has already folded that marker into `None`,
@@ -135,12 +137,21 @@ pub fn resolve_inherited_workspace_fields(manifest: &mut CargoToml, path: &Path)
     };
 
     if let Some(ref mut pkg) = manifest.package {
+        let opted = inherited_package_fields(path);
+        let dir = path.parent().unwrap_or(Path::new("."));
+        // Cargo uses native path separators for inherited package variables.
+        let native = |name: String| {
+            let path: PathBuf = Path::new(&name).components().collect();
+            path.to_string_lossy().into_owned()
+        };
+        if opted.contains("readme") {
+            let declared = ws.package.as_ref().and_then(|p| p.get("readme"));
+            pkg.readme = Some(native(
+                readme::inherited(dir, &ws_root, declared).unwrap_or_default(),
+            ));
+        }
         if let Some(ref ws_pkg) = ws.package {
-            // Cargo inherits a `[workspace.package]` field only where the member wrote
-            // `field.workspace = true`; a member that leaves `rust-version` out has none,
-            // whatever the workspace declares. winnow's fuzz package did, Mitts gave it the
-            // workspace's 1.65.0, and clippy's `incompatible_msrv` fired under Mitts alone.
-            let opted = inherited_package_fields(path);
+            // A member that omits rust-version has none, whatever the workspace declares.
             if pkg.edition.is_none() && opted.contains("edition") {
                 if let Some(toml::Value::String(ref ed)) = ws_pkg.get("edition") {
                     pkg.edition = Some(ed.clone());
@@ -171,20 +182,9 @@ pub fn resolve_inherited_workspace_fields(manifest: &mut CargoToml, path: &Path)
                     *field = text(key);
                 }
             }
-            // Declared relative to the workspace root. Cargo resolves such a path, which gives
-            // it the separators of the platform (`..\LICENSE` on Windows).
-            let native = |path: String| {
-                let path: PathBuf = Path::new(&path).components().collect();
-                path.to_string_lossy().into_owned()
-            };
-            for (key, field) in [
-                ("license-file", &mut pkg.license_file),
-                ("readme", &mut pkg.readme),
-            ] {
-                if field.is_none() && opted.contains(key) {
-                    let dir = path.parent().unwrap_or(Path::new("."));
-                    *field = text(key).map(|file| native(from_package(dir, &ws_root, &file)));
-                }
+            if pkg.license_file.is_none() && opted.contains("license-file") {
+                pkg.license_file =
+                    text("license-file").map(|file| native(from_package(dir, &ws_root, &file)));
             }
             if pkg.authors.is_none() && opted.contains("authors") {
                 pkg.authors = ws_pkg.get("authors").and_then(|v| v.as_array()).map(|a| {
