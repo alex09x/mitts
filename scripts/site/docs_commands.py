@@ -75,6 +75,10 @@ FLAG_NOTES = {
 # only, as in Cargo.
 COMMAND_FLAG_NOTES = {
     ("clean", "--dry-run"): "Preview the files that would be removed without deleting them.",
+    ("clippy", "--version"): "Works outside a project, so CI can check for Clippy before checking out the source.",
+    ("fmt", "--version"): "This command accepts only the long form. <code>mitts fmt -V</code> returns an error.",
+    ("tree", "--version"): "Reports the same version as <code>mitts --version</code>.",
+    ("update", "--color"): "Use <code>always</code> or <code>never</code> to force or disable color on status labels such as <code>Updating</code> and <code>Locking</code>.",
     ("fmt", "--verbose"): "Passed on to rustfmt as <code>-v</code>.",
     ("rustc", "--slow-units"): "<code>mitts rustc</code> runs quietly, so no slow-unit lines are printed.",
 }
@@ -92,7 +96,9 @@ COMMANDS = {
     "check": ("Build", "Type-check without producing binaries. Keyed and cached like <code>build</code>, so a second worktree of the same code restores its units instead of checking them again.",
               [("mitts check", "Check the current package."), ("mitts check --workspace --all-targets", "Check every member including tests and benches.")], ""),
     "clippy": ("Build", "Run Clippy over the workspace's own packages. Lint results are cached per unit like compile results.",
-               [("mitts clippy", "Lint the current package."), ("mitts clippy -- -D warnings", "Pass <code>-D warnings</code> to Clippy: any warning fails the command (exit code 101).")], ""),
+               [("mitts clippy", "Lint the current package."),
+                ("mitts clippy --fix", "Apply eligible suggestions. The terminal shows dependency downloads during the first pass. Use <code>--quiet</code> to hide progress."),
+                ("mitts clippy -- -D warnings", "Fail on any Clippy warning (exit code 101).")], ""),
     "fmt": ("Build", "Format Rust sources with rustfmt.",
             [("mitts fmt --all", "Format every package."), ("mitts fmt --all --check", "Fail if anything is unformatted (CI).")], ""),
     "rustc": ("Build", "Run a native rustc query for the selected target, for example to print cfg values or the sysroot.",
@@ -122,7 +128,8 @@ COMMANDS = {
     "metadata": ("Inspect", "Print the workspace and its dependency graph as JSON (format version 1). The document lists packages, workspace members, <code>resolve.root</code>, <code>resolve.nodes</code>, dependency kinds and selected features.",
                  [("mitts metadata --format-version 1", "Include development dependencies of workspace members and build dependencies even when there is no build script."),
                   ("mitts metadata --filter-platform x86_64-unknown-linux-gnu", "Only dependencies active on that target.")],
-                 "<p>A tool using the Cargo shim can find a dev-dependency such as <code>insta</code> in both <code>packages</code> and <code>resolve.nodes</code>. Use <code>--no-deps</code> for workspace packages only. In that mode <code>resolve</code> is <code>null</code>.</p>"),
+                 "<p>A tool using the Cargo shim can find a dev-dependency such as <code>insta</code> in both <code>packages</code> and <code>resolve.nodes</code>. Use <code>--no-deps</code> for workspace packages only. In that mode <code>resolve</code> is <code>null</code>.</p>"
+                 "<p>For <code>readme.workspace = true</code>, Mitts uses <code>workspace.package.readme</code> if set. Otherwise it looks for <code>README.md</code>, <code>README.txt</code>, then <code>README</code> at the workspace root. The path is relative to the member directory, just as in <code>CARGO_PKG_README</code>.</p>"),
     "fetch": ("Inspect", "Download and unpack dependencies into the machine-wide source store, without building.",
               [("mitts fetch --locked", "Fetch exactly what <code>Cargo.lock</code> says."), ("mitts fetch --offline", "Check that everything is already local.")], ""),
     "package": ("Release", "Create the <code>.crate</code> source archive and verify it by building the extracted package. Preview files with <code>--list</code>. Use <code>--allow-dirty</code> to include uncommitted changes.",

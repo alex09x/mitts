@@ -43,7 +43,8 @@ def command_section(binary, name):
         if o["long"] == "--help":
             continue
         flag = ("<code>%s</code>, " % o["short"] if o["short"] else "") + "<code>%s%s</code>" % (o["long"], html.escape(" " + o["value"] if o["value"].startswith("<") else o["value"]))
-        note = C.COMMAND_FLAG_NOTES.get((name, o["long"]), C.FLAG_NOTES.get(o["long"])) if name in C.COMMANDS else None
+        default_note = C.FLAG_NOTES.get(o["long"]) if name in C.COMMANDS else None
+        note = C.COMMAND_FLAG_NOTES.get((name, o["long"]), default_note)
         text = html.escape(o["text"]).replace("`", "")
         if o["long"] == "--linker" and name != "cmake build":
             text = 'Select <a href="#native-linker">Mitts Link</a> for a supported native target with <code>--linker=mitts</code>.'
