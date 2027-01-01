@@ -105,6 +105,8 @@ Writing tests that do not conflict:
 
 ## Limits
 
-A binary without the standard harness (`harness = false`) is run once as a whole; arguments after
-`--` are not passed to the test processes; documentation tests run after the tests, as usual;
+A binary without the standard harness (`harness = false`) is run once as a whole; selection
+arguments after `--` (`--skip`, `--exact`, `--ignored`, `--include-ignored`, and name filters)
+filter the per-test queue while other harness flags after `--` are not forwarded to individual
+test processes; documentation tests run after the tests, as usual;
 there are no retries, per-test timeouts or JUnit output yet.
