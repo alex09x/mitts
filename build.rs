@@ -35,7 +35,42 @@ fn git_path(name: &str) -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from(".git").join(name))
 }
 
+/// Build the std-only launcher for the target, including a Windows cross-build.
+/// The installed Mitts needs neither a compiler nor a second download to create it.
+fn windows_launcher() {
+    let target = std::env::var("TARGET").expect("build target");
+    if !target.contains("-windows-") {
+        return;
+    }
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("build output"));
+    let mut rustc = Command::new(std::env::var_os("RUSTC").expect("Rust compiler"));
+    if let Some(linker) = std::env::var_os("RUSTC_LINKER") {
+        let mut option = std::ffi::OsString::from("linker=");
+        option.push(linker);
+        rustc.arg("-C").arg(option);
+    }
+    let status = rustc
+        .args([
+            "--edition=2021",
+            "--target",
+            &target,
+            "-Copt-level=z",
+            "-Cpanic=abort",
+            "-Cstrip=symbols",
+        ])
+        .arg("src/cli/cargo_shim/launcher.rs")
+        .arg("-o")
+        .arg(out.join("mitts-shim.exe"))
+        .status()
+        .expect("compile Windows cargo launcher");
+    assert!(
+        status.success(),
+        "building the Windows cargo launcher failed: {status}"
+    );
+}
+
 fn main() {
+    windows_launcher();
     let in_git = std::path::Path::new(".git").exists();
     let packaged = packaged_sha().is_some();
     // Missing watched files force Cargo to rebuild on every invocation. Keep

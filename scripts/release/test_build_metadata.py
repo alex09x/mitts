@@ -33,6 +33,12 @@ class BuildMetadataTests(unittest.TestCase):
             'std::env::var("EXPECTED_SOURCE_SHA").unwrap()); }\n'
         )
         code = (ROOT / "build.rs").read_text()
+        if os.name == "nt":
+            # The real build script also compiles the Windows shim.
+            for source in [ROOT / "src/core/file_id.rs", *(ROOT / "src/cli/cargo_shim").glob("*.rs")]:
+                target = self.project / source.relative_to(ROOT)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(source.read_bytes())
         instrumentation = """
     let counter = std::env::var("BUILD_METADATA_COUNTER").unwrap();
     let count = std::fs::read_to_string(&counter).unwrap_or_default().parse::<u32>().unwrap_or(0);

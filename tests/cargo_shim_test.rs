@@ -27,38 +27,135 @@ use std::process::Command;
 use std::process::Output;
 use tempfile::TempDir;
 
-/// On Windows the shim is a hard link to the old executable after an upgrade. `mitts shim` took
-/// it for a Cargo, and so did `--remove` (#420).
+/// Install once, then replace the program at the same path without running shim again.
+#[cfg(windows)]
+#[test]
+fn the_launcher_follows_an_upgrade_and_preserves_arguments() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("Mitts тест");
+    fs::create_dir(&root).unwrap();
+    let exe = root.join("mitts.exe");
+    let dir = root.join("my shim");
+    let shim = dir.join("cargo.exe");
+    fs::copy(env!("CARGO_BIN_EXE_mitts"), &exe).unwrap();
+    let install = || {
+        let out = Command::new(&exe)
+            .arg("shim")
+            .arg("--dir")
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    install();
+    let run = |args: &[&str]| {
+        Command::new(&shim)
+            .current_dir(temp.path())
+            .env_remove("MITTS_CARGO_SHIM")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["shim", "--help"]).status.success());
+    let image = fs::read(&shim).unwrap();
+    assert!(image.len() < fs::metadata(&exe).unwrap().len() as usize);
+
+    fs::rename(&exe, root.join("previous.exe")).unwrap();
+    let missing = run(&["shim", "--help"]);
+    assert_eq!(missing.status.code(), Some(101), "{missing:?}");
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("mitts.exe"));
+
+    // Stand in for a different Mitts version with this test binary. Its harness
+    // lists the named test only if the launcher forwards the arguments intact.
+    fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    let name = "the_launcher_follows_an_upgrade_and_preserves_arguments";
+    let result = run(&["--list", "--exact", name]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains(name),
+        "{result:?}"
+    );
+    assert_eq!(fs::read(&shim).unwrap(), image);
+}
+
+/// The first run after an upgrade can replace or remove a pre-0.6.18 shim (#420).
 #[cfg(windows)]
 #[test]
 fn the_shim_of_another_version_is_replaced_and_removed() {
     let temp = TempDir::new().unwrap();
     let new = env!("CARGO_BIN_EXE_mitts");
-    let old = temp.path().join("mitts.exe");
-    // What follows the program in the file does not matter to Windows.
-    let mut program = fs::read(new).unwrap();
-    program.extend_from_slice(b"another version");
-    fs::write(&old, &program).unwrap();
-    let dir = temp.path().join("shim");
-    let shim = |mitts: &std::path::Path, more: &[&str]| {
-        let mut command = Command::new(mitts);
-        let out = command
+    let shim = temp.path().join("cargo.exe");
+    let mut old = fs::read(new).unwrap();
+    old.extend_from_slice(b"another version");
+    let command = |more: &[&str]| {
+        Command::new(new)
             .args(["shim", "--dir"])
-            .arg(&dir)
+            .arg(temp.path())
             .args(more)
             .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(out.status.success(), "{more:?}\n{text}");
+            .unwrap()
     };
-    let size = || fs::metadata(dir.join("cargo.exe")).unwrap().len();
-    shim(&old, &[]);
-    assert_eq!(size(), program.len() as u64);
-    shim(new.as_ref(), &[]);
-    assert_eq!(size(), fs::metadata(new).unwrap().len());
-    shim(&old, &[]);
-    shim(new.as_ref(), &["--remove"]);
-    assert!(!dir.join("cargo.exe").exists());
+    fs::write(&shim, &old).unwrap();
+    assert!(command(&[]).status.success());
+    assert!(fs::metadata(&shim).unwrap().len() < old.len() as u64);
+    assert!(command(&[]).status.success());
+    assert!(command(&["--remove"]).status.success());
+    assert!(!shim.exists());
+    fs::write(&shim, &old).unwrap();
+    assert!(command(&["--remove"]).status.success());
+    assert!(!shim.exists());
+    fs::write(&shim, b"MZ unrelated cargo").unwrap();
+    for args in [&[][..], &["--remove"][..]] {
+        assert_eq!(command(args).status.code(), Some(101));
+        assert_eq!(fs::read(&shim).unwrap(), b"MZ unrelated cargo");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn version_and_opt_out_skip_all_launchers_on_path() {
+    let temp = TempDir::new().unwrap();
+    let first = temp.path().join("first");
+    let other = temp.path().join("other");
+    for dir in [&first, &other] {
+        assert!(Command::new(env!("CARGO_BIN_EXE_mitts"))
+            .args(["shim", "--dir"])
+            .arg(dir)
+            .output()
+            .unwrap()
+            .status
+            .success());
+    }
+    let proxy = first.join("cargo.exe");
+    let old = temp.path().join("legacy");
+    fs::create_dir(&old).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_mitts"), old.join("cargo.exe")).unwrap();
+    let path = std::env::join_paths([&first, &other, &old]).unwrap();
+    let missing = Command::new(&proxy)
+        .env("PATH", &path)
+        .arg("-V")
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(101));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("found no other"));
+
+    // A stand-in for Cargo. libtest rejects --version and accepts --list.
+    let fake = temp.path().join("cargo.exe");
+    fs::copy(std::env::current_exe().unwrap(), &fake).unwrap();
+    let path = std::env::join_paths([first.as_path(), other.as_path(), old.as_path(), temp.path()])
+        .unwrap();
+    for arg in ["--version", "--list"] {
+        let mut cmd = Command::new(&proxy);
+        cmd.env("PATH", &path).env_remove("MITTS_CARGO_SHIM");
+        if arg == "--list" {
+            cmd.env("MITTS_CARGO_SHIM", "off");
+        }
+        let out = cmd.arg(arg).output().unwrap();
+        let expected = Command::new(&fake).arg(arg).output().unwrap();
+        assert_eq!(out.status.code(), expected.status.code());
+        assert_eq!(out.stdout, expected.stdout);
+        assert_eq!(out.stderr, expected.stderr);
+    }
 }
 
 /// A stand-in for the real Cargo: records its arguments and prints them.
