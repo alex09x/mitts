@@ -17,6 +17,7 @@ use super::test::TestArgs;
 use crate::cli::ui::Ui;
 use crate::core::action::BuildPlan;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Executes all discovered test binaries sequentially and returns the final exit code.
 pub fn execute_test_binaries(
@@ -36,6 +37,26 @@ pub fn execute_test_binaries(
         profile,
         None,
     )
+}
+
+/// Preserve the argument order for both serial tests and whole-binary jobs.
+pub(super) fn harness_args(cmd: &mut Command, args: &TestArgs, custom: bool) {
+    if let Some(ref filter) = args.filter {
+        cmd.arg(filter);
+    }
+    if args.nocapture && !args.test_args.iter().any(|a| a == "--nocapture") {
+        cmd.arg("--nocapture");
+    }
+    if args.exact && !args.test_args.iter().any(|a| a == "--exact") {
+        cmd.arg("--exact");
+    }
+    if args.ignored && !args.test_args.iter().any(|a| a == "--ignored") {
+        cmd.arg("--ignored");
+    }
+    if args.quiet && !args.bench_mode && !custom && !has_explicit_quiet_or_format(&args.test_args) {
+        cmd.arg("-q");
+    }
+    cmd.args(&args.test_args);
 }
 
 /// Executes all discovered test binaries with full build plan runtime library/env context.
@@ -102,7 +123,10 @@ pub fn execute_test_binaries_with_plan(
     };
     let effective_plan = plan.unwrap_or(&default_plan);
 
-    if let Some(requested) = args.concurrency {
+    if let Some(requested) = args
+        .concurrency
+        .filter(|_| !super::test_parallel::wants_report(&args.test_args))
+    {
         return super::test_parallel::run(
             &binaries,
             args,
@@ -169,28 +193,7 @@ pub fn execute_test_binaries_with_plan(
             }
         }
 
-        if let Some(ref filter) = args.filter {
-            cmd.arg(filter);
-        }
-        if args.nocapture && !args.test_args.iter().any(|a| a == "--nocapture") {
-            cmd.arg("--nocapture");
-        }
-        if args.exact && !args.test_args.iter().any(|a| a == "--exact") {
-            cmd.arg("--exact");
-        }
-        if args.ignored && !args.test_args.iter().any(|a| a == "--ignored") {
-            cmd.arg("--ignored");
-        }
-        if args.quiet
-            && !args.bench_mode
-            && !desc.contains("::custom-test:")
-            && !has_explicit_quiet_or_format(&args.test_args)
-        {
-            cmd.arg("-q");
-        }
-        for extra in &args.test_args {
-            cmd.arg(extra);
-        }
+        harness_args(&mut cmd, args, desc.contains("::custom-test:"));
 
         if !args.quiet {
             println!("     Running {}", bin_path.display());

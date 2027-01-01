@@ -16,9 +16,8 @@
 //! binaries share one pool instead of running binary after binary. Without a number the pool
 //! is all the cores. Output of a test is captured and shown when it fails.
 //!
-//! A binary without the standard harness (`harness = false`) is run once as a whole. Selection
-//! arguments after `--` (`--skip`, `--exact`, `--ignored`, `--include-ignored`, and test-name
-//! filters) are honored when building the per-test queue.
+//! Selection arguments after `--` filter the queue for standard test binaries.
+//! Custom harnesses run once with the same arguments they receive in serial mode.
 
 use super::test::TestArgs;
 use super::test_runner::DiscoveredBinaries;
@@ -59,77 +58,23 @@ pub fn selected(name: &str, filter: Option<&str>, exact: bool) -> bool {
     }
 }
 
-/// Test-selection filters parsed from `mitts test` options and trailing `-- <TEST_ARGS>...`.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct ParallelFilter {
-    /// Positive test-name filters (OR'd, matching libtest); empty selects every test.
-    pub filters: Vec<String>,
-    /// Negative filters from `--skip <PAT>` / `--skip=<PAT>` (any match excludes the test).
-    pub skips: Vec<String>,
-    /// Require exact test-name matches (`--exact` before or after `--`).
-    pub exact: bool,
-    /// Run only `#[ignore]` tests (`--ignored` before or after `--`).
-    pub ignored_only: bool,
-    /// Run both normal and `#[ignore]` tests (`--include-ignored` after `--`).
-    pub include_ignored: bool,
-}
+mod filter;
+use filter::ParallelFilter;
 
-impl ParallelFilter {
-    /// Combines CLI flags (`TESTNAME`, `--exact`, `--ignored`) with libtest arguments after `--`.
-    pub fn from_args(args: &TestArgs) -> Self {
-        let mut parsed = Self {
-            filters: args.filter.iter().cloned().collect(),
-            skips: Vec::new(),
-            exact: args.exact,
-            ignored_only: args.ignored,
-            include_ignored: false,
-        };
-        let mut iter = args.test_args.iter();
-        let mut positional_only = false;
-        while let Some(arg) = iter.next() {
-            if positional_only {
-                parsed.filters.push(arg.clone());
-                continue;
+/// Let libtest handle informational requests without running any tests.
+pub(super) fn wants_report(args: &[String]) -> bool {
+    let mut tail = args.iter();
+    while let Some(arg) = tail.next() {
+        match arg.as_str() {
+            "--" => break,
+            "--list" | "--help" | "-h" => return true,
+            option if option == "--skip" || filter::takes_value(option) => {
+                tail.next();
             }
-            match arg.as_str() {
-                "--" => positional_only = true,
-                "--exact" => parsed.exact = true,
-                "--ignored" => parsed.ignored_only = true,
-                "--include-ignored" => parsed.include_ignored = true,
-                "--skip" => {
-                    if let Some(pattern) = iter.next() {
-                        parsed.skips.push(pattern.clone());
-                    }
-                }
-                "--test-threads" | "--color" | "--format" | "--logfile" | "--shuffle-seed"
-                | "-Z" => {
-                    let _ = iter.next();
-                }
-                other => {
-                    if let Some(pattern) = other.strip_prefix("--skip=") {
-                        parsed.skips.push(pattern.to_owned());
-                    } else if !other.starts_with('-') {
-                        parsed.filters.push(other.to_owned());
-                    }
-                }
-            }
+            _ => {}
         }
-        parsed
     }
-
-    /// Whether `name` passes the positive filters and is not excluded by `--skip`.
-    pub fn matches(&self, name: &str) -> bool {
-        let matches_pattern = |pattern: &str| {
-            if self.exact {
-                name == pattern
-            } else {
-                name.contains(pattern)
-            }
-        };
-        let included = self.filters.is_empty() || self.filters.iter().any(|f| matches_pattern(f));
-        let skipped = self.skips.iter().any(|s| matches_pattern(s));
-        included && !skipped
-    }
+    false
 }
 
 struct Target {
@@ -282,6 +227,19 @@ pub fn run(
         runner,
     };
 
+    // A custom harness defines its own options, including what --skip means.
+    let filter = if context.targets.iter().all(|target| target.whole) {
+        ParallelFilter::default()
+    } else {
+        match ParallelFilter::from_args(args) {
+            Ok(filter) => filter,
+            Err(error) => {
+                eprintln!("error: {error}");
+                return 101;
+            }
+        }
+    };
+
     // List the tests of all binaries at once.
     let listed: Mutex<Vec<Option<Listing>>> = Mutex::new(vec![None; context.targets.len()]);
     parallel_for(&context.targets, jobs, |i, target| {
@@ -296,7 +254,6 @@ pub fn run(
     });
     let listed = listed.into_inner().unwrap();
 
-    let filter = ParallelFilter::from_args(args);
     let mut queue: Vec<Job> = Vec::new();
     let mut skipped = 0usize;
     for (i, listing) in listed.iter().enumerate() {
@@ -358,12 +315,7 @@ pub fn run(
                 format!("{} {name}", target.label)
             }
             None => {
-                if let Some(filter) = &args.filter {
-                    cmd.arg(filter);
-                }
-                for extra in &args.test_args {
-                    cmd.arg(extra);
-                }
+                super::test_runner::harness_args(&mut cmd, args, target.whole);
                 target.label.clone()
             }
         };
@@ -433,77 +385,4 @@ pub fn run(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn all_the_cores_by_default_and_the_requested_number_otherwise() {
-        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-        assert_eq!(jobs_for(0), cores);
-        assert!(jobs_for(0) >= 1);
-        assert_eq!(jobs_for(7), 7);
-        assert_eq!(jobs_for(1), 1);
-    }
-
-    #[test]
-    fn a_list_gives_the_tests_and_not_the_benchmarks_or_the_summary() {
-        let names = parse_list(
-            "alpha::one: test\nalpha::two: test\nspeed: benchmark\n\n3 tests, 1 benchmarks\n",
-        );
-        assert_eq!(
-            names.into_iter().collect::<Vec<_>>(),
-            ["alpha::one", "alpha::two"]
-        );
-    }
-
-    #[test]
-    fn the_filter_matches_a_part_of_the_name_unless_exact() {
-        assert!(selected("a::b::c", None, false));
-        assert!(selected("a::b::c", Some("b::"), false));
-        assert!(!selected("a::b::c", Some("x"), false));
-        assert!(selected("a::b::c", Some("a::b::c"), true));
-        assert!(!selected("a::b::c", Some("b"), true));
-    }
-
-    #[test]
-    fn parallel_filter_honors_skip_exact_multiple_filters_and_ignored_after_separator() {
-        let args = TestArgs {
-            filter: Some("integration::".into()),
-            test_args: vec![
-                "--skip".into(),
-                "slow_case".into(),
-                "--skip=flaky".into(),
-                "--test-threads".into(),
-                "1".into(),
-                "--color".into(),
-                "never".into(),
-                "--include-ignored".into(),
-            ],
-            ..Default::default()
-        };
-        let filter = ParallelFilter::from_args(&args);
-        assert_eq!(filter.filters, ["integration::"]);
-        assert_eq!(filter.skips, ["slow_case", "flaky"]);
-        assert!(filter.include_ignored);
-        assert!(filter.matches("integration::fast"));
-        assert!(!filter.matches("integration::slow_case"));
-        assert!(!filter.matches("integration::flaky_net"));
-        assert!(!filter.matches("unit::fast"));
-
-        let exact_args = TestArgs {
-            test_args: vec![
-                "--exact".into(),
-                "a::one".into(),
-                "a::two".into(),
-                "--skip".into(),
-                "a::two".into(),
-            ],
-            ..Default::default()
-        };
-        let exact = ParallelFilter::from_args(&exact_args);
-        assert!(exact.exact);
-        assert!(exact.matches("a::one"));
-        assert!(!exact.matches("a::one_extra"));
-        assert!(!exact.matches("a::two"));
-    }
-}
+mod tests;
