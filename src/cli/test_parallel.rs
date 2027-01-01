@@ -16,8 +16,8 @@
 //! binaries share one pool instead of running binary after binary. Without a number the pool
 //! is all the cores. Output of a test is captured and shown when it fails.
 //!
-//! A binary without the standard harness (`harness = false`) is run once as a whole. Arguments
-//! after `--` are not passed to the test processes in this mode.
+//! Selection arguments after `--` filter the queue for standard test binaries.
+//! Custom harnesses run once with the same arguments they receive in serial mode.
 
 use super::test::TestArgs;
 use super::test_runner::DiscoveredBinaries;
@@ -56,6 +56,25 @@ pub fn selected(name: &str, filter: Option<&str>, exact: bool) -> bool {
         Some(f) if exact => name == f,
         Some(f) => name.contains(f),
     }
+}
+
+mod filter;
+use filter::ParallelFilter;
+
+/// Let libtest handle informational requests without running any tests.
+pub(super) fn wants_report(args: &[String]) -> bool {
+    let mut tail = args.iter();
+    while let Some(arg) = tail.next() {
+        match arg.as_str() {
+            "--" => break,
+            "--list" | "--help" | "-h" => return true,
+            option if option == "--skip" || filter::takes_value(option) => {
+                tail.next();
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 struct Target {
@@ -208,6 +227,19 @@ pub fn run(
         runner,
     };
 
+    // A custom harness defines its own options, including what --skip means.
+    let filter = if context.targets.iter().all(|target| target.whole) {
+        ParallelFilter::default()
+    } else {
+        match ParallelFilter::from_args(args) {
+            Ok(filter) => filter,
+            Err(error) => {
+                eprintln!("error: {error}");
+                return 101;
+            }
+        }
+    };
+
     // List the tests of all binaries at once.
     let listed: Mutex<Vec<Option<Listing>>> = Mutex::new(vec![None; context.targets.len()]);
     parallel_for(&context.targets, jobs, |i, target| {
@@ -228,11 +260,11 @@ pub fn run(
         match listing {
             Some((all, ignored)) => {
                 for name in all {
-                    if !selected(name, args.filter.as_deref(), args.exact) {
+                    if !filter.matches(name) {
                         continue;
                     }
                     let is_ignored = ignored.contains(name);
-                    if is_ignored != args.ignored {
+                    if !filter.include_ignored && is_ignored != filter.ignored_only {
                         skipped += 1;
                         continue;
                     }
@@ -283,9 +315,7 @@ pub fn run(
                 format!("{} {name}", target.label)
             }
             None => {
-                if let Some(filter) = &args.filter {
-                    cmd.arg(filter);
-                }
+                super::test_runner::harness_args(&mut cmd, args, target.whole);
                 target.label.clone()
             }
         };
@@ -355,35 +385,4 @@ pub fn run(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn all_the_cores_by_default_and_the_requested_number_otherwise() {
-        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-        assert_eq!(jobs_for(0), cores);
-        assert!(jobs_for(0) >= 1);
-        assert_eq!(jobs_for(7), 7);
-        assert_eq!(jobs_for(1), 1);
-    }
-
-    #[test]
-    fn a_list_gives_the_tests_and_not_the_benchmarks_or_the_summary() {
-        let names = parse_list(
-            "alpha::one: test\nalpha::two: test\nspeed: benchmark\n\n3 tests, 1 benchmarks\n",
-        );
-        assert_eq!(
-            names.into_iter().collect::<Vec<_>>(),
-            ["alpha::one", "alpha::two"]
-        );
-    }
-
-    #[test]
-    fn the_filter_matches_a_part_of_the_name_unless_exact() {
-        assert!(selected("a::b::c", None, false));
-        assert!(selected("a::b::c", Some("b::"), false));
-        assert!(!selected("a::b::c", Some("x"), false));
-        assert!(selected("a::b::c", Some("a::b::c"), true));
-        assert!(!selected("a::b::c", Some("b"), true));
-    }
-}
+mod tests;

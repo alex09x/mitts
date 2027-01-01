@@ -222,10 +222,16 @@ pub fn handle_coverage(args: &CoverageArgs) -> i32 {
     let profpattern = profraw_dir.join("cov-%p-%m.profraw");
 
     let mut failed_exit_code: Option<i32> = None;
-    if let Some(requested) = args.concurrency {
+    let concurrency = args
+        .concurrency
+        .filter(|_| !super::test_parallel::wants_report(&args.test_args));
+    if let Some(requested) = concurrency {
         // Every test is a process of its own with its own profile file (`%p` is the process id).
         let selection = super::test::TestArgs {
             filter: args.filter.clone(),
+            test_args: args.test_args.clone(),
+            nocapture: args.nocapture,
+            target: args.target.clone(),
             exact: args.exact,
             ignored: args.ignored,
             no_fail_fast: args.no_fail_fast,
@@ -255,7 +261,7 @@ pub fn handle_coverage(args: &CoverageArgs) -> i32 {
         }
     }
     // The tests run one binary after another unless they were run in parallel above.
-    let serial = if args.concurrency.is_some() {
+    let serial = if concurrency.is_some() {
         &[][..]
     } else {
         &discovered.test_binaries[..]

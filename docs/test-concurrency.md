@@ -5,6 +5,8 @@ mitts test -c                       # all the cores
 mitts test -c=8                     # 8 processes at once
 mitts test --concurrency=8 quick_   # same, with a name filter
 mitts test -c --no-fail-fast        # run everything and list every failure
+mitts test -c -- --skip slow        # skip names containing slow
+mitts test -c -- --list             # list tests without running them
 ```
 
 By default `mitts test` runs the test binaries one after another and the tests inside a
@@ -105,6 +107,12 @@ Writing tests that do not conflict:
 
 ## Limits
 
-A binary without the standard harness (`harness = false`) is run once as a whole; arguments after
-`--` are not passed to the test processes; documentation tests run after the tests, as usual;
-there are no retries, per-test timeouts or JUnit output yet.
+For standard Rust tests, name filters after `--` add to the names selected before it.
+A match on any name is enough. Each `--skip` excludes matches. With `--exact`, both
+kinds of filter match the full test name. Use either `--ignored` or `--include-ignored`.
+Combining them is an error. The same selection applies with coverage enabled.
+
+Mitts leaves listing and help to the test harness. Other harness options do not
+pass through to each individual test process. A custom harness (`harness = false`)
+runs once with its original arguments. Documentation tests follow the test binaries.
+There are no retries, per-test timeouts or JUnit output yet.
