@@ -60,9 +60,13 @@ files. Add `--json` for a machine-readable report.
 `mitts shim` creates `cargo` (`cargo.exe` on Windows) in `$CARGO_HOME/mitts-shim`, or in
 `--dir DIR`. Put that directory ahead of Cargo on `PATH`, and scripts, editors and tools that
 run `cargo build`, `cargo test` or `cargo metadata` get Mitts without changes. On Linux and
-macOS the shim is a symbolic link to the `mitts` executable, so an upgrade takes effect at
-once; on Windows it is a hard link or a copy, so run `mitts shim` again after upgrading: it
-replaces the shim of the old version.
+macOS the shim is a symbolic link. On Windows, `cargo.exe` is a small launcher that stores
+the absolute path to `mitts.exe`. Replacing Mitts at the same path takes effect on the next
+command. No administrator privileges are needed in a directory you can write to.
+
+If you created a Windows shim before 0.6.18, run `mitts shim` once with the new version.
+Use the same `--dir DIR` if you chose a custom directory. Repeat this if you move
+`mitts.exe` to a different path.
 
 `cargo --version`, `cargo -V`, `cargo -vV` and `cargo version` still answer from the real
 Cargo, because tools read them to learn the toolchain. The real Cargo is the first `cargo`
