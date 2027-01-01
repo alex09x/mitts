@@ -43,10 +43,8 @@ pub(super) fn target(path: &Path) -> io::Result<PathBuf> {
     let (mut file, size) = open(path)?;
     let mut bytes = vec![0; size as usize];
     file.read_exact(&mut bytes)?;
-    let wide: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .collect();
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let wide: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
     let target = PathBuf::from(OsString::from_wide(&wide));
     if !target.is_absolute() || wide.contains(&0) {
         return Err(io::Error::new(
